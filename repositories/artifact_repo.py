@@ -53,8 +53,19 @@ class ArtifactRepo(BaseRepo):
             stats["total"] += r["n"]
         return stats
 
-    def get_artifact(self, artifact_id: int) -> dict | None:
-        row = self.one("SELECT * FROM artifacts WHERE id=?", (artifact_id,))
+    def get_artifact(self, artifact_id: int, conversation_id: int | None = None) -> dict | None:
+        """取产物详情。传 conversation_id 时**必须**同时匹配（防跨会话 IDOR）。
+
+        ⚠️ `artifact_id` 来自 URL 路径、完全由调用方控制，而 artifacts 的
+        `created_by` 在本库全是「未登录/历史遗留」（没有真实身份）⇒ 归属只能靠
+        conversation 落到 `conversations.user_id`。调用方（路由）负责取当前会话
+        /身份并传进来，本方法不猜。
+        """
+        if conversation_id is None:
+            row = self.one("SELECT * FROM artifacts WHERE id=?", (artifact_id,))
+        else:
+            row = self.one("SELECT * FROM artifacts WHERE id=? AND conversation_id=?",
+                           (artifact_id, conversation_id))
         if not row:
             return None
         row["kind_label"] = KIND_LABELS.get(row.get("kind"), "其他")

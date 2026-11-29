@@ -10,6 +10,7 @@
 产物仅收录 AI 生成内容；用户上传附件不进入产物库（维持消息内联展示）。
 """
 import json
+import logging
 import os
 import re
 from urllib.parse import quote
@@ -20,6 +21,8 @@ from fastapi.responses import Response, JSONResponse
 from core.deps import db_session, current_user
 from core.audit import audit, audit_user
 from repositories.artifact_repo import ArtifactRepo, KIND_LABELS
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["会话产物"])
 
@@ -80,21 +83,58 @@ def artifacts_stats(conversation_id: int = Query(...), conn=Depends(db_session))
     return ArtifactRepo(conn).stats(conversation_id)
 
 
-@router.get("/api/artifacts/{artifact_id}")
-def get_artifact(artifact_id: int, conn=Depends(db_session)):
-    a = ArtifactRepo(conn).get_artifact(artifact_id)
+def _artifact_scope_ok(conn, a: dict, user) -> bool:
+    """产物归属判据（防 IDOR）。
+
+    `artifacts.created_by` 在本库全是「未登录 / 历史遗留（虚构人名）」，没有可用身份，
+    所以归属只能落到 `conversations.user_id`：
+      · 未启用登录（`current_user` 返回 None）⇒ 放行 —— 单机/内网既定形态，
+        收紧会把既有前端（不传身份）全部打成 403；
+      · admin ⇒ 放行；
+      · 会话 `user_id` 为空/0（历史匿名会话，无归属信息）⇒ 放行，不"宁可错杀"；
+      · 其余：必须与当前用户 id 一致。
+    """
+    if not user:
+        return True
+    try:
+        if (user.get("permissions") or {}).get("admin"):
+            return True
+    except Exception as _pe:      # noqa: BLE001
+        # 身份结构异常时按"非 admin"继续往下判（不因一次取字段失败就放行全量）
+        logger.warning("artifacts: 解析权限失败，按非 admin 处理: %s", _pe)
+    try:
+        row = conn.execute("SELECT user_id FROM conversations WHERE id=?",
+                           (a.get("conversation_id"),)).fetchone()
+    except Exception as _ce:              # noqa: BLE001
+        # 无该表/查询失败：不因此把功能锁死，但必须留痕（否则"守卫从未生效"看不出来）
+        logger.warning("artifacts: 查会话归属失败，放行并按公共产物处理: %s", _ce)
+        return True
+    if not row or row[0] in (None, 0, "0"):
+        return True
+    return int(row[0]) == int(user.get("id") or 0)
+
+
+def _load_owned_artifact(repo, artifact_id: int, user, conn) -> dict:
+    a = repo.get_artifact(artifact_id)
     if not a:
         raise HTTPException(404, "产物不存在")
+    if not _artifact_scope_ok(conn, a, user):
+        # 不区分"不存在"与"无权"，避免按 id 枚举探测他人产物是否存在
+        raise HTTPException(404, "产物不存在")
     return a
+
+@router.get("/api/artifacts/{artifact_id}")
+def get_artifact(artifact_id: int, conn=Depends(db_session), u=Depends(current_user)):
+    # ⚠️ 原实现只按 id 取、且**不依赖 current_user** ⇒ 任何人不带凭证就能按 id
+    #   枚举读取他人会话产物的 preview_content（IDOR）。
+    return _load_owned_artifact(ArtifactRepo(conn), artifact_id, u, conn)
 
 
 @router.patch("/api/artifacts/{artifact_id}")
 def rename_artifact(artifact_id: int, body: dict, conn=Depends(db_session),
                     u=Depends(current_user)):
     repo = ArtifactRepo(conn)
-    a = repo.get_artifact(artifact_id)
-    if not a:
-        raise HTTPException(404, "产物不存在")
+    a = _load_owned_artifact(repo, artifact_id, u, conn)
     title = str((body or {}).get("title") or "").strip() or a["title"]
     repo.rename_artifact(artifact_id, title)
     audit(audit_user(u), "artifact_rename", f"重命名会话产物#{artifact_id}: {title}", conn=conn)
@@ -104,20 +144,16 @@ def rename_artifact(artifact_id: int, body: dict, conn=Depends(db_session),
 @router.delete("/api/artifacts/{artifact_id}")
 def delete_artifact(artifact_id: int, conn=Depends(db_session), u=Depends(current_user)):
     repo = ArtifactRepo(conn)
-    a = repo.get_artifact(artifact_id)
-    if not a:
-        raise HTTPException(404, "产物不存在")
+    a = _load_owned_artifact(repo, artifact_id, u, conn)
     repo.delete_artifact(artifact_id)
     audit(audit_user(u), "artifact_delete", f"删除会话产物#{artifact_id}: {a['title']}", conn=conn)
     return {"ok": True}
 
 
 @router.get("/api/artifacts/{artifact_id}/download")
-def download_artifact(artifact_id: int, conn=Depends(db_session)):
+def download_artifact(artifact_id: int, conn=Depends(db_session), u=Depends(current_user)):
     """下载产物：file_path 落盘文件直接返回；报告产物（meta.sections）二次导出 md/docx/pdf。"""
-    a = ArtifactRepo(conn).get_artifact(artifact_id)
-    if not a:
-        raise HTTPException(404, "产物不存在")
+    a = _load_owned_artifact(ArtifactRepo(conn), artifact_id, u, conn)
 
     # 1) 落盘文件优先（report_export / file_write 产物）
     if a.get("file_path"):

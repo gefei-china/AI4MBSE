@@ -36,14 +36,20 @@ def _strip_refs(sql: str, drop: set, fix: dict) -> str:
             return ""
         return m.group(0)
 
-    out = _REF_RE.sub(_sub, sql)
+    # ⚠️ 顺序致命：**先删表级约束行，再做列级替换**。
+    #   反过来会把 `FOREIGN KEY (source_id, branch) REFERENCES entities(id, branch),`
+    #   的 REFERENCES 段先摘掉，该行只剩 `FOREIGN KEY (source_id, branch),` ——
+    #   此时行内已无 "entities"，表级整行删除的判据不再成立，于是留下半句语法，
+    #   `conn.execute(ddl)` 报 `near ",": syntax error`（实测把 init_db 整条打断）。
     kept = []
-    for ln in out.splitlines():
+    for ln in sql.splitlines():
         up = ln.upper()
         if "FOREIGN KEY" in up and any(t.upper() in up for t in drop):
             continue          # 表级约束整行去掉
         kept.append(ln)
-    return "\n".join(kept)
+    out = _REF_RE.sub(_sub, "\n".join(kept))
+    # 删掉最后一列/最后一条约束后可能留下悬空逗号（`... , )`），SQLite 不接受
+    return re.sub(r",\s*\)", ")", out)
 
 
 def _rebuild_table(conn, table: str, *, drop_ref=(), fix_ref=None, pk_cols=None) -> int:
@@ -78,13 +84,55 @@ def _rebuild_table(conn, table: str, *, drop_ref=(), fix_ref=None, pk_cols=None)
         "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND sql IS NOT NULL",
         (table,))]
     old = table + "_old"
-    conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (table, old))
-    conn.execute(ddl)
-    conn.execute('INSERT INTO "%s" (%s) SELECT %s FROM "%s"'
-                 % (table, ", ".join('"%s"' % c for c in cols), ", ".join(sel), old))
-    conn.execute('DROP TABLE "%s"' % old)
-    for s in idx + trg:
-        conn.execute(s)
+    # ⚠️ `PRAGMA foreign_keys` 在**事务内是 no-op**（Python sqlite3 可能已有隐式事务），
+    #   所以必须先 commit 再改；而且改完必须**还原**——本连接是全进程共享的，
+    #   一旦停在 OFF，document_chunks/doc_metadata 的 ON DELETE CASCADE 与所有其它
+    #   外键在后续运行期静默失效（迁移"顺手"把线上约束关掉了）。
+    _prev = conn.execute("PRAGMA foreign_keys").fetchone()
+    _prev_fk = int(_prev[0]) if _prev else 0
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        # 上次中断（重命名成功、建表成功、拷贝中断）会留下 `<table>_old`，
+        # 不清掉就永久阻塞后续迁移（第二次跑到这里直接
+        # "there is already another table or index with this name"）。
+        # ⚠️ 不能一律 DROP 残留：中断点可能落在"新表已建但还没拷数据"，
+        #    此时 `<table>` 是**空壳**、`_old` 才是真数据（就地丢 = 静默数据丢失）。
+        #    判据：`_old` 有行而 `<table>` 为空 ⇒ 先把 `_old` 还原成 `<table>`。
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                        (old,)).fetchone():
+            _n_old = conn.execute('SELECT COUNT(*) FROM "%s"' % old).fetchone()[0]
+            _has_tbl = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                    (table,)).fetchone()
+            _n_cur = conn.execute('SELECT COUNT(*) FROM "%s"' % table).fetchone()[0] if _has_tbl else 0
+            if _n_old and not _n_cur and _has_tbl:
+                conn.execute('DROP TABLE "%s"' % table)
+                conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (old, table))
+                logger.warning("rebuild: %s 上次中断留下空壳，已从 %s 还原 %d 行",
+                               table, old, _n_old)
+            else:
+                conn.execute('DROP TABLE "%s"' % old)
+        conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (table, old))
+        conn.execute(ddl)
+        conn.execute('INSERT INTO "%s" (%s) SELECT %s FROM "%s"'
+                     % (table, ", ".join('"%s"' % c for c in cols), ", ".join(sel), old))
+        conn.execute('DROP TABLE "%s"' % old)
+        for _sql in idx + trg:
+            conn.execute(_sql)
+        conn.commit()
+    except Exception:
+        # ⚠️ 失败必须回滚：否则"已 RENAME、新表未建"的半成品状态会落盘，
+        #   下次进来连 ALTER 都做不了（残留 _old 撞名），整个 init_db 永久卡死。
+        try:
+            conn.rollback()
+        except Exception as _re:      # noqa: BLE001
+            logger.warning("rebuild: %s 回滚失败（连接可能已坏）: %s", table, _re)
+        raise
+    finally:
+        # 还原同样必须先 commit：**PRAGMA 在事务内是 no-op**（重建过程里有 DML，
+        # Python sqlite3 会处于未提交事务）—— 否则"恢复 ON"这句会被静默忽略，
+        # 连接照样永久停在 OFF，而代码看起来是"已经还原了"。
+        conn.execute("PRAGMA foreign_keys=ON" if _prev_fk else "PRAGMA foreign_keys=OFF")
     return len(cols)
 
 
@@ -111,7 +159,6 @@ def _rebuild_entities_pk(conn):
     pk_cols = [c["name"] for c in cols if c["pk"] > 0]
     if len(pk_cols) == 2:
         return  # 已是复合主键
-    conn.execute("PRAGMA foreign_keys=OFF")
     n = _rebuild_table(conn, "entities", pk_cols=["id", "branch"])
     _sync_seq(conn, ("entities",))
     conn.commit()
@@ -132,10 +179,19 @@ def _repair_relations_fk(conn):
     """
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='relations'").fetchone()
-    if not row or "entities_old" not in (row[0] or ""):
+    if not row:
         return
-    conn.execute("PRAGMA foreign_keys=OFF")
-    n = _rebuild_table(conn, "relations", drop_ref=("entities_old",))
+    _ddl = row[0] or ""
+    # ⚠️ 不能只看 `entities_old`：`_rebuild_entities_pk` 在 RENAME 之前就把
+    #   `PRAGMA foreign_keys` 关了，SQLite 因此**不会**把 `REFERENCES entities(id)`
+    #   改写成 entities_old ⇒ 这里的判据恒不成立，relations 留下「单列 FK 指向
+    #   复合主键 (id, branch)」——没有唯一键可引用，之后每次 INSERT INTO relations
+    #   都报 `foreign key mismatch - "relations" referencing "entities"`。
+    if "entities_old" not in _ddl and "REFERENCES entities" not in _ddl:
+        return
+    # 实体已是复合主键 (id, branch)：单列 `REFERENCES entities(id)` 没有唯一键可引用，
+    # 留着就会让每次 INSERT INTO relations 报 `foreign key mismatch`。⇒ 两种引用名都摘。
+    n = _rebuild_table(conn, "relations", drop_ref=("entities_old", "entities"))
     _sync_seq(conn, ("relations",))
     conn.commit()
     print("[init_db] 迁移: relations 重建（移除失效的 entities_old 外键引用，保留 %d 列）" % n)
@@ -151,8 +207,16 @@ def _rename_release_branch(conn):
     """
     if not conn.execute("SELECT 1 FROM branches WHERE name='release/v1.2'").fetchone():
         return
-    conn.execute("UPDATE branches SET name='release' WHERE name='release/v1.2'")
-    conn.execute("UPDATE branches SET parent_branch='release' WHERE parent_branch='release/v1.2'")
+    # ⚠️ `branches.name` 是 UNIQUE：目标名已存在（种子默认分支、或上次跑到一半）
+    #   时 `UPDATE ... SET name='release'` 直接抛 UNIQUE constraint failed，整个
+    #   init_db 中止。此时旧行的**数据**已分别迁到 release（下面几条 UPDATE），
+    #   所以只需删掉旧分支行；不存在同名行时才做改名。
+    if conn.execute("SELECT 1 FROM branches WHERE name='release'").fetchone():
+        conn.execute("UPDATE branches SET parent_branch='release' WHERE parent_branch='release/v1.2'")
+        conn.execute("DELETE FROM branches WHERE name='release/v1.2'")
+    else:
+        conn.execute("UPDATE branches SET name='release' WHERE name='release/v1.2'")
+        conn.execute("UPDATE branches SET parent_branch='release' WHERE parent_branch='release/v1.2'")
     conn.execute("UPDATE entities SET branch='release' WHERE branch='release/v1.2'")
     conn.execute("UPDATE relations SET branch='release' WHERE branch='release/v1.2'")
     conn.execute("UPDATE documents SET branch='release' WHERE branch='release/v1.2'")
@@ -184,12 +248,14 @@ def _repair_documents_fk(conn):
     fks = conn.execute("PRAGMA foreign_key_list(documents)").fetchall()
     if not any(r["table"] == "data_sources_old" for r in fks):
         return
-    conn.execute("PRAGMA foreign_keys=OFF")
     n1 = _rebuild_table(conn, "documents", drop_ref=("data_sources_old",))
     # documents 已被 rename 过一次 ⇒ 另两表里对它的引用已被改写成 documents_old，需还原
     n2 = _rebuild_table(conn, "document_chunks", fix_ref={"documents_old": "documents"})
     n3 = _rebuild_table(conn, "doc_metadata", fix_ref={"documents_old": "documents"})
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id)")
+    # 老库可能根本没有这两张表（早期版本）—— 有才建索引，缺表不是失败
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_chunks'"
+                    ).fetchone():
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id)")
     _sync_seq(conn, ("documents", "document_chunks", "doc_metadata"))
     conn.commit()
     print("[init_db] 迁移: documents 重建（移除失效的 data_sources_old 外键引用；"
@@ -206,8 +272,13 @@ def _rename_dev_branch(conn):
     """
     if not conn.execute("SELECT 1 FROM branches WHERE name='dev/main'").fetchone():
         return
-    conn.execute("UPDATE branches SET name='dev' WHERE name='dev/main'")
-    conn.execute("UPDATE branches SET parent_branch='dev' WHERE parent_branch='dev/main'")
+    # 同 _rename_release_branch：`branches.name` UNIQUE，目标已存在时改名为撞键。
+    if conn.execute("SELECT 1 FROM branches WHERE name='dev'").fetchone():
+        conn.execute("UPDATE branches SET parent_branch='dev' WHERE parent_branch='dev/main'")
+        conn.execute("DELETE FROM branches WHERE name='dev/main'")
+    else:
+        conn.execute("UPDATE branches SET name='dev' WHERE name='dev/main'")
+        conn.execute("UPDATE branches SET parent_branch='dev' WHERE parent_branch='dev/main'")
     conn.execute("UPDATE entities SET branch='dev' WHERE branch='dev/main'")
     conn.execute("UPDATE relations SET branch='dev' WHERE branch='dev/main'")
     conn.execute("UPDATE documents SET branch='dev' WHERE branch='dev/main'")

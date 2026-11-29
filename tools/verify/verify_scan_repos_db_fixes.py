@@ -319,6 +319,103 @@ check("G7 变异自证：手抄列清单会把 lifecycle_status/summary 整列�
       "lifecycle_status" not in _cols2 and "summary" not in _cols2, str(sorted(_cols2)))
 
 
+# ══════════════════════════════════════════════════════════════════════
+# G-补. rebuild 的 PRAGMA 还原 / relations 判据 / 分支改名撞键
+# ══════════════════════════════════════════════════════════════════════
+from database.migrations.rebuild import (  # noqa: E402
+    _repair_relations_fk, _rename_release_branch, _rename_dev_branch)
+
+_c = mem("CREATE TABLE data_sources_old(id INTEGER PRIMARY KEY)",
+         "CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT,"
+         " source_id INTEGER REFERENCES data_sources_old(id), extra TEXT DEFAULT '')",
+         "INSERT INTO documents(filename,extra) VALUES('a.md','保留')")
+_c.commit()                     # PRAGMA foreign_keys 在事务内是 no-op
+_c.execute("PRAGMA foreign_keys=ON")
+_before = _c.execute("PRAGMA foreign_keys").fetchone()[0]
+_c.execute("DROP TABLE data_sources_old")
+_repair_documents_fk(_c)
+_after = _c.execute("PRAGMA foreign_keys").fetchone()[0]
+check("G8 迁移后 foreign_keys 恢复到进入前的值（原来永久停在 OFF，级联全失效）",
+      int(_before) == 1 and int(_after) == 1, f"before={_before} after={_after}")
+
+# relations：DDL 里只有 `REFERENCES entities`（没有 entities_old，因为重建时 FK 已关）
+_c = mem("""CREATE TABLE entities(id TEXT NOT NULL, branch TEXT DEFAULT 'dev',
+                                  name TEXT, PRIMARY KEY(id, branch))""",
+         """CREATE TABLE relations(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                  source_id TEXT NOT NULL REFERENCES entities(id),
+                                  target_id TEXT NOT NULL, relation_type TEXT)""")
+_repair_relations_fk(_c)
+_fks = [r["table"] for r in _c.execute("PRAGMA foreign_key_list(relations)")]
+check("G9 只有 `REFERENCES entities`（无 entities_old）时也会摘掉单列 FK",
+      _fks == [], str(_fks))
+
+_BR_DDL = """CREATE TABLE branches(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+    branch_type TEXT DEFAULT 'dev', parent_branch TEXT DEFAULT '', description TEXT DEFAULT '')"""
+# 改名函数会级联更新这些表 —— 迁移语境下它们一定存在，夹具按真库最小形态建出来
+_CASCADE = ("CREATE TABLE entities(id TEXT, branch TEXT)",
+            "CREATE TABLE relations(id INTEGER PRIMARY KEY, branch TEXT)",
+            "CREATE TABLE documents(id INTEGER PRIMARY KEY, branch TEXT)",
+            "CREATE TABLE document_chunks(id INTEGER PRIMARY KEY, branch TEXT)",
+            "CREATE TABLE merge_requests(id INTEGER PRIMARY KEY, source_branch TEXT, target_branch TEXT)",
+            "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+for _fn, _old_name, _new_name in ((_rename_release_branch, "release/v1.2", "release"),
+                                  (_rename_dev_branch, "dev/main", "dev")):
+    _c = mem(_BR_DDL, *_CASCADE,
+             "INSERT INTO branches(name) VALUES('%s'),('%s')" % (_old_name, _new_name))
+    try:
+        _fn(_c)
+        _ok = True
+    except sqlite3.IntegrityError:
+        _ok = False
+    _names = {r[0] for r in _c.execute("SELECT name FROM branches")}
+    check("G10 分支改名目标已存在时不撞 UNIQUE（原来 init_db 直接中止）：%s" % _new_name,
+          _ok and _new_name in _names, str(_names))
+
+# ══════════════════════════════════════════════════════════════════════
+# H. artifacts 归属校验（IDOR）
+# ══════════════════════════════════════════════════════════════════════
+from routers.artifacts import _artifact_scope_ok  # noqa: E402
+from repositories.artifact_repo import ArtifactRepo  # noqa: E402
+
+_ART_DDL = """CREATE TABLE artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER, kind TEXT, title TEXT, meta TEXT DEFAULT '{}',
+    preview_content TEXT DEFAULT '', preview_type TEXT DEFAULT 'none')
+    ;CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id INTEGER)"""
+_c = mem("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id INTEGER)",
+         """CREATE TABLE artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT,
+             conversation_id INTEGER, kind TEXT, title TEXT, meta TEXT DEFAULT '{}',
+             preview_content TEXT DEFAULT '', preview_type TEXT DEFAULT 'none')""",
+         "INSERT INTO conversations(id,user_id) VALUES(1,111),(2,222),(3,NULL)",
+         "INSERT INTO artifacts(id,conversation_id,kind,title) VALUES"
+         "(10,1,'report','甲的报告'),(20,2,'report','乙的报告'),(30,3,'report','匿名会话产物')")
+_u111 = {"id": 111, "username": "a", "permissions": {}}
+_u222 = {"id": 222, "username": "b", "permissions": {}}
+_a1 = ArtifactRepo(_c).get_artifact(10)
+check("H1 未启用登录（无身份）时放行（不锁死单机形态）", _artifact_scope_ok(_c, _a1, None) is True)
+check("H2 本人可读自己会话的产物", _artifact_scope_ok(_c, _a1, _u111) is True)
+check("H3 他人会话的产物被拒（IDOR 拦住）",
+      _artifact_scope_ok(_c, ArtifactRepo(_c).get_artifact(20), _u111) is False)
+check("H4 admin 全量可读",
+      _artifact_scope_ok(_c, ArtifactRepo(_c).get_artifact(20),
+                         {"id": 9, "permissions": {"admin": ["ops_manage"]}}) is True)
+check("H5 历史匿名会话（user_id 为空）不误杀",
+      _artifact_scope_ok(_c, ArtifactRepo(_c).get_artifact(30), _u111) is True)
+check("H6 仓储层可按 conversation_id 限定查询", 
+      ArtifactRepo(_c).get_artifact(20, conversation_id=1) is None
+      and ArtifactRepo(_c).get_artifact(20, conversation_id=2) is not None)
+
+_src_art = io.open("routers/artifacts.py", encoding="utf-8").read()
+_tree_art = ast.parse(_src_art)
+_eps = {}
+for _n in _tree_art.body:
+    if isinstance(_n, ast.FunctionDef):
+        for _d in _n.decorator_list:
+            if isinstance(_d, ast.Call) and getattr(_d.args[0], "value", "").startswith("/api/artifacts/{"):
+                _eps[_n.name] = any(
+                    isinstance(_x, ast.Call) and getattr(_x.func, "id", "") == "_load_owned_artifact"
+                    for _x in ast.walk(_n))
+check("H7 四个按 id 访问的端点都走归属守卫", _eps and all(_eps.values()), str(_eps))
+
 print("")
 print("=== %d PASS / %d FAIL ===" % (OK, FAIL), flush=True)
 if FAIL:
