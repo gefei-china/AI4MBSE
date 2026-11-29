@@ -374,9 +374,14 @@ def decide(verdict, *, used: int, max_used: int, seen_steps,
         _dr, _hr, _br = 0.0, 0.0, 0.0
     # ① 真·耗尽 / 触及硬停线 ⇒ 停（并写待续清单）
     if (not budget_left) or (_hr > 0 and _br >= _hr):
-        return False, ("token 预算已用 %.0f%%（硬停线 %.0f%%）⇒ 降级收尾："
-                       "不再新开续跑轮，如实列出待续事项"
-                       % (_br * 100, _hr * 100))
+        # 2026-11-29 OCR 审查（low）：比例未提供（_hr==_br==0）时原消息会报
+        # "预算已用 0%（硬停线 0%）"——数字毫无意义且误导。分开表述。
+        if _hr > 0:
+            _why_stop = "token 预算已用 %.0f%%（硬停线 %.0f%%）" % (_br * 100, _hr * 100)
+        else:
+            _why_stop = "本轮预算已被判定为不可续（未提供比例）"
+        return False, (_why_stop + "⇒ 降级收尾："
+                       "不再新开续跑轮，如实列出待续事项")
     ns = str(verdict.get("next_step") or "").strip()
     if not ns:
         return False, "评估结论缺少下一步描述，按不续跑处理"

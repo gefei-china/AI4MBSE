@@ -393,7 +393,9 @@ class PromptMixin:
             else:
                 out.append(body)          # 标题行本身等无标题内容
         res = "\n".join(out).strip()
-        return res if len(res) > cap else res + "…"
+        # 2026-11-29 OCR 审查（low）：原三元条件写反 —— 超长时不加省略号（被静默截断
+        # 却看不出少了内容），短的时候反而加"…"。改为「超长才标省略」。
+        return (res + "…") if len(res) > cap else res
 
     def _apply_role_manual_filter(self, role_text: str, ctx) -> str:
         """P0-7（2026-10-26）：按本轮**实际暴露的 MCP 工具**裁剪 role 里的工具手册段。

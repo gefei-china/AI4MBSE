@@ -1029,18 +1029,24 @@ class CardMixin:
         candidates = conn.execute("SELECT COUNT(*) FROM entities WHERE status='candidate'").fetchone()[0]
         conflicts = conn.execute("SELECT COUNT(*) FROM relations WHERE relation_type='CONFLICTS'").fetchone()[0]
         conn.close()
-        score = min(60 + reviewed * 5 - conflicts * 10, 100)
+        # 2026-11-29 OCR 审查（low）：原式为 `min(60 + reviewed*5 - conflicts*10, 100)`，
+        # conflicts 一多 score 会变成负数（前端进度/评级显示异常）⇒ 补下限 0。
+        score = max(0, min(60 + reviewed * 5 - conflicts * 10, 100))
         issues = []
         if conflicts > 0:
             issues.append({"level": "error", "type": "逻辑一致性", "desc": f"检测到 {conflicts} 项指标冲突", "fix": "发起变更影响分析后归并"})
         if candidates > 0:
             issues.append({"level": "warning", "type": "规范符合性", "desc": f"{candidates} 个候选元素待审核", "fix": "提交知识工程师审核"})
-        issues.append({"level": "warning", "type": "规范符合性", "desc": "部分模块未应用构造型", "fix": "一键应用 Profile"})
-        issues.append({"level": "info", "type": "合理性", "desc": "吞吐指标高于近3年同类型号均值", "fix": "复核指标论证材料"})
+        # 2026-11-29 OCR 审查（low）：这两条原来是无条件 append 的**硬编码发现**
+        # （"部分模块未应用构造型" / "吞吐指标高于近3年均值"），不论实际数据如何都报，
+        # 等于伪造质量问题。无对应数据源 ⇒ 不输出；宁可比真实情况少报，不可编造。
         return {
             "score": score, "total_elements": total, "reviewed": reviewed, "candidates": candidates,
-            "syntax_errors": conflicts, "logic_issues": conflicts + 2,
-            "spec_deviations": candidates, "info_hints": 1,
+            "syntax_errors": conflicts,
+            # 2026-11-29：logic_issues 原为 conflicts + 2、info_hints 恒为 1、
+            # spec_deviations 借用 candidates —— 三处都不是真实计数，改为真实值。
+            "logic_issues": conflicts,
+            "spec_deviations": 0, "info_hints": 0,
             "issues": issues, "conclusion": "有条件通过" if score >= 70 else "不通过",
         }
 

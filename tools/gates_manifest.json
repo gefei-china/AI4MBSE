@@ -3346,6 +3346,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（agent 批）medium/low 批 22 条确证缺陷的修复门禁（2026-11-29）：140 条逐条核实后修 22 条真缺陷，其余为设计权衡/假阳性/死代码类建议（完整判定见工作日志）。核心修复：auto_continue 的 done 接受任意真值 ⇒ 误判完成（改严格 is True）与 options 的 None 变字面量 'None' 假选项；orch_checkpoint 的 JSON 序列化后切片产生半截截断（改按预算截断输入）、用户中断批次占满 SQL LIMIT 饿死自动重投（SQL 侧同步排除）、mark_interrupted 返回尝试数冒充成功数（改 rowcount）；loop_progress 指纹把 result=0 与空串混同、剥掉所有 YYYY-MM-DD 连业务截止日期一起吞（只剥带时间成分的完整时间戳）；pipeline 的 intent_keywords 落库成字符串时 join 崩（类型归一）与整块加载失败静默无留痕；followup LRU 驱逐异常兜底 _QUEUES.clear() 清掉所有会话待续问题（只弹当前）；agent_todo 幂等迁移跳过 completed 回执前置；context_audit 配置读取异常与缺省方向相反静默关观测、聚合缓冲无上限（软上限+丢弃计数）；orch_interrupt SELECT→UPDATE 非原子重复消费指令（原子 UPDATE+rowcount）；final_content 结论交替项前缀抢先命中残留 '先行'（按长度降序）；session ranking 字符串取首字符、card_data 可覆盖权威 questions；prompt schema 硬切产生半截 JSON（回退完整行）；history 的 read_only workbook 不 close 泄漏句柄；cards 两处连接泄漏；async_jobs 的 _why 回落正文使无 status 任务恒判 EXPIRED。判据 26 条行为化，含 5 条变异自证。实测 26/26。"
+  },
+  {
+   "script": "verify_scan_agent_low_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent 批）剩余 low 级 15 条确证缺陷的修复门禁（2026-11-29 第六批续）：140 条 medium/low 逐条核实后，除上批 22 条外再闭环 15 条 low（完整 140 条判定台账见 .workbuddy/memory/2026-11-29.md）。核心修复：agent_todo 的 'cannot ' 过分宽泛且排在 transient 之前 ⇒ 'cannot connect to host' 类网络错误被判成能力不支持（不可自愈、不再重试），移除该短语；cards 的 review 卡无条件 append 两条硬编码『发现』（部分模块未应用构造型 / 吞吐指标高于近3年均值）⇒ 不论实际数据如何都报，等于伪造质量问题，删除并改由真实统计驱动，同时 logic_issues 的 conflicts+2、info_hints 恒 1、spec_deviations 借用 candidates 三处伪造计数改为真实值，score 补下限 0；context_compress 的空围栏 ```\\n``` 因要求两个换行而匹配不到（fence-safe 漏判）⇒ 内容段改为可选，且只保留尾部时用 MARK_TAIL（『以下内容已省略』）与随后的保留内容语序相反 ⇒ 新增 MARK_HEAD（『前面已省略』）；output_contracts 的泄漏判据带 `and path`，而顶层 path 是空串 ⇒ 顶层 schema_version 泄漏永远检不出；memory_recall 的项目记忆 SQL 未取 created_at ⇒ 下游 meta 恒空，且问候前缀正则无边界 ⇒ 'history 表结构'/'okr 怎么建' 被误判纯问候而跳过记忆召回；partial_policy 的 summarize_causes 对 truthy 非 dict 直接 .get 崩；autopilot 台账用 len(rows)（含已完成）冒充 pending；prompt 三元反转（超长不加省略号、短了反而加）；followup 截断总长超出声明 cap；loop_progress 的 HARD_CAP 注释声称『不能设太低』却取 30<65 自相矛盾（改注释不擅改行为）；import_target_guard 的 _ALNUM_CN 用 \\b 作左边界，中文紧邻处不成立。判据 45 条行为化（真函数调用 + 正则实跑 + 剥注释后的代码序），含 5 条变异自证。实测 45/45。"
   }
  ]
 }

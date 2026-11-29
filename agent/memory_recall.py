@@ -146,7 +146,11 @@ def should_recall_memory(intent: str, query: str) -> bool:
 #   · 纯问候词开头且长度 ≤10 → 跳（如"你好""您好，在吗"）；
 #   · 问候+真实诉求（如"你好，请帮我生成活动图"，较长）→ **不跳**，保留召回，
 #     否则会把有价值的任务轮次误判为纯寒暄、静默丢失记忆上下文。
-_GREETING_PREFIX_RE = re.compile(r"^(你好|您好|嗨|hi|hello|谢谢|感谢|收到|好的|ok|嗯)", re.I)
+# 2026-11-29 OCR 审查（low）：ASCII 问候词原来无边界匹配（`^hi` 会命中
+# "history 表结构"、"okr 怎么建"），短 query 因此被误判成纯问候 ⇒ 跳过记忆召回。
+# 中文分支不需边界（`^你好` 本身就是明确前缀），ASCII 分支补 \b。
+_GREETING_PREFIX_RE = re.compile(
+    r"^(?:你好|您好|嗨|谢谢|感谢|收到|好的|嗯|\bhi\b|\bhello\b|\bok\b)", re.I)
 _PLATFORM_RE = re.compile(r"我是\s*MBSE\s*平台的?通用助手")
 _MOCK_RE = re.compile(r"^[(（【\[]\s*(Mock|MOCK|mock)\s*(回答|回复|响应)?\s*[)）\]】]")
 
@@ -333,7 +337,7 @@ def recall_memories(conn, query: str, agent_id: str = "chat", scopes: list | Non
     if project_id:
         try:
             prow = conn.execute(
-                "SELECT id, category, title, content FROM project_memories "
+                "SELECT id, category, title, content, created_at FROM project_memories "
                 "WHERE project_id=? AND enabled=1 ORDER BY id", (project_id,)).fetchall()
             if prow:
                 # 相关性：复用 VectorEngine bigram 余弦（零依赖、确定性），与 agent_memory 路同口径可比

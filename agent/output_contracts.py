@@ -178,7 +178,10 @@ def _walk_proto_leak(obj, path="") -> list:
     if isinstance(obj, dict):
         for k, v in obj.items():
             child = "%s/%s" % (path, k)
-            if k == "schema_version" and path and not path.endswith("/summary"):
+            # 2026-11-29 OCR 审查（low）：原条件带 `and path`，而顶层 path 是空串（falsy）
+            # ⇒ 顶层的 schema_version 泄漏永远检测不到。合法位置只有 `.../summary`，
+            # 判据应是"不以 /summary 结尾"，不该依赖 path 是否非空。
+            if k == "schema_version" and not path.endswith("/summary"):
                 bad.append("协议键泄漏在 %s" % child)
             bad.extend(_walk_proto_leak(v, child))
     elif isinstance(obj, list):

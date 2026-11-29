@@ -267,8 +267,12 @@ _OBSTACLE_PATTERNS = (
         "conflict", "412",
     )),
     ("capability", (
-        "not supported", "unsupported", "不支持", "无此能力", "cannot ",
+        "not supported", "unsupported", "不支持", "无此能力",
         "unknown tool",
+        # 2026-11-29 OCR 审查（low）：原含过分宽泛的 "cannot "，而本组**先于** transient
+        # 匹配 ⇒ "cannot connect to host" 这类网络错误会被判成"能力不支持"（不可自愈、
+        # 不再重试）。该短语几乎匹配任何否定句，泛化收益小于误判代价 ⇒ 移除；
+        # 能力不支持仍由 not supported / unsupported / 不支持 / 无此能力 / unknown tool 覆盖。
     )),
     ("transient", (
         "timeout", "timed out", "502", "503", "504", "connection",

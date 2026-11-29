@@ -68,7 +68,10 @@ def push(conv_id: int, text: str) -> bool:
     if not s:
         return False
     if len(s) > MAX_ITEM_LEN:
-        s = s[:MAX_ITEM_LEN] + "…（已截断）"
+        # 2026-11-29 OCR 审查（low）：原为 s[:MAX_ITEM_LEN] + 后缀，总长超出声明的 cap
+        # （MAX_ITEM_LEN + len(后缀)）⇒ 按含后缀的总长截断。
+        _tail = "…（已截断）"
+        s = s[:max(0, MAX_ITEM_LEN - len(_tail))] + _tail
     t = _now()
     with _LOCK:
         if cid not in _QUEUES and len(_QUEUES) >= MAX_CONVS:

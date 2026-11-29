@@ -43,7 +43,10 @@ GUARDED_TOOL = "zhiyuan_sysmlv2_import"
 #: 包名候选的边界字符（引号/书名号/括号/空白/标点）
 _QUOTED = re.compile(r"[「『\"“']([^」』\"”'\n]{2,60})[」』\"”']")
 #: 形如 SD_通信子系统时序图 的标识符（ASCII 前缀 + 中文，常见于本仓视图包命名）
-_ALNUM_CN = re.compile(r"\b([A-Za-z]{1,6}[_\-][\u4e00-\u9fa5A-Za-z0-9_\-]{1,40})")
+#: 2026-11-29 OCR 审查（low）：原用 `\b` 作左边界，但 Python 3 的 `\b` 以 Unicode
+#: word 字符为准、中文也是 \w ⇒ "生成SD_xxx"（中文紧邻）处 \b 不成立、识别不到。
+#: 改为只要求前面不是 ASCII 标识符字符。
+_ALNUM_CN = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z]{1,6}[_\-][\u4e00-\u9fa5A-Za-z0-9_\-]{1,40})")
 
 
 def _norm_name(s) -> str:

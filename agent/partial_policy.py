@@ -541,7 +541,11 @@ def summarize_causes(verdicts) -> dict:
     """统计四类分布（供 stage 透传/观测，一眼看出"这批 partial 到底是什么病"）。"""
     counts = {c: 0 for c in CAUSE_VALUES}
     for v in (verdicts or []):
-        c = str((v or {}).get("cause") or "")
+        # 2026-11-29 OCR 审查（low）：verdicts 由多层 stage 透传，可能是混合结构；
+        # 字符串/列表是 truthy 非 dict，直接 .get 会 AttributeError 让整个统计崩。
+        if not isinstance(v, dict):
+            continue
+        c = str(v.get("cause") or "")
         if c in counts:
             counts[c] += 1
     return counts

@@ -24,11 +24,17 @@ from __future__ import annotations
 import re
 
 #: 围栏代码块（与 agent/final_content.py 同口径；语言标签可选）
-_FENCE_RE = re.compile(r"```[\w.+\-]*[ \t]*\r?\n.*?\r?\n[ \t]*```", re.S)
+#: 2026-11-29 OCR 审查（low）：原式要求语言标签后**两个**换行（`\n.*?\n`），
+#: 空代码块（```\n```，只有一个换行）匹配不到 ⇒ 围栏被当普通文本切开、
+#: fence-safe 判定漏掉空块。内容段改为可选。
+_FENCE_RE = re.compile(r"```[\w.+\-]*[ \t]*\r?\n(?:.*?\r?\n)?[ \t]*```", re.S)
 
 #: 截断标记（下游看得见"这里少了东西"，并知道去哪里取）
 MARK_MID = "\n…（中间已省略 {n} 字符，完整内容可用 tool_result_fetch 取回）…\n"
 MARK_TAIL = "\n…（以下内容已省略 {n} 字符，完整内容可用 tool_result_fetch 取回）…\n"
+#: 只保留尾部时用：省略的部分在**前面**，不能用 MARK_TAIL（"以下已省略"）
+#: 会让人以为后面才是省略内容，与随后的实际保留内容语义相反。
+MARK_HEAD = "\n…（前面已省略 {n} 字符，完整内容可用 tool_result_fetch 取回）…\n"
 
 
 def _fence_spans(text: str) -> list:
@@ -129,7 +135,9 @@ def smart_excerpt(text: str, cap: int, tail_ratio: float = 0.35) -> tuple:
         tail_only = _tail_slice(s, spans, cap)
         if tail_only:
             omitted = max(0, len(s) - len(tail_only))
-            return MARK_TAIL.format(n=omitted) + tail_only, omitted
+            # 2026-11-29 OCR 审查（low）：省略的是**头部**、随后输出的是保留的尾部，
+            # 原用 MARK_TAIL（"以下内容已省略"）与内容语序相反 ⇒ 改用 MARK_HEAD。
+            return MARK_HEAD.format(n=omitted) + tail_only, omitted
         cut = min(cap, len(s))
         return s[:cut] + MARK_TAIL.format(n=len(s) - cut), len(s) - cut
 

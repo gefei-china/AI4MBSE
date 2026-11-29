@@ -349,8 +349,10 @@ class AutoPilotMixin:
                                              % (len(auto), len(failures)),
                                    "remaining": failures},
                                   bool(failures),
-                                  {"pending": len(rows), "autoready": len(auto),
-                                   "manual": max(0, len(rows) - len(auto))})
+                                  {"pending": len(pending), "autoready": len(auto),
+                                   # 2026-11-29 OCR 审查（low）：原用 len(rows)（含 completed/deleted）
+                                   # ⇒ pending 与 manual 都虚高。本批待办的口径必须是 pending。
+                                   "manual": max(0, len(pending) - len(auto))})
         except Exception:
             pass
         if not failures and not blocked:
