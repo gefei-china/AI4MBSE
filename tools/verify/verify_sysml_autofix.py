@@ -53,11 +53,16 @@ SHOULD_FIX = [
   part v1 { part p; }
   connector c1 from v1::p to v1;
 }"""),
+    # ⚠️ 这里必须用 requirement **usage**：`satisfy <def>` 本身是语义错（[U02]
+    #    Must reference a requirement），把它"修"成 `satisfy requirement SatX by v`
+    #    会凭空造一个与被满足需求无关的新元素 —— 那是建模决策，不是语法修复。
+    #    usage 场景才是本规则真正的适用范围：去掉 v1 的 `satisfaction` 前缀即可。
     ("satisfaction 中间表示残留", """package P {
   part def V;
   part v1;
   requirement def ReqA { doc /* r */ }
-  satisfaction satisfy ReqA by v1;
+  requirement rA : ReqA;
+  satisfaction satisfy rA by v1;
 }"""),
     ("requirement def 带 refines", """package P {
   part def V;
@@ -74,6 +79,15 @@ SHOULD_FIX = [
 
 # ── 判据③：不应被自动改写的（涉及建模语义）────────────────────
 MUST_NOT_FIX = [
+    # 满足一个 requirement **def**：v2 要求引用 usage。补 usage 声明属"新增建模元素"，
+    # 早期规则会凭空生成 `satisfy requirement SatX by v`（与被满足需求零关联）来把
+    # 错误数压下去 —— 这正是 ① 号约束要防的"改到能编译为止"。现在只回滚、留给建模判断。
+    ("满足 requirement def（语义错，不该造新元素）", """package P {
+  part def V;
+  part v1;
+  requirement def ReqA { doc /* r */ }
+  satisfaction satisfy ReqA by v1;
+}"""),
     ("subject 与 satisfy 并存", """package P {
   part def V;
   part v1;

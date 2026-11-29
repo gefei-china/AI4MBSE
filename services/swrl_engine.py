@@ -159,13 +159,35 @@ class SWRLEngine:
             for r in entity_types:
                 id2name[r["id"]] = r["name"]
 
-            for r in entity_types:
-                parent = None
-                if r["parent_id"] and r["parent_id"] in id2name:
-                    parent_name = id2name[r["parent_id"]]
-                    parent = self._class_index.get(parent_name) or Thing
-                cls = type(r["name"], (parent or Thing,), {})
-                self._class_index[r["name"]] = cls
+            # ⚠️ 父类必须先建：原实现按 id 序遍历，子行 id 小于父行时
+            #   `self._class_index.get(parent_name) or Thing` 取不到父类 ⇒ 静默挂到 Thing，
+            #   层级被压平、DL 推理结论随之改变，且没有任何告警。
+            # 改为「多趟解析」：每趟只建父类已就绪的，直到没有进展。
+            pending = list(entity_types)
+            for _ in range(len(entity_types) + 1):
+                if not pending:
+                    break
+                rest, progressed = [], False
+                for r in pending:
+                    pid = r["parent_id"]
+                    parent = Thing
+                    if pid and pid in id2name:
+                        pname = id2name[pid]
+                        if pname not in self._class_index:
+                            rest.append(r)          # 父类还没建，下一趟再试
+                            continue
+                        parent = self._class_index[pname]
+                    self._class_index[r["name"]] = type(r["name"], (parent,), {})
+                    progressed = True
+                pending = rest
+                if not progressed:
+                    break
+            for r in pending:
+                # 只剩两种情况：父类成环（含自引用），或 parent_id 指向非实体行。
+                # 两者都建不出合法层级 ⇒ 回落 Thing，但必须留痕（否则只能靠推理结果异常才发现）。
+                logger.warning("本体类型 %s(id=%s) 的父类型 %s 无法解析（成环或缺失），已挂到 Thing",
+                               r["name"], r["id"], r["parent_id"])
+                self._class_index[r["name"]] = type(r["name"], (Thing,), {})
 
             prop_types = self._rows(
                 "SELECT name, type_kind, properties FROM ontology_types "
@@ -213,19 +235,18 @@ class SWRLEngine:
                 p = self._prop_index.get(rel["relation_type"])
                 src = self._individual_index.get(rel["source_id"])
                 tgt = self._individual_index.get(rel["target_id"])
-                if p and src and tgt and isinstance(p, ObjectProperty):
+                # ⚠️ 动态属性是**类**不是实例：`type(name, (ObjectProperty,), {})` 的产物
+                #   `issubclass(p, ObjectProperty)` 为真、`isinstance(p, ObjectProperty)` 为假
+                #   （owlready2 0.51 实测）。原判据恒 False ⇒ relations 一条都没进本体，
+                #   SWRL 的对象属性条件/结论匹配不到任何实例，推理恒空却报"无新事实"。
+                if p and src and tgt and isinstance(p, type) and issubclass(p, ObjectProperty):
                     try:
                         p[src].append(tgt)
-                    except Exception:
-                        try:
-                            setattr(src, rel["relation_type"], tgt)
-                        except Exception:
-                            pass
+                    except Exception as e:      # noqa: BLE001
+                        logger.debug("关系断言失败 %s --%s--> %s: %s",
+                                     rel["source_id"], rel["relation_type"], rel["target_id"], e)
 
-        self._rules_cache = self._rows(
-            "SELECT id, name, comment, body, head, priority, is_active "
-            "FROM swrl_rules ORDER BY priority DESC, id"
-        )
+        self._reload_rules_cache()
 
         self._loaded = True
         return {
@@ -234,6 +255,19 @@ class SWRLEngine:
             "individuals": len(self._individual_index),
             "rules": len(self._rules_cache),
         }
+
+    def _reload_rules_cache(self) -> None:
+        """从库重读规则缓存（供三个写方法在提交后调用）。
+
+        ⚠️ `_rules_cache` 只在 `load()` 里填充，而 `run()` 只在 `self._loaded` 为假时
+        才调 load()。服务进程里引擎实例是长驻的 ⇒ 调过 register_rule /
+        set_rule_active / delete_rule 之后缓存**永不更新**：新规则不执行，
+        已停用/已删除的规则继续执行，直到有人重新构造引擎（看起来像"改了没生效"）。
+        """
+        self._rules_cache = self._rows(
+            "SELECT id, name, comment, body, head, priority, is_active "
+            "FROM swrl_rules ORDER BY priority DESC, id"
+        )
 
     def register_rule(
         self,
@@ -251,6 +285,7 @@ class SWRLEngine:
             (name, comment, body, head, priority, 1 if is_active else 0),
         )
         self.conn.commit()
+        self._reload_rules_cache()
         return cur.lastrowid or 0
 
     def set_rule_active(self, rule_id: int, is_active: bool) -> int:
@@ -259,11 +294,13 @@ class SWRLEngine:
             (1 if is_active else 0, rule_id),
         )
         self.conn.commit()
+        self._reload_rules_cache()
         return cur.rowcount
 
     def delete_rule(self, rule_id: int) -> int:
         cur = self.conn.execute("DELETE FROM swrl_rules WHERE id=?", (rule_id,))
         self.conn.commit()
+        self._reload_rules_cache()
         return cur.rowcount
 
     def run(
@@ -486,16 +523,17 @@ class SWRLEngine:
         return body, head
 
     def _register_imp(self, rule: dict, body: str, head: str) -> None:
+        """注册 Imp。**失败必须抛出**。
+
+        原实现把异常吞掉、再建一个 antecedent/consequent 都没设的空 Imp 兜底；调用方
+        看到"没抛异常"就 `rules_run += 1` ⇒ 汇总报"已执行 N 条规则"，而 Pellet 一条都
+        没收到。推理引擎里这是最危险的一类谎报：结论为空会被当成"模型里确实没推出东西"。
+        调用方已有 except 分支把该规则计入 `rules_skipped`，这里只需让异常透传。
+        """
         from owlready2 import Imp
-        try:
-            imp = Imp(rule["name"])
-            setattr(imp, "antecedent", body)
-            setattr(imp, "consequent", head)
-        except Exception:
-            try:
-                Imp(rule["name"])
-            except Exception:
-                pass
+        imp = Imp(rule["name"])
+        setattr(imp, "antecedent", body)
+        setattr(imp, "consequent", head)
 
     def _extract_inferred_facts(self, rules: list) -> list:
         facts: list = []

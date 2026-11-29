@@ -10,8 +10,8 @@
 
   | 类别 | 行为 |
   |---|---|
-  | 纯语法等价（`connector...from...to` → `connect A to B`） | ✅ 自动改写 |
-  | 关键字等价（`refines` → `:>`、`traces` → `dependency from..to`） | ✅ 自动改写 |
+  | 纯语法等价（`connector c from A to B` → `connection c connect A to B`） | ✅ 自动改写（**保留连接名**） |
+  | 关键字等价（`refines` → `:>`、`traces` → **保留声明** + `dependency`） | ✅ 自动改写（**不删元素**） |
   | 可见性前缀补全（`import X` → `private import X`） | ✅ 自动改写 |
   | 涉及建模意图的（类型族、`satisfy` 引用谁、`subject` 与 `satisfy` 二选一、`first...if`缺条件） | ❌ **绝不改写**，只报告 |
 
@@ -87,41 +87,69 @@ def _fix_import_visibility(code: str):
 # ── 规则表 ────────────────────────────────────────────────────────
 # (规则ID, 说明, 正则, 替换, 是否需要上下文保护)
 # ⚠️ 替换文本**必须自带换行与缩进** —— 沿用原缩进会与上一行粘连（实测踩过）。
+def _rep_connector(m):
+    """`connector c1 from A to B;` → `connection c1 connect A to B;`
+
+    ⚠️ **名字不能丢**：早期替换串是 `connect \2 to \3;`（把捕获到的 name 直接丢弃），
+    `connector c1 from a to b;` 会变成匿名 `connect a to b;` —— c1 这个元素从模型里消失，
+    任何 `c1::`、trace、依赖引用当场悬空。而改写后**语法完全合法**，checker 与
+    本模块的自校验（只看错误数是否上升）都拦不住，属"静默删元素"。
+    SysML v2 的带名等价形态是 `connection <name> connect <a> to <b>;`（checker.jar 实测 0 错）。
+    无名字的 `connector from A to B;` 才退回匿名 `connect A to B;`。
+    """
+    ind, name, a, b = m.group(1), m.group(2), m.group(3), m.group(4)
+    if name:
+        return "%sconnection %s connect %s to %s;" % (ind, name, a, b)
+    return "%sconnect %s to %s;" % (ind, a, b)
+
+
 RULES = [
     # ⚠️ R01（import 可见性前缀）**不在此表**：它需要判断"是否已有前缀"，
     #    用正则必然出错（见 _fix_import_visibility 的踩坑记录）故走独立函数处理。
 
-    ("R02_connector_to_connect", "connector...from...to → connect A to B",
-     re.compile(r"^(\s*)connector\s+\w+\s+from\s+(.+?)\s+to\s+(.+?)\s*;\s*$", re.M),
-     r"\1connect \2 to \3;",
-     "v2 无 connector 记法，connect 是等价写法"),
+    ("R02_connector_to_connect", "connector [name] from A to B → connection name connect A to B",
+     re.compile(r"^(\s*)connector\s+(?:(\w+)\s+)?from\s+(.+?)\s+to\s+(.+?)\s*;\s*$", re.M),
+     _rep_connector,
+     "v2 无 connector 记法；connect 是等价写法，带名字时必须保留名字"),
 
-    ("R03_satisfaction_prefix", "satisfaction satisfy R by V → satisfy requirement r : R by V",
+    ("R03_satisfaction_prefix", "satisfaction satisfy R by V → satisfy R by V",
      re.compile(r"^(\s*)satisfaction\s+satisfy\s+(\w+)\s+by\s+(.+?)\s*;\s*$", re.M),
-     # ⚠️ 命名必须是大驼峰（requirement usage 命名规范）：
-     # 早期版本生成 r_sat_ReqXxx 蛇形名，被 sysml_v2_lint 判为违规（实测 9 处）。
-     # ⇒ 规则文本本身就要合规，否则 autofix 会持续生产不合规产物。
-     r"\1satisfy requirement Sat\2 by \3;",
-     "`satisfaction` 是中间表示节点名，误入文本"),
+     # ⚠️ 只去掉 v1 的 `satisfaction` 节点名，**不新建元素**。
+     # 早期替换串是 `satisfy requirement Sat\2 by \3;`：它凭空声明了一个**未定型**的
+     # requirement usage（`SatR` 与 R 之间没有任何关联），于是「满足的是哪条需求」这条
+     # 语义在产物里彻底丢失 —— 而语法合法、checker 0 错，自校验也看不出问题。
+     # 去掉前缀后 `satisfy R by V;` 直接引用原需求（checker.jar 实测 0 错）。
+     r"\1satisfy \2 by \3;",
+     "`satisfaction` 是 v1 中间表示节点名，误入文本"),
 
     # R04：refines → :>。**三种形态都要覆盖**（实测踩过：漏了 `def` 形态，
     #      而真实样例写的正是 `requirement def B refines A;` ⇒ 规则完全不匹配）。
     #      ① `requirement def B refines A;`  ② `requirement B refines A;`  ③ 带体 `... {`
     #      统一用 `(?:def\s+)?` 可选匹配，一棵树覆盖前两种；带体单独一条。
-    ("R04_refines_to_specializes", "requirement [def] r refines R → r :> R（无体）",
-     re.compile(r"^(\s*)requirement\s+(?:def\s+)?(\w+)\s+refines\s+(\w+)\s*;", re.M),
-     r"\1requirement def \2 :> \3;",
+    # ⚠️ `def` 必须**原样保留**：早期替换串硬写 `requirement def`，于是
+    #   `requirement B refines A;`（usage）会被改成 `requirement def B :> A;` ——
+    #   把 requirement **usage 变成了 definition**，元素种类与模型结构都变了，
+    #   而且语法合法、错误数不变，自校验拦不住。usage 形态的合法写法是
+    #   `requirement B :> A;`、def 形态是 `requirement def B :> A;`（均 checker 实测 0 错）。
+    ("R04_refines_to_specializes", "requirement [def] r refines R → r :> R（无体，保留 def）",
+     re.compile(r"^(\s*)requirement\s+(def\s+)?(\w+)\s+refines\s+(\w+)\s*;", re.M),
+     r"\1requirement \2\3 :> \4;",
      "v2 用 :> 表 specializes/refines 关系"),
 
-    ("R04b_refines_to_specializes_body", "requirement [def] r refines R → r :> R（带体）",
-     re.compile(r"^(\s*)requirement\s+(?:def\s+)?(\w+)\s+refines\s+(\w+)\s*(\{)", re.M),
-     r"\1requirement def \2 :> \3 \4",
+    ("R04b_refines_to_specializes_body", "requirement [def] r refines R → r :> R（带体，保留 def）",
+     re.compile(r"^(\s*)requirement\s+(def\s+)?(\w+)\s+refines\s+(\w+)\s*(\{)", re.M),
+     r"\1requirement \2\3 :> \4 \5",
      "v2 用 :> 表 specializes/refines 关系"),
 
-    ("R05_traces_to_dependency", "requirement [def] A traces B → dependency from A to B",
-     re.compile(r"^(\s*)requirement\s+(?:def\s+)?(\w+)\s+traces\s+(\w+)\s*;", re.M),
-     r"\1dependency from \2 to \3;",
-     "v2 无 traces 关键字，用 dependency 表达追溯"),
+    # ⚠️ 不能"用 dependency 顶替整条声明"：早期替换串 `dependency from \2 to \3;` 把
+    #   `requirement A traces B;` 整行换掉 ⇒ 元素 A **不再被声明**，后续任何
+    #   `A::`、`satisfy ... A` 引用都变悬空引用，模型里平白少一个需求。
+    #   正确做法是保住声明、在其后追加追溯边（两条语句）；`requirement A;` /
+    #   `requirement def A;` 与 `dependency` 均 checker 实测 0 错。
+    ("R05_traces_to_dependency", "requirement [def] A traces B → 保留声明 + dependency from A to B",
+     re.compile(r"^(\s*)requirement\s+(def\s+)?(\w+)\s+traces\s+(\w+)\s*;", re.M),
+     r"\1requirement \2\3;\n\1dependency from \3 to \4;",
+     "v2 无 traces 关键字；dependency 是官方弱追溯，声明本身必须保留"),
 
     ("R06_extend_to_include", "extend X : Y → include use case X : Y",
      re.compile(r"^(\s*)extend\s+(\w+)\s*:\s*(\w+)\s*;", re.M),

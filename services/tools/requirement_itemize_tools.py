@@ -329,8 +329,26 @@ def itemize(text, domain="", source_ref="", project="EVTM"):
 
 
 def _esc(text):
-    """doc /* */ 里不能出现 */ ，转义。"""
-    return _as_text(text).replace("*/", "*/")
+    """块注释正文转义：`doc /* ... */` 里不能出现结束符 `*/`（会提前闭合）。
+
+    ⚠️ 原实现是 `replace("*/", "*/")` —— 把 `*/` 换成它自己，**空操作**。
+    需求原文里出现 `*/` 并不罕见（从 PDF/代码里抄来的片段、正则 `.*/`、路径 `a/*/b`），
+    真出现时生成的 `doc /* ... */` 在此处提前闭合，后半句变成裸文本 ⇒ 产物语法错，
+    且报错位置离根因很远。改写成 `* /`（多一个空格，阅读无差别，但不再构成结束符）。
+    """
+    return _as_text(text).replace("*/", "* /")
+
+
+def _esc_str(text):
+    """双引号字符串字面量转义：反斜杠 → `\\`、双引号 → `\"`、换行 → `\n`。
+
+    实测（checker.jar，2026-11-29）：`attribute ac = "他要求 "零缺陷" 交付";`
+    直接 verdict=block / n_hard=6；转成 `\"` 后 0 错。原 `_esc` 对字符串不做任何处理，
+    验收条件里只要有一个引号/换行，整段需求视图就变成语法错（而这条链路是批量生成，
+    一条坏就把整包打成 block）。
+    """
+    t = _as_text(text).replace("\\", "\\\\").replace('"', '\\"')
+    return t.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
 
 
 def _build_view(items, project):
@@ -365,7 +383,7 @@ def _build_view(items, project):
         # verify 关系要等 N5 有验证用例元素后再补（与 satisfy 同一口径）。
         _ac = _as_text(i.get("acceptance_criteria"))
         if _ac:
-            L.append('    attribute acceptanceCriteria = "%s";' % _esc(_ac))
+            L.append('    attribute acceptanceCriteria = "%s";' % _esc_str(_ac))
         L.append("  }")
     # 派生/细化关系：**只在有明确依据时生成**
     # ⚠️ 实测踩过：早期版本按「同 category 就细化」⇒ 6 条无 subject 的需求全挂到第1 条上，

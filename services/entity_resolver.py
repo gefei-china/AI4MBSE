@@ -298,17 +298,31 @@ def list_dup_candidates(conn, status: str | None = None, limit: int = 50) -> lis
 # ═══════════ 4. 确认/驳回候选 ═══════════
 
 def review_candidate(conn, cid: int, action: str, operator: str = "知识工程师",
-                     branch: str = "personal") -> dict:
+                     branch: str | None = None) -> dict:
     """确认=合并 / 驳回=标记 rejected。
 
     修复：合并失败必须透传 error（此前静默 ok=True 导致前端误报成功、候选卡在 pending）；
     源实体缺失/废弃的孤儿候选自动驳回清理，避免待审队列永久卡死。
+
+    ⚠️ `branch` 默认 **None**（此前是硬写 "personal"）：`entities` 主键是复合键
+    (id, branch)，同一 id 在 dev/personal/release 各存一份。候选对是**在建候选的那条
+    分支**里算出来的，而路由层调用时只传 3 个位置参数 ⇒ 一条 dev 分支的候选会被拿
+    到 personal 分支做合并校验：轻则恒报「源实体不存在」，重则同 id 实体在 personal
+    也存在，于是**合错了分支**（dev 的重复项没动，personal 的两个实体被合并）。
+    现在默认从候选 `evidence.branch` 还原（`_insert_dup_candidate` 建候选时写入），
+    旧候选没有该字段才回落 personal。
     """
     row = conn.execute("SELECT * FROM entity_dup_candidates WHERE id=?", (cid,)).fetchone()
     if not row:
         return {"ok": False, "error": "候选不存在"}
     if row["status"] != "pending":
         return {"ok": False, "error": f"该候选已处理（{row['status']}）"}
+    if not branch:
+        try:
+            branch = (json.loads(row["evidence"] or "{}").get("branch") or "") or "personal"
+        except Exception as e:      # noqa: BLE001
+            logger.warning("候选 #%s 的 evidence 解析失败，分支回落 personal: %s", cid, e)
+            branch = "personal"
     if action == "confirm":
         keep = conn.execute(
             "SELECT id FROM entities WHERE id=? AND branch=? AND status!='deprecated'", (row["keep_id"], branch)).fetchone()
@@ -322,9 +336,11 @@ def review_candidate(conn, cid: int, action: str, operator: str = "知识工程�
             conn.commit()
             return {"ok": True, "action": "reject", "auto_rejected": True,
                     "reason": "源实体不存在或已废弃，无法合并，已自动驳回清理"}
+        # ⚠️ 必须把 branch 透传下去：`merge_entities` 的 branch 默认仍是 "personal"，
+        #   这里校验过 (id, branch) 却按 personal 去合并，等于校验了一个分支、改了另一个分支。
         result = merge_entities(conn, row["keep_id"], row["dup_id"],
                                 operator=operator, score=row["score"], method=row["method"],
-                                save_audit=True)
+                                save_audit=True, branch=branch)
         if not result.get("ok"):
             return {"ok": False, "error": result.get("error", "合并失败")}
         conn.execute("UPDATE entity_dup_candidates SET status='merged', reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
@@ -390,10 +406,16 @@ def merge_entities(conn, keep_id: str, dup_id: str, operator: str = "知识工�
                      (json.dumps(merged, ensure_ascii=False), keep_id, branch))
 
         # 关系重指向
-        rc1 = conn.execute("UPDATE relations SET source_id=? WHERE source_id=? AND status!='deprecated'",
-                           (keep_id, dup_id)).rowcount
-        rc2 = conn.execute("UPDATE relations SET target_id=? WHERE target_id=? AND status!='deprecated'",
-                           (keep_id, dup_id)).rowcount
+        # ⚠️ 必须带 branch：`relations` 也有 branch 列，且 source_id/target_id 是**跨分支共享**
+        #   的实体 id（实测 dev/personal/release 各 83 条关系，指向同一批实体 id）。
+        #   不带过滤时，在 personal 合并两个实体会把 dev/release 里指向 dup 的关系
+        #   一起改指 keep —— 别的分支的模型被静默篡改，且没有任何审计线索。
+        rc1 = conn.execute(
+            "UPDATE relations SET source_id=? WHERE source_id=? AND branch=? AND status!='deprecated'",
+            (keep_id, dup_id, branch)).rowcount
+        rc2 = conn.execute(
+            "UPDATE relations SET target_id=? WHERE target_id=? AND branch=? AND status!='deprecated'",
+            (keep_id, dup_id, branch)).rowcount
         total_rel = rc1 + rc2
 
         # dup 软删除
@@ -402,15 +424,17 @@ def merge_entities(conn, keep_id: str, dup_id: str, operator: str = "知识工�
         # P2（2026-09-07）entity_aliases 写入侧：dup 本名 → keep 别名；
         # 已指向 dup 的历史别名一并重定向到 keep（合并后 mention 仍可召回 canonical）。
         if dup["name"] != keep["name"]:
-            write_entity_alias(conn, keep_id, dup["name"], branch=keep["branch"] or "dev",
+            write_entity_alias(conn, keep_id, dup["name"], branch=branch,
                                source_doc=dup["source_doc"] or "",
                                source_type="entity_merge", created_by=operator)
-        conn.execute("UPDATE entity_aliases SET entity_id=? WHERE entity_id=?", (keep_id, dup_id))
+        # 同理限定分支：别名的 entity_id 也是跨分支共享的 id
+        conn.execute("UPDATE entity_aliases SET entity_id=? WHERE entity_id=? AND branch=?",
+                     (keep_id, dup_id, branch))
 
         # 审计：graph_edit_logs + entity_merges
         _log_graph_edit(conn, "merge_entity", dup_id,
                         {"into": keep_id, "props_merged": new_keys, "aliases": aliases,
-                         "score": score}, operator)
+                         "score": score, "branch": branch}, operator)
         if save_audit:
             conn.execute(
                 "INSERT INTO entity_merges (keep_id,dup_id,score,method,operator,props_merged,relations_redirected,status) "
@@ -460,35 +484,66 @@ def merge_relation(conn, keep_id: int, dup_id: int, operator: str = "知识工�
         docs.add(keep["source_doc"])
     if dup["source_doc"]:
         docs.add(dup["source_doc"])
-    conn.execute("UPDATE relations SET properties=?, source_doc=? WHERE id=?",
-                 (json.dumps(keep_props, ensure_ascii=False),
-                  ", ".join(sorted(d for d in docs if d)), keep_id))
-    conn.execute(
-        "UPDATE relations SET status='deprecated', reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
-        (operator, dup_id))
-
-    # 审计留痕（graph_edit_logs + CommitRepo 打点，失败仅打印不阻断业务）
-    _log_graph_edit(conn, "merge_relation", str(dup_id),
-                    {"into": keep_id, "props_merged": new_keys,
-                     "keep_source": keep["source_doc"] or ""}, operator)
+    # ⚠️ 整个变更序列包写事务：原实现是「改 keep 属性」+「软删 dup」两条独立 UPDATE，
+    #    进程在两者之间死掉 ⇒ 属性已并、dup 还活着（半合并脏数据，无法判断该重试还是回滚）。
+    in_tx = conn.in_transaction
+    if not in_tx:
+        conn.execute("BEGIN IMMEDIATE")
     try:
-        from repositories.commit_repo import CommitRepo
-        row = conn.execute("SELECT branch FROM relations WHERE id=?", (keep_id,)).fetchone()
-        CommitRepo(conn).create_commit(
-            row["branch"] or "dev", "merge",
-            f"关系去重合并：#{dup_id} → #{keep_id}",
-            {"relations": [keep_id, dup_id]},
-            {"keep_id": keep_id, "dup_id": dup_id, "props_merged": new_keys}, actor=operator)
+        conn.execute("UPDATE relations SET properties=?, source_doc=? WHERE id=?",
+                     (json.dumps(keep_props, ensure_ascii=False),
+                      ", ".join(sorted(d for d in docs if d)), keep_id))
+        conn.execute(
+            "UPDATE relations SET status='deprecated', reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP WHERE id=?",
+            (operator, dup_id))
+
+        # 审计留痕（graph_edit_logs + CommitRepo 打点，失败仅记录不阻断业务）
+        _log_graph_edit(conn, "merge_relation", str(dup_id),
+                        {"into": keep_id, "props_merged": new_keys,
+                         "keep_source": keep["source_doc"] or ""}, operator)
+        try:
+            from repositories.commit_repo import CommitRepo
+            row = conn.execute("SELECT branch FROM relations WHERE id=?", (keep_id,)).fetchone()
+            CommitRepo(conn).create_commit(
+                row["branch"] or "dev", "merge",
+                f"关系去重合并：#{dup_id} → #{keep_id}",
+                {"relations": [keep_id, dup_id]},
+                {"keep_id": keep_id, "dup_id": dup_id, "props_merged": new_keys}, actor=operator)
+        except Exception as e:      # noqa: BLE001
+            logger.warning("relation merge 提交打点失败（不阻断业务）: %s", e)
+        if not in_tx:
+            conn.commit()
     except Exception as e:
-        print(f"[commit_repo] relation merge 提交打点失败（不阻断业务）: {e}")
-    conn.commit()
+        if not in_tx:
+            conn.rollback()
+        logger.error("merge_relation 失败（已整体回滚）: keep=%s dup=%s err=%s", keep_id, dup_id, e)
+        return {"ok": False, "error": f"关系合并失败，已整体回滚: {e}"}
     return {"ok": True, "keep_id": keep_id, "dup_id": dup_id,
             "deprecated": dup_id, "merged_props": new_keys}
 
 
 # ═══════════ 6. 合并撤销 ═══════════
 
-def rollback_merge(conn, merge_id: int, operator: str = "知识工程师") -> dict:
+def _merge_branch_of(conn, dup_id: str) -> str:
+    """从合并审计日志里取回该 dup 的合并分支。
+
+    `entity_merges` 表没有 branch 列（建表在分支化之前），但 `merge_entities` 会把
+    branch 写进 `graph_edit_logs.payload` —— 撤销时按它还原作用域，老记录取不到就返回 ""
+    （空 = 保持历史行为，不按分支过滤）。
+    """
+    try:
+        lg = conn.execute(
+            "SELECT payload FROM graph_edit_logs WHERE op='merge_entity' AND node_id=? "
+            "ORDER BY id DESC LIMIT 1", (str(dup_id),)).fetchone()
+        if lg:
+            return (json.loads(lg["payload"] or "{}").get("branch") or "")
+    except Exception as e:      # noqa: BLE001
+        logger.debug("回滚取分支失败（按历史行为处理）: %s", e)
+    return ""
+
+
+def rollback_merge(conn, merge_id: int, operator: str = "知识工程师",
+                   branch: str | None = None) -> dict:
     """E-7：撤销合并——恢复 dup 状态、移除补入属性、关系回指。
 
     B1 修复：原单条 UPDATE 把关系两端同时置为 dup_id，会把「仅一端指向 keep」
@@ -501,21 +556,29 @@ def rollback_merge(conn, merge_id: int, operator: str = "知识工程师") -> di
     row = conn.execute("SELECT * FROM entity_merges WHERE id=?", (merge_id,)).fetchone()
     if not row or row["status"] != "merged":
         return {"ok": False, "error": "合并不存在或已撤销"}
+    # ⚠️ 不限定分支的回滚是**比合并更危险**的反向破坏：会把别的分支里同名 id 的实体
+    #   从 deprecated 拉回 candidate，并把别人分支的关系一并改指 —— 两个分支同时坏。
+    #   合并分支优先取显式入参，其次从审计日志还原（见 _merge_branch_of）。
+    branch = branch or _merge_branch_of(conn, row["dup_id"])
+    _bw = " AND branch=?" if branch else ""
+    _ba = (branch,) if branch else ()
 
     in_tx = conn.in_transaction
     if not in_tx:
         conn.execute("BEGIN IMMEDIATE")
     try:
         # 恢复 dup 状态
-        conn.execute("UPDATE entities SET status='candidate' WHERE id=?", (row["dup_id"],))
+        conn.execute("UPDATE entities SET status='candidate' WHERE id=?" + _bw,
+                     (row["dup_id"],) + _ba)
         # 关系回指 dup：source 端点与 target 端点分开回写（B1：防双端双写）
-        conn.execute("UPDATE relations SET source_id=? WHERE source_id=? AND status!='deprecated'",
-                     (row["dup_id"], row["keep_id"]))
-        conn.execute("UPDATE relations SET target_id=? WHERE target_id=? AND status!='deprecated'",
-                     (row["dup_id"], row["keep_id"]))
+        conn.execute("UPDATE relations SET source_id=? WHERE source_id=? AND status!='deprecated'" + _bw,
+                     (row["dup_id"], row["keep_id"]) + _ba)
+        conn.execute("UPDATE relations SET target_id=? WHERE target_id=? AND status!='deprecated'" + _bw,
+                     (row["dup_id"], row["keep_id"]) + _ba)
         # 属性移除补入项
         keep_props = json.loads(conn.execute(
-            "SELECT properties FROM entities WHERE id=?", (row["keep_id"],)).fetchone()["properties"] or "{}")
+            "SELECT properties FROM entities WHERE id=?" + _bw,
+            (row["keep_id"],) + _ba).fetchone()["properties"] or "{}")
         for k in json.loads(row["props_merged"] or "[]"):
             keep_props.pop(k, None)
         # 移除合并时追加的 aliases 项（dup 原名）——E-7 可撤销语义完整化
@@ -526,8 +589,8 @@ def rollback_merge(conn, merge_id: int, operator: str = "知识工程师") -> di
                 keep_props["aliases"] = aliases
             else:
                 keep_props.pop("aliases", None)
-        conn.execute("UPDATE entities SET properties=? WHERE id=?",
-                     (json.dumps(keep_props, ensure_ascii=False), row["keep_id"]))
+        conn.execute("UPDATE entities SET properties=? WHERE id=?" + _bw,
+                     (json.dumps(keep_props, ensure_ascii=False), row["keep_id"]) + _ba)
         conn.execute("UPDATE entity_merges SET status='rolled_back', rollback_at=CURRENT_TIMESTAMP WHERE id=?",
                      (merge_id,))
         _log_graph_edit(conn, "rollback_merge", row["dup_id"],
@@ -812,6 +875,15 @@ def run_rule_preprocess(conn, threshold: float = 0.62) -> dict:
         norms[r["id"]] = normalize_full(r["name"])
 
     # 2) 强规则：归一化后完全相等 → 自动对齐（无需 Canopy，直接配对）
+    #
+    # ⚠️ 三处都必须带分支，此前只有分组键带（by_norm），配对/去重/合并调用都没带：
+    #    · 去重键 (keep_id, dup_id) 不含分支 ⇒ dev 的一对已 `seen` 后，personal 的同 id 对
+    #      被直接跳过（同一 id 跨分支并存，实测 61 组）—— 另外两个分支永远不入库；
+    #    · merge_entities 不传 branch ⇒ 默认 'personal'，在 dev/release 上跑等于拿
+    #      personal 的同 id 实体去合并（合并主体都错了）；
+    #    · 返回值不检查 ⇒ merge_entities 用 {"ok": False} 报错而不抛异常，
+    #      `auto_aligned += 1` 把失败计成成功（与 detect_and_save_candidates 的 P0-2 同源）。
+    merge_failed = 0
     by_norm = {}
     for r in rows:
         by_norm.setdefault((r["branch"], r["entity_type"], norms[r["id"]]), []).append(dict(r))
@@ -822,23 +894,31 @@ def run_rule_preprocess(conn, threshold: float = 0.62) -> dict:
         grp_sorted = sorted(grp, key=lambda e: (e.get("status") != "reviewed", e.get("created_at") or ""))
         keep = grp_sorted[0]
         for dup in grp_sorted[1:]:
-            key = tuple(sorted([keep["id"], dup["id"]]))
+            key = (branch,) + tuple(sorted([keep["id"], dup["id"]]))
             if key in seen:
                 continue
             seen.add(key)
             try:
-                merge_entities(conn, keep["id"], dup["id"], operator="auto",
-                               score=1.0, method="rule_normalize")
-                aligned_ids.add(dup["id"])
+                res = merge_entities(conn, keep["id"], dup["id"], operator="auto",
+                                     score=1.0, method="rule_normalize", branch=branch)
+            except Exception as e:      # noqa: BLE001
+                merge_failed += 1
+                logger.warning("强规则合并异常 %s→%s (branch=%s): %s",
+                               dup["id"], keep["id"], branch, e)
+                continue
+            if res.get("ok"):
+                aligned_ids.add((branch, dup["id"]))
                 auto_aligned += 1
-            except Exception:
-                skipped += 1
+            else:
+                merge_failed += 1
+                logger.warning("强规则合并失败 %s→%s (branch=%s): %s",
+                               dup["id"], keep["id"], branch, res.get("error"))
 
     # 3) Canopy 分桶（未自动对齐的剩余实体）
     nb_map = _load_neighbor_sets(conn, [r["id"] for r in rows])  # P2 图邻域特征
     buckets = {}
     for r in rows:
-        key = _canopy_key(r["entity_type"], r["name"])
+        key = _canopy_key(r["entity_type"], r["name"], branch=r["branch"])
         buckets.setdefault(key, []).append(dict(r))
 
     for bucket_items in buckets.values():
@@ -849,11 +929,12 @@ def run_rule_preprocess(conn, threshold: float = 0.62) -> dict:
                 a, b = bucket_items[i], bucket_items[j]
                 if a["id"] == b["id"]:
                     continue
-                key = tuple(sorted([a["id"], b["id"]]))
+                _br = a.get("branch") or b.get("branch") or ""
+                key = (_br,) + tuple(sorted([a["id"], b["id"]]))
                 if key in seen:
                     continue
                 # 已被强规则自动合并（dup 已 deprecated）的实体跳过
-                if a["id"] in aligned_ids or b["id"] in aligned_ids:
+                if (_br, a["id"]) in aligned_ids or (_br, b["id"]) in aligned_ids:
                     continue
                 # 归一化后完全相等 → 已被强规则处理，跳过（避免重复）
                 if norms[a["id"]] == norms[b["id"]]:
@@ -874,13 +955,25 @@ def run_rule_preprocess(conn, threshold: float = 0.62) -> dict:
                         "keep_name": keep["name"],
                         "dup_name": dup["name"],
                         "same_type": True,
+                        "branch": _br,
                         "norm_a": norms[a["id"]],
                         "norm_b": norms[b["id"]],
                     }
+                    # 幂等判据必须带分支：同一对 id 在 dev/personal 各是一条**不同的候选**
+                    # （实体是 (id, branch) 复合主键），只按 id 判存在会让先建的分支
+                    # 把其它分支的候选整条挡掉。
                     ex = conn.execute(
-                        "SELECT id FROM entity_dup_candidates WHERE keep_id=? AND dup_id=?",
-                        (keep["id"], dup["id"])).fetchone()
-                    if not ex:
+                        "SELECT evidence FROM entity_dup_candidates WHERE keep_id=? AND dup_id=? "
+                        "AND status='pending'", (keep["id"], dup["id"])).fetchall()
+                    _dup_exists = False
+                    for _e in ex:
+                        try:
+                            if (json.loads(_e["evidence"] or "{}").get("branch") or "") == _br:
+                                _dup_exists = True
+                                break
+                        except Exception as _je:      # noqa: BLE001
+                            logger.debug("候选 evidence 解析失败（按不重复处理）: %s", _je)
+                    if not _dup_exists:
                         conn.execute(
                             "INSERT INTO entity_dup_candidates (keep_id,dup_id,entity_type,score,vec_score,fuzzy_score,method,evidence,status) "
                             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -892,7 +985,7 @@ def run_rule_preprocess(conn, threshold: float = 0.62) -> dict:
                     skipped += 1
     conn.commit()
     return {"input_n": len(rows), "auto_aligned": auto_aligned, "candidates": candidates,
-            "skipped": skipped, "method": "rule_preprocess"}
+            "skipped": skipped, "merge_failed": merge_failed, "method": "rule_preprocess"}
 
 
 # ── 8.4 工序② LLM 实体解析：成对判定（消歧 + 对齐 + 冲突裁决 + 理由 + 置信度） ──
