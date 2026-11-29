@@ -146,7 +146,11 @@ class AgentRepo(BaseRepo):
             "model_provider_id": data.get("model_provider_id"),
             "model_params": json.dumps(data.get("model_params", {}) or {}, ensure_ascii=False),
             "hil_level": data.get("hil_level", "L0"),
-            "kb_required": 1 if data.get("kb_required") else 0,
+            # 2026-11-29 OCR 审查（high）：None=本次不更新（与 hil_level/kb_scope 同纪律）。
+            # 原写法 `1 if data.get("kb_required") else 0` 会把缺省 None 静默写成 0，
+            # 任何未感知该字段的保存都会关掉知识库检索。显式 False 才写 0。
+            **({} if data.get("kb_required") is None else
+               {"kb_required": 1 if data["kb_required"] else 0}),
             "kb_scope": kb_scope_json if kb_scope is not None else None,
             "icon": data.get("icon", "🤖"),
             "status": data.get("status", "active"),

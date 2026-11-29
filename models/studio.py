@@ -102,7 +102,10 @@ class AgentIn(BaseModel):
     #   Agent **静默降级**成 L0（实测：requirement_analysis 种子 L2、库中已被存成 L0）。
     #   POST 新建时由 router 归一为 "L0"。
     hil_level: Optional[str] = None
-    kb_required: Optional[bool] = False
+    # 2026-11-29 OCR 审查（high）：原缺省 False 会让「未感知该字段的 PUT」把既有
+    # kb_required=1 静默覆盖成 0 —— 与 hil_level/intent_keywords 同一类缺陷。
+    # None = 本次不更新（保留既有值）；显式 True/False 才更新；POST 新建由 router 归一。
+    kb_required: Optional[bool] = None
     kb_scope: Optional[dict] = None  # KB-S：None=不更新（保留既有值）；{}=清空；{mode,branches,docs}=自定义范围
     # ★★ 2026-10-30：缺省改 None（与 hil_level / kb_scope 同一纪律）—— PUT 更新时
     #   None = **保留既有值**，只有显式传 [] 才表示"清空"。

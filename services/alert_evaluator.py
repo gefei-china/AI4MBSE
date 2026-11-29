@@ -312,6 +312,13 @@ def notify_alert_webhook(rule: dict, metric: str, actual: float, threshold: floa
     import hmac as hmac_mod
     import uuid as uuid_mod
     import httpx
+    # 2026-11-29 OCR 审查（high · SSRF）：notify_url 由用户建规则时原样入库，
+    # 直接 httpx.post 可打环回/私网/元数据端点。复用 web_tools 的纯函数判据（零 IO），
+    # 与会话化 web_fetch 同一套白名单，避免两处口径漂移。
+    from adapters.web_tools import is_allowed_url
+    _ok, _why = is_allowed_url(rule.get("notify_url") or "")
+    if not _ok:
+        return False
     try:
         body = {
             "protocol": "a2a", "version": "0.1", "kind": "event",

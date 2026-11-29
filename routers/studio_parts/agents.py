@@ -14,6 +14,9 @@ def create_agent(body: AgentIn, conn=Depends(db_session), user=Depends(current_u
     # 2026-10-16：新建时 hil_level 缺省归一为 L0（模型侧默认已改 None，见 models/studio.py）
     if data.get("hil_level") is None:
         data["hil_level"] = "L0"
+    # 2026-11-29：kb_required 模型缺省改 None（PUT 保留既有值），新建时归一为 False。
+    if data.get("kb_required") is None:
+        data["kb_required"] = False
     sanitized = _sanitize_agent_meta(data)
     aid = repo.create_agent(data)
     audit(audit_user(user), "agent_create", f"创建Agent: {body.display_name} ({body.name})", conn=conn)

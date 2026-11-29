@@ -3310,6 +3310,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（services 批 high）8 条缺陷的修复门禁（2026-11-29）：A entity_resolver 的分支隔离四处漏改 —— A1 review_candidate 的 branch 默认硬写 personal，而候选是在建候选那条分支里算出来的（entities 主键 (id,branch)，实测 61 组同 id 跨分支）⇒ dev 的候选被拿到 personal 校验：轻则恒报『源实体不存在』，重则同 id 实体在 personal 也存在而合并错分支；A2 merge_entities 的 relations/entity_aliases 只按 id 改（两表 id 跨分支共享）⇒ 合并 personal 会把 dev/release 指向 dup 的关系一起改指；A3 rollback_merge 同理且更危险（把别的分支的 deprecated 拉回 candidate）；A4/A5 run_rule_preprocess 的 Canopy 桶键与 seen 去重键都不含 branch ⇒ 跨分支同名被配对、第二分支被 seen 吃掉（同文件 detect_and_save_candidates 早已修过，这一半漏改）；A6 合并返回 ok=False 时仍 += 1（该函数用返回值报错、不抛异常）；A7 merge_relation 两条 UPDATE 无事务，中途失败留半合并脏数据。B swrl_engine 四处推理正确性缺陷 —— B1 类层级按 id 序遍历，子 id 小于父 id 时静默挂 Thing（层级压平、DL 结论改变、无告警）；B2 动态属性是类不是实例（type(name,(ObjectProperty,),{}) ⇒ isinstance 恒 False、issubclass 为真，owlready2 0.51 实测），relations 一条都没进本体，SWRL 对象属性条件全匹配不到；B3 规则缓存只在 load() 填、写方法不失效 ⇒ 长驻实例新规则不跑、删掉的还跑；B4 _register_imp 吞异常并建空 Imp，调用方照样 rules_run += 1（推理引擎谎报『已执行 N 条』）。C sysml_v2_autofix 四条规则违反『只做语义等价改写』契约 —— C1 R02 丢弃捕获到的连接名（connector c1 → connect，元素 c1 消失、引用悬空）；C2 R03 凭空新建未定型 requirement usage（与被满足需求零关联）；C3 R04/R04b 硬写 requirement def ⇒ usage 被提升为 definition；C4 R05 整行换成 dependency ⇒ 原声明被删；四条改写后语法都合法，checker 与自校验都拦不住，故改为保留名字/不新建元素/保留 def/保留声明（均 checker.jar 实测 0 错）。D requirement_itemize 的 _esc 是空操作（replace('*/','*/')）⇒ 原文含 */ 时 doc 注释提前闭合，另补 _esc_str 转义引号/换行（实测裸引号 verdict=block/6 错）。判据全部行为化（内存库直调 + 失败注入 + 真校验器），另含 D3 走真实 _build_view 生成链路（原文含 */ 与引号/换行，产物 0 错）与 6 条变异自证证明旧写法确实判红。实测 31/31。"
+  },
+  {
+   "script": "verify_scan_next_batch_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（models/llm/workflows/plugin_system 批）3 条确证缺陷的修复门禁（2026-11-29）：本批 118 条意见逐条核实后先闭环 3 条真缺陷，其余保留证据不假装全绿。A plugin_system/store/installs.py 的 critical SQL 注入 —— manifest.runtime.legacy_table 用户可控且 validate_manifest 原样透传 runtime，表名拼进 SELECT 可构造 UNION 子查询绕过『未上架不可安装』闸门，改为白名单只认 legacy_sync.TABLE_KIND 真正支持的 5 张表，并验证合法 legacy 恢复路径不误杀；B services/alert_evaluator.py 的 high SSRF —— notify_url 用户建规则时原样入库、直接 httpx.post，可打环回/私网/169.254.169.254 元数据端点，改为复用 adapters.web_tools.is_allowed_url 纯函数判据（与 web_fetch 同源避免口径漂移），行为化断言环回 URL 在 post 之前就返回 False；C models/studio.py + repositories/agent_repo.py 的 high 字段静默覆盖 —— kb_required 默认 False 会让任何未感知该字段的 PUT 把既有 true 写成 0、静默关掉知识库检索（与 hil_level/intent_keywords 同类事故），改为模型默认 None=不更新、仓储层 None 不进 diff、新建路由归一 False。判据 21 条全部行为化（内存库直调 + monkeypatch 拦截 + 真模型实例化），含 4 条变异自证证明旧写法确实判红；修正过程中 3 条 FAIL 均为夹具自身错误（executescript 两参 / 审计表列不全 / 源文件变量被覆盖致变异打空），非产品缺陷。实测 21/21。"
   }
  ]
 }

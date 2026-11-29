@@ -52,7 +52,11 @@ def install(conn, plugin_id, user, enabled=True):
         except (ValueError, TypeError):
             _rt = {}
         _lt, _lid = _rt.get("legacy_table"), _rt.get("legacy_id")
-        if _lt and _lid is not None:
+        # 2026-11-29 OCR 审查（critical · SQL 注入）：_lt 来自用户可控的 manifest.runtime，
+        # 表名无法参数化，直接拼接会让构造过的 manifest 借 SELECT 绕过「未上架不可安装」闸门。
+        # 白名单只认 legacy_sync 双向桥真正支持的表（TABLE_KIND 单一真理源），新增表必须同步补此处。
+        from plugin_system.legacy_sync import TABLE_KIND as _LEGACY_TABLES
+        if isinstance(_lt, str) and _lt in _LEGACY_TABLES and _lid is not None:
             try:
                 _legacy_restore = conn.execute(
                     "SELECT 1 FROM %s WHERE id=?" % _lt, (_lid,)).fetchone() is not None
