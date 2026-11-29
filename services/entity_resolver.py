@@ -297,7 +297,8 @@ def list_dup_candidates(conn, status: str | None = None, limit: int = 50) -> lis
 
 # ═══════════ 4. 确认/驳回候选 ═══════════
 
-def review_candidate(conn, cid: int, action: str, operator: "", branch: str = "personal",str = "知识工程师") -> dict:
+def review_candidate(conn, cid: int, action: str, operator: str = "知识工程师",
+                     branch: str = "personal") -> dict:
     """确认=合并 / 驳回=标记 rejected。
 
     修复：合并失败必须透传 error（此前静默 ok=True 导致前端误报成功、候选卡在 pending）；

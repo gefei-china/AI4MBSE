@@ -27,7 +27,8 @@ from core.domain.text_normalize import normalize_predicate, normalize_prop_key
 logger = logging.getLogger(__name__)
 
 
-def _survivorship_apply(conn, target_id: str, cand, operator: str) -> dict:
+def _survivorship_apply(conn, target_id: str, cand, operator: str,
+                        branch: str | None = None) -> dict:
     """P0 方案 v2 / S1：确认挂靠时的 survivorship 择优合并。
 
     对齐 MDM golden record / Senzing full attribution：
@@ -38,9 +39,19 @@ def _survivorship_apply(conn, target_id: str, cand, operator: str) -> dict:
     - lineage 审计：graph_edit_logs 记录 op='survivorship_align'，含本次补齐 key 与别名
     返回 {props_merged: [key...], alias_added: bool}
     """
-    row = conn.execute(
-        "SELECT name, properties, source_doc FROM entities WHERE id=? AND status!='deprecated'",
-        (target_id,)).fetchone()
+    # ⚠️ `entities` 主键是 **复合键 (id, branch)**（真库有 61 组同 id 跨
+    #   dev/personal/release）。不带 branch 过滤的 SELECT/UPDATE 会命中**任意分支**
+    #   的副本、并一次改写所有分支 —— 确认入库写的是 personal 分支，却把 dev/release
+    #   的同 id 实体属性一起改了。branch 有值时必须精确到分支。
+    if branch:
+        row = conn.execute(
+            "SELECT name, properties, source_doc FROM entities "
+            "WHERE id=? AND branch=? AND status!='deprecated'",
+            (target_id, branch)).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT name, properties, source_doc FROM entities WHERE id=? AND status!='deprecated'",
+            (target_id,)).fetchone()
     if not row:
         return {"props_merged": [], "alias_added": False}
     try:
@@ -67,11 +78,13 @@ def _survivorship_apply(conn, target_id: str, cand, operator: str) -> dict:
         aliases.append(cand_name)
         target_props["aliases"] = aliases
         alias_added = True
-    conn.execute("UPDATE entities SET properties=? WHERE id=?",
-                 (json.dumps(target_props, ensure_ascii=False), target_id))
+    _br_sql = " AND branch=?" if branch else ""
+    _br_arg = (branch,) if branch else ()
+    conn.execute("UPDATE entities SET properties=? WHERE id=?" + _br_sql,
+                 (json.dumps(target_props, ensure_ascii=False), target_id) + _br_arg)
     if not row["source_doc"] and (cand["source_doc"] or ""):
-        conn.execute("UPDATE entities SET source_doc=? WHERE id=?",
-                     (cand["source_doc"], target_id))
+        conn.execute("UPDATE entities SET source_doc=? WHERE id=?" + _br_sql,
+                     (cand["source_doc"], target_id) + _br_arg)
     # ★ 2026-11-18：graph_edit_logs 补 trace_id（列不存在自动降级）
     from core.audit import with_trace as _wt_sa
     _gcols, _gvals = _wt_sa(conn, "graph_edit_logs",
@@ -87,9 +100,8 @@ def _survivorship_apply(conn, target_id: str, cand, operator: str) -> dict:
     # P2（2026-09-07）entity_aliases 写入侧：mention 原文 → canonical 别名映射
     # （此前只写 properties.aliases，实体别名表空转；写入后供检索召回 + sync-aliases 同步词典）
     try:
-        _br = conn.execute("SELECT branch FROM entities WHERE id=?", (target_id,)).fetchone()
         from services.entity_resolver import write_entity_alias as _wea
-        _wea(conn, target_id, cand_name, branch=(_br["branch"] if _br else "personal"),
+        _wea(conn, target_id, cand_name, branch=(branch or "personal"),
              source_doc=cand["source_doc"] or "", source_type="survivorship_align",
              created_by=operator)
     except Exception as _ae:  # noqa: BLE001
@@ -806,8 +818,11 @@ def extract_candidates(conn, query: str, chunk_ids: list | None = None,
     candidates = []
     rejected = []
     # P1-2 批量消歧：pending 且非 sysml 直连的名称一次建索引，循环内零全表扫
+    # ⚠️ 必须传 branch：默认 None 是"全分支扫描"的旧语义，会把 dev/release 的同名
+    #   实体当作重复来源 ⇒ 确认时 dup_action='align' 会把候选并进**别的分支**的实体。
     disamb = _disambiguate_many(conn, [
-        n["name"] for n in nodes if n.get("name") and not n.get("sysml_entity_id")])
+        n["name"] for n in nodes if n.get("name") and not n.get("sysml_entity_id")],
+        branch=_AI_INGEST_BRANCH)
     for n in nodes:
         if not n.get("name"):
             continue
@@ -1071,8 +1086,11 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
     name_to_id = {}
     norm_to_id = {}
     from core.domain.text_normalize import normalize_name as _norm
+    # ⚠️ 只收写入分支的实体：跨分支建表会让确认期的关系连接指向 dev/release 的 id，
+    #   与 bulk_create/entity_aliases 写的 personal 分支错位。
     for n in conn.execute(
-            "SELECT id, name FROM entities WHERE status!='deprecated'").fetchall():
+            "SELECT id, name FROM entities WHERE status!='deprecated' AND branch=?",
+            (_AI_INGEST_BRANCH,)).fetchall():
         name_to_id[n["name"]] = n["id"]
         norm_to_id.setdefault(_norm(n["name"]), n["id"])
 
@@ -1145,7 +1163,8 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
             if dup_action == "align":
                 # 对齐合并：不建新节点，chunk 溯源指向已有实体（消歧前置到确认环节）
                 # P0 方案 v2 / S1：survivorship 择优——属性补齐 + 别名并入 + 来源挂接（lineage 审计）
-                _sv = _survivorship_apply(conn, c["match_entity_id"], c, operator)
+                _sv = _survivorship_apply(conn, c["match_entity_id"], c, operator,
+                                          branch=_AI_INGEST_BRANCH)
                 if c["chunk_id"]:
                     row = conn.execute("SELECT linked_entity_ids FROM document_chunks WHERE id=?",
                                        (c["chunk_id"],)).fetchone()
@@ -1174,7 +1193,8 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
                 continue
             if dup_action == "align":
                 # P0 方案 v2 / S1：批内同名对齐同样走 survivorship（属性补齐+别名并入）
-                _sv = _survivorship_apply(conn, _existed_id, c, operator)
+                _sv = _survivorship_apply(conn, _existed_id, c, operator,
+                                          branch=_AI_INGEST_BRANCH)
                 if c["chunk_id"]:
                     row = conn.execute("SELECT linked_entity_ids FROM document_chunks WHERE id=?",
                                        (c["chunk_id"],)).fetchone()

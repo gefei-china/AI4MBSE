@@ -3292,6 +3292,12 @@
    "tier": "pr",
    "timeout": 120,
    "reason": "流式 Markdown 渲染门禁（2026-11-29）：用 node vm + 最小 DOM 替身**直接执行** static/js/mods/11-pipeline.js 里的真函数（不复制逻辑），断言围栏代码块、增量追加、原文真源（_streamRawText）在「中断续写 / 转后台 / 收尾围栏」三条路径下都不丢字、不重复、不残留 ```。实测 18/18。"
+  },
+  {
+   "script": "verify_scan_services_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（services 批）10 条 critical 的修复门禁（2026-11-29）：A entity_resolver.review_candidate 签名被写坏（operator: \"\" 是注解而非默认值，默认值错挂到名为 str 的形参）⇒ 路由层 3 参调用直接 TypeError，去重确认全挂；B graph_provenance._version_chain 查 sysml_versions 不存在的 version/sysml_version/message 列，异常被 _safe_rows 吞 ⇒ 追溯面板版本段恒空（改沿 parent_id 串真实修订链）；C job_queue.pick_next 领取是 check-then-act，两个 worker 都能匹配 ⇒ 同一作业跑两遍且白烧 attempt（改 CAS + rowcount=1）；D orch_supervisor 分桶缺 still_alive/attempt_exhausted 键 ⇒ KeyError 被外层 except 吞掉、整轮自动重投中断且返回里看不出来；E ontology_cq 注释剥离不认字面量/IRI ⇒ 校验文本≠执行文本（WITH x AS (SELECT '--') DELETE 可过白名单；IRI 里的 # 被当注释截断可藏写操作），改 SQL 禁注释 + SPARQL 字面量感知剥离；F sparql_sync 只捕 FusekiUnavailable ⇒ CLEAR DEFAULT 之后某 chunk 语法错（HTTP 500）冒泡成 500，数据集已空却无人知道，改一并捕获并标 partial；G staging_fuse 对 sqlite3.Row 调 .get() ⇒ 属性维度静默不参与打分/合并循环中断（本仓 row_factory=sqlite3.Row 没有 get）；H swrl_engine 陈旧清理无闸 ⇒ 物化器异常或只跑 rule_ids 子集时，把其他规则的待审事实一起删掉（已裁决永不删，待审就白丢了）；I meta_tools 顶层 target 未并入 spec ⇒ 除新建外的 update/bind/unbind/enable/disable/delete 全部报『需要 target』；J vector2graph 确认期写库未按复合主键 (id, branch) 隔离 ⇒ UPDATE entities 一次改写 dev/release 同 id 副本、消歧与名称索引跨分支可把候选并进别的分支。判据全部行为化（内存库直调函数 + 竞态注入），另含 8 条变异自证证明旧写法确实判红。实测 39/39。"
   }
  ]
 }

@@ -129,11 +129,11 @@ def _four_way(conn, a, b, weights: dict) -> dict:
     name_a, name_b = str(a["entity_name"] or ""), str(b["entity_name"] or "")
     type_a, type_b = str(a["entity_type"] or ""), str(b["entity_type"] or "")
     try:
-        props_a = json.loads(a["properties"] or "{}") if isinstance(a.get("properties"), str) else (a.get("properties") or {})
+        props_a = _props_of(a)
     except Exception:  # noqa: BLE001
         props_a = {}
     try:
-        props_b = json.loads(b["properties"] or "{}") if isinstance(b.get("properties"), str) else (b.get("properties") or {})
+        props_b = _props_of(b)
     except Exception:  # noqa: BLE001
         props_b = {}
 
@@ -161,11 +161,34 @@ def _DEFAULTS_WEIGHTS() -> dict:
     return json.loads(_DEFAULTS["weights"])
 
 
+def _props_of(row) -> dict:
+    """取行的 properties 并解析成 dict。
+
+    ⚠️ 必须用**索引**访问：本仓 `conn.row_factory = sqlite3.Row`（见
+    database/connection.py），`sqlite3.Row` **没有 `.get()`**。历史写法
+    `isinstance(a.get("properties"), str)` 在第一次比较候选时抛 AttributeError，
+    被外层 try 吞成"属性路 = 0 分"（甚至中断整个合并循环）——
+    融合闸看着在跑，属性维度其实一直没参与打分。
+    """
+    _keys = getattr(row, "keys", None)
+    if _keys is None or "properties" not in tuple(_keys()):
+        return {}
+    raw = row["properties"]
+    if isinstance(raw, str):
+        try:
+            val = json.loads(raw or "{}")
+            return val if isinstance(val, dict) else {}
+        except Exception as _pe:    # noqa: BLE001
+            logger.warning("staging_fuse: properties 不是合法 JSON，按空属性处理: %s", _pe)
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def _pick_keep(a, b) -> tuple:
     """keep 选择：信息更丰富者（confidence 高 / properties 键多 / 名称长）。返回 (keep, dup)。"""
     def _richness(r):
         try:
-            props = json.loads(r["properties"] or "{}") if isinstance(r.get("properties"), str) else (r.get("properties") or {})
+            props = _props_of(r)
             pn = len(props) if isinstance(props, dict) else 0
         except Exception:  # noqa: BLE001
             pn = 0

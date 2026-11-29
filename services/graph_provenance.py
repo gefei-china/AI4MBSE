@@ -122,13 +122,30 @@ class GraphProvenanceService(BaseService):
             (filename, f"%{hint[:60]}%", self.CHUNK_LIMIT))
 
     def _version_chain(self, version_id: int | None) -> list:
+        """从 `sysml_versions.id` 起沿 `parent_id` 向上取修订链（新 → 旧）。
+
+        ⚠️ 历史缺陷：这里曾查 `version/sysml_version/message` 三列——`sysml_versions`
+        真实表结构里**都没有**（真实列见 schema.py：version_label / status / adopted /
+        parent_id / message_id）。于是每次查询都 OperationalError，又被 `_safe_rows`
+        吞掉 ⇒ `version_chain` 恒为 `[]`，追溯面板的「版本」段永远是空的。
+        现在只查真实列，并把 parent_id 链走通（最多 CHAIN_LIMIT 层，防环）。
+        """
         if not version_id:
             return []
-        return self._safe_rows(
-            """SELECT id, version, sysml_version, created_by, created_at, message
-               FROM sysml_versions WHERE id=? OR sysml_version_id=?
-               ORDER BY sysml_version""",
-            (version_id, version_id))
+        chain: list = []
+        seen: set = set()
+        cur = version_id
+        while cur and cur not in seen and len(chain) < 20:
+            seen.add(cur)
+            row = self._safe_one(
+                """SELECT id, version_label, status, adopted, parent_id,
+                          created_by, created_at, message_id
+                   FROM sysml_versions WHERE id=?""", (cur,))
+            if not row:
+                break
+            chain.append(row)
+            cur = row.get("parent_id")
+        return chain
 
     def _audit_trail(self, entity_id: str | None = None,
                      relation_id: int | None = None) -> list:

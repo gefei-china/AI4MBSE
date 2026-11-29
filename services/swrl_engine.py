@@ -349,10 +349,12 @@ class SWRLEngine:
         # 无法把 SWRL 头 materialize 回实体，用它保障"规则可执行"可落地可验证。
         # Pellet 仍作为 OWL DL 推理器尽力运行（一致性/等价/内置断言语义）。
         materialized = []
+        materialize_ok = True
         try:
             from services.swrl_materializer import execute_rules_sql
             materialized = execute_rules_sql(self.conn, rules)
         except Exception as _me:
+            materialize_ok = False
             summary.warnings.append("SQL 物化器异常（已跳过）: " + str(_me))
 
         # 去重（按 subject|predicate|object）
@@ -388,11 +390,28 @@ class SWRLEngine:
                  fact["subject"], fact["predicate"], fact["object"],
                  fact.get("confidence", 1.0)),
             )
-        for (fid, rid, ftype, s, p, o) in self.conn.execute(
-                "SELECT id, rule_id, fact_type, subject, predicate, object "
-                "FROM inferred_facts WHERE is_accepted=0").fetchall():
-            if (rid, ftype, s, p, o) not in keep_keys:
-                stale_pending_ids.append(fid)
+        # ⚠️ 陈旧清理必须**加两道闸**，否则会误删待审事实（数据丢失）：
+        #   ① 物化器失败 ⇒ keep_keys 为空 ⇒ 原写法会把**全部**未裁决事实删光，
+        #      而本轮其实一条也没重新推出来；
+        #   ② `rule_ids` 只跑规则子集 ⇒ keep_keys 只含子集产物 ⇒ 原写法会把
+        #      其他规则的有效待审事实一并清掉。
+        #   ⇒ 物化失败直接跳过清理；子集运行时把清理范围限定在本次执行的规则内。
+        if not materialize_ok:
+            summary.warnings.append("物化器失败，跳过陈旧事实清理（避免误删未裁决事实）")
+        else:
+            if target_ids:
+                _ph = ",".join("?" * len(target_ids))
+                _rows = self.conn.execute(
+                    "SELECT id, rule_id, fact_type, subject, predicate, object "
+                    "FROM inferred_facts WHERE is_accepted=0 AND rule_id IN (" + _ph + ")",
+                    tuple(target_ids)).fetchall()
+            else:
+                _rows = self.conn.execute(
+                    "SELECT id, rule_id, fact_type, subject, predicate, object "
+                    "FROM inferred_facts WHERE is_accepted=0").fetchall()
+            for (fid, rid, ftype, s, p, o) in _rows:
+                if (rid, ftype, s, p, o) not in keep_keys:
+                    stale_pending_ids.append(fid)
         if stale_pending_ids:
             self.conn.executemany(
                 "DELETE FROM inferred_facts WHERE id=?",

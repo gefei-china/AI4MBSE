@@ -175,7 +175,8 @@ def scan_once(conn=None, *, max_runs: int = 3, stale_s: int | None = None,
     :param include_failed: 是否连 `failed` 任务一并重跑（默认否：可能副作用已落一半）
     """
     res = {"scanned": 0, "resumed": [], "eligible": [], "skipped": [], "already_running": [],
-           "maxed_out": [], "unrecoverable": [], "daily_budget": 0, "resumed_today": 0,
+           "maxed_out": [], "unrecoverable": [], "still_alive": [], "attempt_exhausted": [],
+           "daily_budget": 0, "resumed_today": 0,
            "budget_exhausted": False}
     if conn is not None:
         return _scan_conn(conn, res, max_runs=max_runs, stale_s=stale_s,
@@ -192,6 +193,15 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
                include_failed: bool) -> dict:
     """真正的扫描逻辑（连接由调用方持有 —— 便于测试注入内存库）。"""
     from agent.orch_checkpoint import prepare_resume, apply_resume, touch, resumable
+
+    # ⚠️ 分桶键必须齐：`prepare_resume` 真的会返回 reason="still_alive" /
+    #   "attempt_exhausted:N"，而 res 历史上只预置了 unrecoverable 等键 ⇒
+    #   `res[bucket].append()` 抛 KeyError，被本函数底部的 `except Exception` 吞掉，
+    #   **整轮扫描就此中断**（后续候选一个都不再判），且返回里看不出任何异常。
+    #   一个陈旧的 attempt-exhausted 孤儿批次就能静默关掉整轮自动重投。
+    for _k in ("still_alive", "attempt_exhausted", "unrecoverable", "skipped",
+               "eligible", "resumed", "already_running", "maxed_out"):
+        res.setdefault(_k, [])
 
     try:
         # ★ 2026-11-10：**必须**排除用户主动中断的批次。
@@ -227,7 +237,7 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
                 bucket = ("still_alive" if reason == "still_alive"
                           else "attempt_exhausted" if reason.startswith("attempt_exhausted")
                           else "unrecoverable")
-                res[bucket].append({"run_id": rid, "why": reason})
+                res.setdefault(bucket, []).append({"run_id": rid, "why": reason})
                 continue
 
             ck = dec.get("checkpoint") or {}

@@ -114,12 +114,69 @@ SPARQL_SEEDS = [
 ]
 
 
+def _strip_sparql_comments(text: str) -> str:
+    """去掉 SPARQL 的 `#` 行注释，但**跳过 IRI 与字符串字面量**。
+
+    ⚠️ 历史缺陷：`re.sub(r"#[^\\n]*", "")` 会把 IRI 里的 `#` 当注释起点
+    （`<http://ex#Foo>` 是**合法 IRI**），于是"被校验的文本"和"发给 Fuseki 的文本"
+    不是同一份 —— 攻击者可以把 `; INSERT DATA {...}` 藏在 IRI fragment 后面，
+    校验看到的是被截断的干净前缀，执行时却是完整原文。
+    这里按字符扫描：`<...>` 内、`"..."`/`'...'`/三引号内原样保留，只有裸 `#`
+    才截到行尾 —— 与 Fuseki 的注释语义一致。
+    """
+    out: list[str] = []
+    i, n = 0, len(text or "")
+    while i < n:
+        ch = text[i]
+        if ch == "<":                      # IRI：原样保留到 '>'
+            j = text.find(">", i + 1)
+            if j < 0:
+                out.append(text[i:])
+                break
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if ch in ("'", '"'):               # 字符串字面量（含三引号）
+            tri = text[i:i + 3]
+            if tri in ("'''", '"""'):
+                j = text.find(tri, i + 3)
+                if j < 0:
+                    out.append(text[i:])
+                    break
+                out.append(text[i:j + 3])
+                i = j + 3
+                continue
+            j = i + 1
+            while j < n and text[j] != ch:
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if ch == "#":                      # 裸 `#` ⇒ 注释到行尾
+            j = text.find("\n", i)
+            if j < 0:
+                break
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def validate_query(query: str) -> tuple[str, str]:
     """只读白名单校验。返回 (ok, err)。防注入的**判据**（不是装饰）：
-    ① 去注释后单条语句；② 以 SELECT/WITH 开头；③ 无写操作/PRAGMA/ATTACH 词；
-    ④ 无分号（拒多语句；分号在字符串字面量里也拒 —— 收紧面换安全，CQ 用不到）。"""
-    q = re.sub(r"--[^\n]*", "", str(query or ""))
-    q = q.strip()
+    ① 无注释；② 单条语句；③ 以 SELECT/WITH 开头；④ 无写操作/PRAGMA/ATTACH 词；
+    ⑤ 无分号（拒多语句；分号在字符串字面量里也拒 —— 收紧面换安全，CQ 用不到）。
+
+    ⚠️ 为什么**不允许注释**而不是"去注释后再校验"：去掉注释后的文本与真正
+    执行的文本语义不同（例如 `WITH x AS (SELECT '--') DELETE FROM t`  Strip 后
+    变成 `WITH x AS (SELECT '` —— 看着像合规 SELECT，执行仍是 DELETE）。
+    只要存在"校验文本 ≠ 执行文本"，白名单就是可绕过的。CQ 不需要注释，直接拒。
+    """
+    raw = str(query or "")
+    if "--" in raw or "/*" in raw:
+        return False, "不允许注释（仅单条只读查询）"
+    q = raw.strip()
     if not q:
         return False, "查询为空"
     if ";" in q:
@@ -135,14 +192,14 @@ def validate_query(query: str) -> tuple[str, str]:
 def validate_sparql(query: str) -> tuple[str, str]:
     """SPARQL 档只读白名单。返回 (ok, err)。
 
-    判据：① 去 `#` 注释后单条语句；② 允许 `PREFIX`/`BASE` 声明前导（标准语法，
+    判据：① 去 `#` 注释（**IRI/字面量感知**，见 `_strip_sparql_comments`）后单条语句；
+    ② 允许 `PREFIX`/`BASE` 声明前导（标准语法，
     首版漏了它 ⇒ 带 PREFIX 的合法 CQ 全被拒、降级成 skip —— 真机抓到）；
     ③ 主句以 SELECT/ASK 开头（CQ 是布尔/绑定问题，不收 CONSTRUCT/DESCRIBE ——
     返回图没法判 empty/nonempty）；④ 无 SPARQL Update 写动词（含 LOAD/CLEAR
     这类不叫 update 但会改图的）；⑤ 无分号（拒多语句）。
     """
-    q = re.sub(r"#[^\n]*", "", str(query or ""))
-    q = q.strip()
+    q = _strip_sparql_comments(str(query or "")).strip()
     if not q:
         return False, "查询为空"
     if ";" in q:

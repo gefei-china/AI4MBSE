@@ -368,10 +368,26 @@ def sync_to_fuseki(
                 cli.update(_build_insert(chunk), timeout=timeout)
         if preserved:
             _manual.reinsert_manual(cli, preserved, timeout=timeout)
-    except FusekiUnavailable as e:
+    except (FusekiUnavailable, FusekiQueryError) as e:
+        # ⚠️ `FusekiQueryError`（HTTP 400/500，例如某个 chunk 语法非法）必须一起接住。
+        #   历史缺陷：只捕 FusekiUnavailable ⇒ 查询类错误直接冒泡成 HTTP 500，
+        #   而此时 `CLEAR DEFAULT` **已经执行**、后续 chunk 只写了一半 ——
+        #   数据集是"空的或残缺的"，调用方却只看到一句 500，不知道镜像已坏。
         return {
             "ok": False,
-            "error": "Fuseki 写入失败: " + str(e),
+            "partial": True,
+            "error": ("Fuseki 写入失败（已 CLEAR，镜像可能不完整，需重新同步）: "
+                      + str(e)),
+            "duration_ms": int((time.time() - started) * 1000),
+            "fuseki_url": base_url,
+        }
+    except Exception as e:      # 兜底：已清空的数据集不能只留一个 500 就没人管
+        logger.exception("sparql_sync 同步异常（数据集可能已清空/残缺）")
+        return {
+            "ok": False,
+            "partial": True,
+            "error": ("同步异常（已 CLEAR，镜像可能不完整，需重新同步）: "
+                      + type(e).__name__ + ": " + str(e)),
             "duration_ms": int((time.time() - started) * 1000),
             "fuseki_url": base_url,
         }

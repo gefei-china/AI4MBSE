@@ -126,8 +126,15 @@ def exec_capability_tool(name: str, arguments: dict | None = None,
                         keyword=args.get("keyword") or "",
                         limit=int(args.get("limit") or 100))
     if name in META_APPLY_NAMES:
+        # ⚠️ schema 里 `target` 是**顶层**字段（目标名/id），而 `capability_admin`
+        #   的 `_validate` / `preview` 是从 `spec.get("target")` 读的。
+        #   历史缺陷：这里只透传 spec ⇒ update/bind/unbind/enable/disable/delete
+        #   全部报「%s 需要 target（目标名字或 id）」，即除新建外的动作**一律不可用**。
+        _spec = dict(args.get("spec") or {})
+        if str(args.get("target") or "").strip() and not _spec.get("target"):
+            _spec["target"] = args.get("target")
         r = CA.propose(kind=args.get("kind"), action=args.get("action"),
-                       spec=args.get("spec") or {},
+                       spec=_spec,
                        agent_id=str(ctx.get("agent") or ""),
                        conversation_id=int(ctx.get("conversation_id") or 0),
                        run_id=int(ctx.get("run_id") or 0),

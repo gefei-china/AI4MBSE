@@ -317,13 +317,23 @@ def pick_next(conn, worker_id: str = "", lease_s: int = 300) -> dict | None:
     if not pick:
         return None
     try:
-        conn.execute(
+        # ⚠️ 领取必须是 **CAS（比较并交换）**，不能只按 id + status 更新。
+        #   历史缺陷：`WHERE id=? AND status IN ('queued','running')` 对两个并发 worker
+        #   都会命中（第一个把它改成 running，第二个匹配的正是 running），两边都拿到
+        #   该行 ⇒ 同一作业被执行两次、attempt 被白烧一次。现在把 pick 时看到的
+        #   status 与 lease_until 原值一起作为条件，rowcount!=1 即说明被别人抢先。
+        cur = conn.execute(
             "UPDATE job_jobs SET status='running', worker_id=?, lease_until=?, "
-            "heartbeat_at=?, attempt=attempt+1, updated_at=? WHERE id=? AND "
-            "status IN ('queued','running')",
-            (worker_id or "w1", lease, now, now, int(pick["id"])))
+            "heartbeat_at=?, attempt=attempt+1, updated_at=? "
+            "WHERE id=? AND status=? AND IFNULL(substr(lease_until,1,19),'')=?",
+            (worker_id or "w1", lease, now, now, int(pick["id"]),
+             (pick.get("status") or "queued"),
+             (pick.get("lease_until") or "").strip()[:19]))
         conn.commit()
     except Exception:
+        return None
+    if cur.rowcount != 1:
+        # 被别的 worker 抢先领取：本次放弃（作业仍在别人手里，调用方下一轮再取）
         return None
     return get(conn, int(pick["id"]))
 

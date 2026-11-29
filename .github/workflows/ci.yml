@@ -437,6 +437,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_core_fixes.py
 
+      # 2026-11-29：ocr scan（services 批）—— 去重确认签名被写坏、版本链恒空、
+      # 作业领取无 CAS（双跑）、分桶 KeyError 中断整轮续跑、CQ 白名单可绕过、CLEAR 后写失败冒泡。
+      - name: Guard 服务层扫描修复（39 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_services_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）
