@@ -33,9 +33,12 @@
   - 不删除旧表数据；plugins 侧删除只做软删（status='removed'），保留审计
 """
 import json
+import logging
 import re
 import sqlite3
 from datetime import datetime
+
+logger = logging.getLogger("mbse.plugin.legacy_sync")
 
 # 旧表 ↔ 能力类型
 TABLE_KIND = {"skills": "skill", "tools": "tool", "mcp_servers": "mcp",
@@ -356,8 +359,11 @@ def sync_from_legacy(conn, table, row_id):
                     "VALUES (?,?,?,?)",
                     (pid, _new_ver, json.dumps(mf, ensure_ascii=False),
                      "published" if status == "published" else "submitted"))
-        except Exception:
-            pass  # 同步桥不阻断主流程（既有纪律），缺表时跳过
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29（静默兜底账本 B2）：「同步桥不阻断主流程」是既有纪律，
+            # 但连一行日志都没有 ⇒ 版本记录（plugin_versions）漏写时，
+            # 表现是「历史版本页少了一条」，谁也想不到是这里吞掉的。
+            logger.warning("版本记录写入失败（同步桥降级，主流程继续）: %s", _e)
         conn.execute(
             "UPDATE plugins SET description=?, category=?, status=?, scope=?, current_version=?, "
             "manifest_json=?, updated_at=? WHERE plugin_id=?",

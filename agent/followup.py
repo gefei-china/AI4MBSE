@@ -47,7 +47,18 @@ _QUEUES: dict = {}
 
 
 def _now() -> float:
-    return time.time()
+    """单调时钟（秒）。**刻意不用 `time.time()`**。
+
+    2026-11-29 OCR 审查（low）：本模块所有时间用途都是「**本进程内的差值**」
+    （TTL 判定 `_now() - TTL_SEC`、LRU 取最小入队时刻），只需要单调性，
+    不需要挂钟语义。而挂钟会被 NTP 校时 / 手动改表 / DST 前后跳：
+      · 往回跳 ⇒ 队列里的项"永不过期"（10 分钟前的补充影响现在这轮）；
+      · 往前跳 ⇒ 刚投的指令立刻过期被丢（用户以为生效了，实际没带上）。
+    `time.monotonic()` 在同一进程内单调不减，两个方向都不会误判。
+    ⚠️ 因此存进 `_QUEUES` 的时间戳**不可**与 `time.time()` 互比、也不可落库；
+       本模块从未这样做（队列是纯内存结构）。
+    """
+    return time.monotonic()
 
 
 def push(conv_id: int, text: str) -> bool:

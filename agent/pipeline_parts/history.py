@@ -834,8 +834,11 @@ class HistoryMixin:
                     finally:
                         try:
                             wb.close()
-                        except Exception:
-                            pass
+                        except Exception as _ce:      # noqa: BLE001
+                            # 2026-11-29（静默兜底账本 B2）：close 失败本身不致命，
+                            # 但句柄没释放 ⇒ Windows 上后续删除/覆盖该附件会报占用，
+                            # 届时只有这条日志能证明「是当初没关掉」。
+                            logger.debug("xlsx 句柄释放失败（可能影响该附件的后续删除）: %s", _ce)
             except Exception:
                 skipped.append(fname)
                 continue
@@ -1542,14 +1545,19 @@ class HistoryMixin:
             rows = conn.execute(
                 "SELECT id, role, content FROM messages WHERE conversation_id=? AND role IN ('user','assistant') "
                 "ORDER BY id", (conversation_id,)).fetchall()
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29（静默兜底账本 B2）：legacy 兜底路径读库失败 ⇒ 返回空历史，
+            # 与「这个会话真的没有消息」同形。上层的「上下文为什么是空的」排查全靠这条。
+            logger.warning("legacy 历史读取失败（按空历史降级）: %s", _e)
             return []
         finally:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as _ce:              # noqa: BLE001
+                    # 2026-11-29（静默兜底账本 B2）：连接没关掉 = 连接泄漏，
+                    # 长驻进程会慢慢耗尽连接池，只在日志里能看见。
+                    logger.warning("legacy 历史读取的连接释放失败（连接泄漏）: %s", _ce)
         if not rows:
             return []
         msgs = []

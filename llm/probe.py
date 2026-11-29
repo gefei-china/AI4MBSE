@@ -34,9 +34,12 @@ HTTP 200：常量向量、维度与存量不一致（检索侧静默 0 命中）
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 from typing import Any, Optional
+
+logger = logging.getLogger("mbse.llm.probe")
 
 # 1x1 透明 PNG：视觉通道探针用最小合法图像，避免真的花掉图片 token。
 PX_PNG_B64 = (
@@ -354,6 +357,10 @@ def probe(cfg: dict, deep: bool = True) -> dict:
     # 任一检查点的 r.json()/float() 无保护解析异常（非 JSON 响应、嵌入维度非数字）
     # 会冒泡成 500，用户看到的是「探测接口崩了」而非结构化的 fail 检查项。
     except Exception as e:
+        # 2026-11-29（静默兜底账本 B1）：错误串虽已回给前端，但**服务端日志没有**。
+        # 用户报「点测试直接失败」时，没有这条就无法区分是本函数兜底还是上游 500。
+        logger.warning("功能自检兜底异常（已转为结构化 fail）: %s: %s",
+                       type(e).__name__, str(e)[:300])
         return {"ok": False, "level": "fail", "checks": [],
                 "error": "探测过程异常：%s: %s" % (type(e).__name__, str(e)[:200])}
 

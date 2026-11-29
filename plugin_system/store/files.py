@@ -1,6 +1,9 @@
 """插件产物文件读写：SKILL.md / server.json 落盘与读取。"""
 import json
+import logging
 import os
+
+logger = logging.getLogger("mbse.plugin.store.files")
 
 from plugin_system.store.base import PLUGIN_DIR, _ensure_plugin_dir
 
@@ -22,8 +25,11 @@ def _atomic_write(path, write_fn):
         if os.path.exists(tmp):
             try:
                 os.unlink(tmp)
-            except OSError:
-                pass
+            except OSError as _e:
+                # 2026-11-29（静默兜底账本 B2）：临时文件删不掉 ⇒ 插件目录里
+                # 会堆积 `*.tmp` 残片（Windows 上常见于文件被占用），
+                # 下次排查「目录怎么越来越脏」时只有这条能对上。
+                logger.warning("原子写入的临时文件清理失败（残留 %s）: %s", tmp, _e)
 
 
 def save_server_json(plugin_id, server):

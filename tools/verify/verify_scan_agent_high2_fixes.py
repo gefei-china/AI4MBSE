@@ -25,6 +25,7 @@ name label 张冠李戴（_KEY_RANK 已防护）、verify 的 manual 不阻断�
 变异自证：把修复还原成旧写法 ⇒ 对应断言必须判红。
 """
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -131,7 +132,12 @@ check("K1 只在 None 早返回", "if tool_meta is None:" in src_sync and
       not any("if not derived:" in ln for ln in _code_sync))
 
 print("\n[L] context properties 保护")
-check("L1 json.loads 有 try/except", 'except (ValueError, TypeError):' in src_ctx and
+# ★ 2026-11-29（第八批）：原锚点是字面量 `'except (ValueError, TypeError):'`，
+#   而第八批给这个 handler 补了 `as _e` 留痕（静默兜底账本要求）⇒ 字面锚点失效，
+#   门禁报「json.loads 没保护」，而保护明明在。改成正则只认**捕获类型**，
+#   不把 `as` 子句写死（同族坑：锚点写成整段代码，改实现就集体失效）。
+check("L1 json.loads 有 try/except",
+      re.search(r"except \(ValueError, TypeError\)", src_ctx) is not None and
       'e.get("properties")' in src_ctx)
 
 print("\n[M] history 连接 finally 关闭")

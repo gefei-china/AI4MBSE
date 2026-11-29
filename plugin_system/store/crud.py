@@ -1,5 +1,8 @@
 """写路径：能力创建与清单更新（版本记录、依赖索引联动）。"""
 import json
+import logging
+
+logger = logging.getLogger("mbse.plugin.store.crud")
 
 from plugin_system.store.base import (
     EDITABLE_STATUSES,
@@ -117,7 +120,11 @@ def update_plugin(conn, plugin_id, normalized, user):
         def _vtuple(v):
             try:
                 return tuple(int(x) for x in str(v).split(".")[:3])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as _e:
+                # 2026-11-29（静默兜底账本 B1）：非 semver 的版本串在这里被当成
+                # (0,) 参与比较 —— 结果可能是「版本号看着没变但被判更小」，
+                # 而用户只看到「必须大于当前版本」，不知道是格式问题。
+                logger.debug("版本串无法解析为数字段（按 (0,) 参与比较）: %r (%s)", v, _e)
                 return (0,)
         if _vtuple(new_v) <= _vtuple(old_v):
             return False, f"新版本 {new_v} 必须大于当前版本 {old_v}（版本只增不减）"

@@ -1,5 +1,8 @@
 """能力依赖索引：落库、查询与影响面分析（plugin_dependencies 表）。"""
+import logging
 import sqlite3
+
+logger = logging.getLogger("mbse.plugin.store.dependencies")
 
 from plugin_system.manifest import parse_dependencies  # 依赖契约解析
 from plugin_system.store.queries import get_plugin
@@ -57,12 +60,17 @@ def sync_dependencies(conn, plugin_id: str, manifest: dict) -> int:
                    VALUES (?,?,?,?,?,?)""",
                 (plugin_id, r["provider_id"], r["provider_ref"], r["kind"], r["required"], resolved))
         conn.execute("RELEASE SAVEPOINT " + _sp)
-    except Exception:
+    except Exception as _e:                              # noqa: BLE001
         try:
             conn.execute("ROLLBACK TO SAVEPOINT " + _sp)
             conn.execute("RELEASE SAVEPOINT " + _sp)
-        except Exception:
-            pass
+        except Exception as _re:                         # noqa: BLE001
+            # 2026-11-29（静默兜底账本 B2）：回滚都失败 ⇒ 连接可能已处于
+            # 「有未释放 SAVEPOINT」的脏状态，后续同连接的写入会连带失败。
+            # 这里绝不能静默：它是「一个报错引发一串报错」的起点。
+            logger.error("依赖索引回滚失败（连接可能残留未释放的 SAVEPOINT %s）: %s",
+                         _sp, _re)
+        logger.warning("依赖索引写入失败，已回滚到 SAVEPOINT %s: %s", _sp, _e)
         raise
     conn.commit()
     return len(rows)

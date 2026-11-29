@@ -191,6 +191,29 @@ def _int_to_cn(n: int) -> str:
     return _CN_NUM[tens - 1] + "十" + (_CN_NUM[ones - 1] if ones else "")
 
 
+def _fence_spans(text: str) -> list:
+    """所有围栏代码块的 [start, end) 区间。
+
+    2026-11-29 OCR 审查（medium）：本模块的**章节识别正则全部不看围栏** ——
+    `_ORD_HEAD_RE` / `_CONCL_HEAD_RE` / `_H2_RE` 都是 `^##` 起手、`re.M` 全文扫。
+    而正文里 `## 一、…` / `## 结论` 完全可能出现在 ```sysml 代码块**内部**
+    （模型写注释、或附录里贴了一份"上一版文档"）⇒ 会被当成真章节：
+      · 序号重排会去改**代码块里**的标题 ⇒ 改坏要交付的模型/文档；
+      · 两个"结论"标题里有一个在代码块内 ⇒ `collapse_restated_sections`
+        会把真结论段整段替换成"已收敛"提示 ⇒ **正文丢内容**。
+    ⇒ 三个正则的命中一律先过围栏过滤。
+    """
+    return [(m.start(), m.end()) for m in _FENCE_RE.finditer(text)]
+
+
+def _in_fence(pos: int, spans: list) -> bool:
+    """位置是否落在某个围栏块内部（含围栏标记行本身）。"""
+    for a, b in spans:
+        if a <= pos < b:
+            return True
+    return False
+
+
 # 中文序号标题：`## 一、标题` / `### 二. 标题` / `#### 三 标题`
 _ORD_HEAD_RE = re.compile(
     r"^(#{2,6})[ \t]*([一二三四五六七八九十]+)[ \t]*([、.．)）][ \t]*)(?=\S)", re.M)
@@ -220,6 +243,13 @@ def normalize_ordinal_headings(text: str):
     if not s:
         return s, 0
     hits = list(_ORD_HEAD_RE.finditer(s))
+    if len(hits) < 2:
+        return s, 0
+    # 2026-11-29 OCR 审查（medium）：先滤掉围栏块内的"标题"（见 _fence_spans 说明）——
+    # 代码块里的 `## 一、` 是示例文本，不是本文档的章节，改它会改坏交付物。
+    _spans = _fence_spans(s)
+    if _spans:
+        hits = [m for m in hits if not _in_fence(m.start(), _spans)]
     if len(hits) < 2:
         return s, 0
     # 按层级分组（保持出现顺序）
@@ -301,10 +331,17 @@ def collapse_restated_sections(text: str):
     """
     try:
         s = str(text or "")
-        heads = list(_CONCL_HEAD_RE.finditer(s))
+        # 2026-11-29 OCR 审查（medium）：与 normalize_ordinal_headings 同一个坑 ——
+        # 围栏块内的 `## 结论` 不是章节边界。原实现把它当第二条结论 ⇒ 两个"结论"里
+        # 有一个是代码块里的，`max(len)` 可能选中代码块那段，**真结论段被替换成
+        # "已收敛"提示**（正文丢内容）。先滤围栏再取标题/边界。
+        _spans = _fence_spans(s)
+        heads = [m for m in _CONCL_HEAD_RE.finditer(s)
+                 if not _in_fence(m.start(), _spans)]
         if len(heads) < 2:
             return s, 0
-        bounds = [m.start() for m in _H2_RE.finditer(s)]
+        bounds = [m.start() for m in _H2_RE.finditer(s)
+                  if not _in_fence(m.start(), _spans)]
         secs = []
         for h in heads:
             nxt = next((b for b in bounds if b > h.start()), len(s))
@@ -444,13 +481,16 @@ def dedupe_interim_code_blocks(text: str):
             eligible = [i for i in idxs if _eligible(i, idxs)]
             if len(eligible) < 2:
                 continue
-            keep = eligible[-1]          # 最后一块 = 最后确定的版本
+            # 2026-11-29 OCR 审查（medium）：原只与「本族最后一块 keep」和「紧邻下一块」
+            # 比对 ⇒ **交错血缘**（A1 B1 A2 B2：两份交付物各自迭代）会漏：
+            #   A1 与 keep(B2)/next(B1) 都不像 ⇒ 留下；结果 A1、A2 两份同一交付物并存。
+            # 改为：只要它是**同族任意更晚块**的中间版本就收敛（"更晚覆盖更早"是本模块
+            # 的唯一语义），最后一块天然不会被收敛（没有更晚的）。
+            # 代价 O(n²) 比较，n = 一条消息里的代码块数（个位数），可忽略。
             for j in range(len(eligible) - 2, -1, -1):
                 cur = eligible[j]
-                nxt = eligible[j + 1]
-                ref = blocks[keep].group(2)
-                if _is_interim(blocks[cur].group(2), ref, fam) or \
-                   _is_interim(blocks[cur].group(2), blocks[nxt].group(2), fam):
+                if any(_is_interim(blocks[cur].group(2), blocks[later].group(2), fam)
+                       for later in eligible[j + 1:]):
                     drop[cur] = _NOTE
         if not drop:
             return s, 0

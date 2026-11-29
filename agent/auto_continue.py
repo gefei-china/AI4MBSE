@@ -763,8 +763,12 @@ def looks_awaiting_permission(answer, tail_chars: int = 0) -> bool:
     if not t:
         return False
     import re as _re
-    prose = _re.sub(r"```[\s\S]*?```", "", t)          # 剥围栏代码块（含未闭合的情况）
-    prose = _re.sub(r"~~~[\s\S]*?~~~", "", prose)
+    # 2026-11-29 OCR 审查（low）：注释一直声称"含未闭合的情况"，但
+    # ```` ```[\s\S]*?``` ```` **要求有闭合围栏** —— 被截断/流式中断的答复末尾
+    # 只有开围栏，这段代码里的"需要你确认"就会被当成正文强标记 ⇒ 判成"在等许可"。
+    # 闭合改可选（`(?:```|$)`）：没有闭合时吃到文末，正好是"剩下的全是代码"的语义。
+    prose = _re.sub(r"```[\s\S]*?(?:```|$)", "", t)
+    prose = _re.sub(r"~~~[\s\S]*?(?:~~~|$)", "", prose)
     if not prose.strip():
         return False
     seg = prose[-max(200, int(tail_chars)):] if tail_chars and tail_chars > 0 else prose

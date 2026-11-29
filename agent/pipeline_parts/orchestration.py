@@ -58,7 +58,11 @@ class OrchestrMixin:
                 ).fetchall()
             finally:
                 _conn.close()
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：查询失败与「表里一个 sub Agent 都没有」
+            # 同形，都会静默回退旧白名单 ⇒ 用户新建的专家 Agent 不参与编排，
+            # 且无法区分「没配」与「读库炸了」。降级保留，留痕。
+            logger.warning("可编排意图读取失败（回退旧白名单）: %s", _e)
             _rows = []
         return self._orchestrable_from_rows(_rows)
 
@@ -73,13 +77,19 @@ class OrchestrMixin:
         """
         try:
             discovered = self.registry.discover(conn, domain) if conn is not None else []
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：discover 炸掉会连降两级（fallback 池 →
+            # 内置常量），planner 看到的候选池与用户配置脱节，但零痕迹。降级保留，留痕。
+            logger.warning("编排候选池 discover 失败（降级到 fallback 池）: %s", _e)
             discovered = []
         if discovered:
             return [d["intent"] for d in discovered if d.get("intent")]
         try:
             fb = self.registry.fallback_pool(domain)
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：本层失败 ⇒ 再降到内置常量 _ORCH_AGENTS，
+            # 候选池彻底脱离 agents 表。降级保留，留痕。
+            logger.warning("编排 fallback 池获取失败（降级到内置常量池）: %s", _e)
             fb = []
         if fb:
             return list(fb)
@@ -96,7 +106,10 @@ class OrchestrMixin:
             _by_intent = {d.get("intent"): d
                           for d in (self.registry.discover(conn, domain) if conn is not None else [])
                           if d.get("intent")}
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：失败后所有候选只留意图名、丢掉显示名与
+            # 专长 ⇒ planner 的近义区分能力直接归零（见 _resolve_team 记的实测）。留痕。
+            logger.warning("Agent 元数据装载失败（候选池退化为仅意图名）: %s", _e)
             _by_intent = {}
         lines = []
         for intent in self._orch_pool(conn, domain):
@@ -138,7 +151,12 @@ class OrchestrMixin:
                              f"{'，专长：' + cap_txt if cap_txt else ''}）")
             return ("\n【团队协作】你是团队负责人，可将任务分解并委派给以下团队成员执行，"
                     "再由你汇总校验结果：\n" + "\n".join(lines) + "\n")
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：原来 `except: return ""`。空串的语义**等于
+            # 「主 Agent 没有团队」**（上面还专门为「暂无成员」写了一句给用户的提示），
+            # 于是瞬时的 DB 异常 / AgentRepo 导入失败会让已配好的团队名册整块消失，
+            # 且在日志上与「真没配成员」完全不可区分。降级保留（空串），但必须留痕。
+            logger.warning("团队名册注入失败（按『无团队』降级，成员不可见）: %s", _e)
             return ""
 
     def _team_member_intents(self, agent_def) -> list:
@@ -153,7 +171,11 @@ class OrchestrMixin:
                     return []
                 from repositories.agent_repo import AgentRepo as _AR
                 return _AR(_conn).team_member_intents(row["id"])
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：空列表在调用方语义是**「不限制委派候选」**，
+            # 与「主 Agent 没有团队成员」同形。DB 抖动一次 ⇒ 委派面从「限本团队」
+            # 悄悄放宽成「全池」，没有任何痕迹。降级保留（[]），但必须留痕。
+            logger.warning("团队委派候选收敛失败（退回不限制）: %s", _e)
             return []
 
     def _resolve_team(self, team: str) -> str | None:
@@ -177,7 +199,11 @@ class OrchestrMixin:
                 if row["agent_role"] != "main" or row["status"] != "active":
                     return None
                 return row["name"]
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：None = 「团队非法/不存在」⇒ 调用方按
+            # 「无团队」走单 Agent。DB 抖动与「用户填了个不存在的团队」同形，
+            # 用户会被告知团队无效。降级保留（None），但必须留痕。
+            logger.warning("团队合法性校验失败（按『团队无效』降级）: %s", _e)
             return None
 
     # ── C1：完整团队定义（主 Agent prompt + 成员能力/触发词） ──────────
@@ -194,7 +220,11 @@ class OrchestrMixin:
         try:
             with db_conn() as _conn:
                 return _tr.load_team_definition(_conn, team)
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：同 _resolve_team。这里返回 None 会让编排
+            # 退化成**只有意图名的 planner**（见 _resolve_team docstring 记的实测：
+            # 8 个近义成员无法区分），是「拆解质量骤降」而非「功能关闭」，尤其需要留痕。
+            logger.warning("团队完整定义加载失败（planner 退化为仅意图名）: %s", _e)
             return None
 
     def _team_route_decision(self, user_input: str, team_def: dict, provider_id=None,
@@ -262,7 +292,13 @@ class OrchestrMixin:
                 main_agent=getattr(self, "_team_main_agent", "") or "",
                 **_kw)
         except Exception as e:
+            # 2026-11-29 OCR 审查（medium）：原来只写 `self._orch_error`，而全仓
+            # **没有任何读取点**（只在 common 里初始化）⇒ import 断裂 / planner 接口
+            # 签名变更 / DB 读失败这些**真编程错误被静默降级成「本轮不编排」**，
+            # 表现为「多 Agent 编排偶发不触发」，日志里一个字都没有。
+            # 降级行为保留（返回 None，走单 Agent 直答），但必须可观测。
             self._orch_error = str(e)[:150]
+            logger.warning("团队编排启动失败（降级为单 Agent 直答）：%s", str(e)[:300])
             return None
 
     def _needs_orchestration(self, user_input: str, intent: str, forced_intent=None,
@@ -336,7 +372,11 @@ class OrchestrMixin:
             raw = ((resp.get("choices") or [{}])[0].get("message", {}) or {}).get("content", "")
             d = self._parse_json_block(raw)
             return bool(d and d.get("orchestrate"))
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：复杂度探针失败 ⇒ 判「不需要编排」，
+            # 与「LLM 说不用编排」同形。这正是用户问「为什么没走多 Agent」时
+            # 最需要的那条线索，却原来一个字都不留。降级保留（False），留痕。
+            logger.warning("复杂度判定失败（按『不编排』降级）: %s", _e)
             return False
 
     def _try_orchestrate(self, user_input: str, intent: str, provider_id=None, attachments=None,
@@ -371,7 +411,10 @@ class OrchestrMixin:
                 # ★ 2026-11-06：同上
                 main_agent=getattr(self, "_team_main_agent", "") or "")
         except Exception as e:
+            # 2026-11-29 OCR 审查（medium）：同 _try_team_orchestration —— 静默降级
+            # 让"编排没触发"无从归因（`_orch_error` 全仓无读取点）。保留降级 + 留痕。
             self._orch_error = str(e)[:150]
+            logger.warning("编排启动失败（降级为单 Agent 直答）：%s", str(e)[:300])
             return None
 
     @staticmethod
@@ -431,7 +474,10 @@ class OrchestrMixin:
                     for r in _plan_rows:
                         try:
                             _cfg = json.loads(r["config"] or "{}")
-                        except Exception:
+                        except Exception as _e:      # noqa: BLE001
+                            # 2026-11-29 OCR 审查（medium）：单行 config 坏掉 ⇒ 该子任务
+                            # 的 context / expected_output 双双丢失，卡片上看不出原因。
+                            logger.debug("子任务 config 解析失败（context/expected_output 丢失）: %s", _e)
                             _cfg = {}
                         _plan_dict.append({"key": r["task_key"], "title": r["title"],
                                            "agent": r["agent_id"],
@@ -440,8 +486,11 @@ class OrchestrMixin:
                                            "expected_output": _cfg.get("expected_output", "")})
             finally:
                 _conn.close()
-        except Exception:
-            pass
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：原来 `except: pass`。这里失败 =
+            # 非流式编排卡片**没有子任务明细**（plan 行读不出来），用户只看到
+            # 一段汇总文字却说不出哪一步干了什么；而后续状态聚合仍在跑。留痕。
+            logger.warning("编排子任务明细读取失败（卡片缺子任务列表）: %s", _e)
         # P0-3（2026-09-19）：非流式编排路径补齐 orchestrated_status —— 与流式路径口径对齐。
         # 此前该字段只有流式路径（stream.py::_stream_orchestrated）写，非流式路径卡片缺键，
         # 同一功能两条路径行为不一致（前端徽章无从渲染）。状态由子任务执行状态聚合，
@@ -457,7 +506,10 @@ class OrchestrMixin:
         try:
             from services import subtask_protocol as _sp
             _agg_status, _gate_gaps = _sp.apply_quality_gate(_agg_status, _orch_reflection)
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：质量门禁调用失败 ⇒ 缺口为空 ⇒ 状态**只升不降**，
+            # reflection 判过的 partial 会被报成 full（把不合格说成合格）。留痕。
+            logger.warning("质量门禁计算失败（编排状态可能虚高）: %s", _e)
             _gate_gaps = []
         # ★ 2026-10-22（P0-b/P5）：非流式路径的 partial **病因分类 + 缺口前置说明**。
         #   为什么这里**不自动重跑**：本路径没有 `_run_subtask` 的上下文快照与事件通道，
@@ -478,7 +530,11 @@ class OrchestrMixin:
                 if _cause_txt and llm_content:
                     llm_content = ("（编排状态：%s）\n%s\n\n"
                                    % (_agg_status, _cause_txt)) + llm_content
-        except Exception:
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：归因失败 ⇒ 缺口说明整段不注入 ⇒
+            # partial 读起来像 full（本块注释里明写「绝不让 partial 读起来像 full」，
+            # 而异常路径正好破坏了这条承诺）。留痕。
+            logger.warning("partial 缺口归因失败（状态说明缺失）: %s", _e)
             _fill_verdicts = []
         # P0-3：编排产出记忆沉淀（LLM 提炼 or 规则降级，每会话限 2 次）
         # ★ 2026-11-27（用户要求）：**存了什么必须让用户看见**。
@@ -564,8 +620,10 @@ class OrchestrMixin:
             # 话题打标：落库后立即打标（含刚插入的当前轮消息）
             try:
                 self._tag_topics(conn, conversation_id)
-            except Exception:
-                pass
+            except Exception as _e:                      # noqa: BLE001
+                # 2026-11-29 OCR 审查（medium）：原来 `except: pass`。打标失败 ⇒
+                # 该轮消息不进话题索引（后续「按话题召回」漏这一轮）。只留痕，不改行为。
+                logger.debug("[topic-tag] 话题打标失败（该轮不进话题索引）: %s", _e)
         return {
             "message_id": msg_id, "intent": intent, "agent": agent_def.name, "hil_level": hil_level,
             "kb_tags": kb_tags, "skill_hits": self._last_skill_hits, "slots": slots,

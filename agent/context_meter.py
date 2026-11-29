@@ -55,15 +55,28 @@ def measure(conn, trace_id=None, conversation_id=None, phase=None) -> dict:
 
 
 def assert_injection_equals(conn, expected: dict, **filters) -> dict:
-    """同源判据：注入侧声明的「每个块的条数」必须与回放结果相等。"""
+    """同源判据：注入侧声明的「每个块的条数」必须与回放结果相等。
+
+    2026-11-29 OCR 审查（medium）：原实现**只走一个方向**（只比 expected 里列出的块），
+    而模块说明承诺的是「两侧条数相等」⇒ 回放里多出来的块（注入侧声明漏了它）
+    永远不会被发现。多出来的方向恰恰更危险：那是"已经注入了、但台账上没有"，
+    表现为上下文里凭空多出一段没人认领的内容。
+    ⇒ 现在同时报 `extra`（有回放、无声明），并计入 `ok`。
+    ⚠️ 语义变化：只声明部分块**不再算通过**（此前可以只校验一个块）。
+       本仓唯一调用方是门禁，且它每次都声明全集，不受影响。
+
+    返回：`{ok, diffs, extra, rows, total_tokens, digest}`。
+    """
     m = measure(conn, **filters)
     diffs = []
     for name, want in (expected or {}).items():
         got = (m["by_block"].get(name) or {}).get("rows", 0)
         if got != want:
             diffs.append({"block": name, "expected": want, "measured": got})
-    return {"ok": not diffs, "diffs": diffs, "rows": m["rows"],
-            "total_tokens": m["total_tokens"], "digest": m["digest"]}
+    extra = [{"block": name, "measured": v.get("rows", 0)}
+             for name, v in sorted(m["by_block"].items()) if name not in (expected or {})]
+    return {"ok": not diffs and not extra, "diffs": diffs, "extra": extra,
+            "rows": m["rows"], "total_tokens": m["total_tokens"], "digest": m["digest"]}
 
 
 __all__ = ["measure", "assert_injection_equals"]

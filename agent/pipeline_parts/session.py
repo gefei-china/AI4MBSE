@@ -782,8 +782,12 @@ class SessionMixin:
                     (conversation_id, "assistant", _content, "hil_confirm",
                      json.dumps(_card, ensure_ascii=False)))
                 _msg_id = cur.lastrowid or 0
-        except Exception:
-            pass
+        except Exception as _e:                          # noqa: BLE001
+            # 2026-11-29 OCR 审查（medium）：原来 `except: pass`。这里失败 =
+            # 会话时间线上**没有那条等待卡片** —— 用户看不到"有东西在等他确认"，
+            # 刷新页面也无从重建（`hil_confirmations` 表虽有状态，但没有消息锚点）。
+            # 降级保留（返回 0，不打断本轮），但必须留痕。
+            logger.warning("[hil-confirm] 等待卡片落库失败（会话时间线缺这条消息）: %s", _e)
         return _msg_id
 
     def _persist_clarify(self, conversation_id, user_input, intent, branch, attachments,

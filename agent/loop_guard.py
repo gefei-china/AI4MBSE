@@ -30,8 +30,11 @@
   工具真实返回的结论继续推理（比直接失败更糟）。
 """
 import json
+import logging
 import threading
 import time
+
+logger = logging.getLogger("mbse.agent.loop_guard")
 
 __all__ = ["DEFAULT_TOKEN_BUDGET", "DEFAULT_TOOL_TIMEOUT_S",
            "normalize_args", "call_key", "strict_call_key", "semantic_args",
@@ -173,6 +176,11 @@ def call_tool_guarded(exec_fn, name: str, args: dict, *,
         try:
             r = exec_fn(name, args)
         except Exception as e:  # noqa: BLE001
+            # 2026-11-29（静默兜底账本 B1）：本分支是新加的，原样返回错误串虽把信息
+            # 交给了模型，但**日志里没有**——模型说「工具报错」时，排查端无处对照
+            # 是哪个工具、哪个异常。补一行留痕，返回契约不变。
+            logger.warning("工具执行异常（已转为 ok=false 返回给模型） tool=%s err=%s: %s",
+                           name, type(e).__name__, str(e)[:200])
             return {"ok": False, "result": "%s: %s" % (type(e).__name__, str(e)[:150])}
         return r if isinstance(r, dict) else {"ok": True, "result": str(r)}
 

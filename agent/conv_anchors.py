@@ -59,9 +59,20 @@ def ensure_table(conn) -> None:
             slot TEXT NOT NULL,
             value TEXT NOT NULL DEFAULT '',
             label TEXT NOT NULL DEFAULT '',
+            source_key TEXT DEFAULT '',
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(conversation_id, slot)
         )""" % TABLE)
+    # ── 2026-11-29 OCR 审查（medium）：补 `source_key`（老库兼容）──
+    # 它记录锚点这个 id 是**哪一种** id（dataId / elementId / parentId / ownerId）。
+    # 不存的话，渲染时只能一律写 `dataId=` —— 而 parentId/ownerId 是**父容器/宿主**，
+    # 模型看到「目标元素：xx（dataId=P1）」会把这个容器 id 当成可直接写操作的对象，
+    # 于是 create 落到父包上（或直接 PERMISSION_DENIED）。
+    # 走 PRAGMA 判在不在再 ALTER：`CREATE TABLE IF NOT EXISTS` 对已存在的表**不加列**
+    # （本仓已踩过四次同型坑）。
+    _cols = {r[1] for r in conn.execute("PRAGMA table_info(%s)" % TABLE)}
+    if _cols and "source_key" not in _cols:
+        conn.execute("ALTER TABLE %s ADD COLUMN source_key TEXT DEFAULT ''" % TABLE)
 
 
 #: 同一对象内多个 id 键并存时的**具体度**（越大越具体）。
@@ -186,17 +197,24 @@ def extract_anchors(result_text: str, arguments: dict | None = None) -> list:
     return uniq
 
 
-def set_anchor(conn, conversation_id: int, slot: str, value: str, label: str = "") -> None:
-    """写入/覆盖一个槽位（同会话同槽位只留最新一条）。"""
+def set_anchor(conn, conversation_id: int, slot: str, value: str, label: str = "",
+               source_key: str = "") -> None:
+    """写入/覆盖一个槽位（同会话同槽位只留最新一条）。
+
+    `source_key`：这个 id 来自哪个键（`dataId` / `elementId` / `parentId` / `ownerId`）。
+    渲染时据此写对键名 —— parentId/ownerId 是**容器/宿主**，不能标成 dataId。
+    """
     if not conversation_id or not slot or not value:
         return
     try:
         ensure_table(conn)
         conn.execute(
-            "INSERT INTO %s (conversation_id, slot, value, label) VALUES (?,?,?,?) "
+            "INSERT INTO %s (conversation_id, slot, value, label, source_key) "
+            "VALUES (?,?,?,?,?) "
             "ON CONFLICT(conversation_id, slot) DO UPDATE SET "
-            "value=excluded.value, label=excluded.label, updated_at=CURRENT_TIMESTAMP" % TABLE,
-            (conversation_id, slot, value, (label or "")[:120]))
+            "value=excluded.value, label=excluded.label, source_key=excluded.source_key, "
+            "updated_at=CURRENT_TIMESTAMP" % TABLE,
+            (conversation_id, slot, value, (label or "")[:120], (source_key or "")[:40]))
     except Exception:
         pass
 
@@ -207,7 +225,8 @@ def record_from_tool(conn, conversation_id: int, result_text: str,
     n = 0
     for a in extract_anchors(result_text, arguments):
         try:
-            set_anchor(conn, conversation_id, a["slot"], a["value"], a["label"])
+            set_anchor(conn, conversation_id, a["slot"], a["value"], a["label"],
+                       source_key=a.get("key") or "")
             n += 1
         except Exception:
             pass
@@ -220,13 +239,18 @@ def load_anchors(conn, conversation_id: int) -> list:
     try:
         ensure_table(conn)
         rows = conn.execute(
-            "SELECT slot, value, label, updated_at FROM %s WHERE conversation_id=?"
+            "SELECT slot, value, label, source_key, updated_at FROM %s WHERE conversation_id=?"
             % TABLE, (conversation_id,)).fetchall()
         ds = [dict(r) for r in rows]
         ds.sort(key=lambda d: order.get(d.get("slot"), 9))
         return ds
     except Exception:
         return []
+
+
+#: 容器/宿主类 id 键：它们指向「放东西的地方」，不是「要写的东西」。
+#: 渲染时必须显式说明语义，否则模型会把父包/宿主当目标元素直接写。
+_CONTAINER_KEYS = ("parentid", "ownerid")
 
 
 def render_block(anchors: list) -> str:
@@ -245,7 +269,16 @@ def render_block(anchors: list) -> str:
                      else "——**已发布版本只读，写入必须另有草稿版本**")
             lines.append("- 版本：%s（versionId=%s）%s" % (name or "未命名", val, _warn))
         elif slot == "element":
-            lines.append("- 目标元素：%s（dataId=%s）" % (name or "未命名", val))
+            # 2026-11-29 OCR 审查（medium）：键名按**来源**写，不再一律 `dataId`。
+            # 原来 parentId/ownerId 派生的锚点也被标成 dataId ⇒ 「目标元素（dataId=P1）」
+            # 里的 P1 其实是父容器/宿主，模型会拿它当可写目标（create 落错层级 /
+            # PERMISSION_DENIED）。容器类键额外标注语义和"不要直接写"。
+            _k = (a.get("source_key") or "").strip() or "dataId"
+            if _k.lower() in _CONTAINER_KEYS:
+                lines.append("- 目标元素（**容器/宿主**，仅作定位用，不是写入目标）："
+                             "%s（%s=%s）" % (name or "未命名", _k, val))
+            else:
+                lines.append("- 目标元素：%s（%s=%s）" % (name or "未命名", _k, val))
         else:
             lines.append("- %s：%s（%sId=%s）" % (lbl, name or "未命名",
                                                 "project" if slot == "project" else "branch", val))

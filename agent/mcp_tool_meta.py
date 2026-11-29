@@ -122,6 +122,37 @@ def save_tool_meta(tools: list) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def _is_id_field(name) -> bool:
+    """字段名是否是「标识符字段」（坐标 id）。
+
+    2026-11-29 OCR 审查（medium）：原来是**小写后** `endswith("id")` 一刀切 ——
+    于是 `valid` / `isValid` / `void` / `paid` / `grid` 这些**英文单词**只要结尾字母是
+    i+d 就被当成地址坐标。后果不是"多记一个字段"这么轻：
+    `_address_set` 的结果用来判「生产者工具的坐标集是否为坐标轴的真子集」，
+    多出一个伪字段会让真生产者落选 ⇒ **寻址前置链断掉** ⇒ 模型只能瞎猜
+    projectId/branchId/versionId（实测症状就是 INVALID_ARGUMENTS / PERMISSION_DENIED）。
+
+    判据改为**命名约定的词边界**（业界标准，且与本平台 schema 完全一致）：
+      · 恰好是 `id`（任意大小写）；
+      · 以 `Id` 结尾（camelCase，如 `projectId` / `elementId` / `versionId`）；
+      · 以 `ID` 结尾（全大写，如 `PROJECTID`）；
+      · 以 `_id` 结尾（snake_case，如 `project_id`）。
+    `valid` / `isValid` / `void` 的 "id" 前后全是小写字母、没有词边界 ⇒ 排除。
+    ⚠️ 代价：全小写无分隔的 `projectid` 也不再算坐标字段。实测平台 71 个工具的
+      嵌套寻址对象里只有 branchId/elementId/projectId/versionId 四个，全为 camelCase；
+       这类写法一旦出现，会在「坐标轴」统计里掉出去（表现为该轴找不到生产者）——
+       可观测、可回退，远好于把 `valid` 当坐标。
+    """
+    f = str(name or "").strip()
+    if not f:
+        return False
+    if f.lower() == "id":
+        return True
+    if f.endswith("Id") or f.endswith("ID"):
+        return True
+    return f.lower().endswith("_id")
+
+
 def _nested_address_fields(info: dict) -> set:
     """只取**嵌套寻址对象内部**的 id 字段（不含顶层 required 标量）。
 
@@ -142,7 +173,7 @@ def _nested_address_fields(info: dict) -> set:
             if not isinstance(sub, dict):
                 continue
             for pk in sub:
-                if str(pk).lower().endswith("id"):
+                if _is_id_field(pk):
                     out.add(str(pk))
     return out
 
@@ -174,7 +205,7 @@ def _address_set(info: dict) -> set:
     out = set()
     for r in (sch.get("required") or []):
         rs = str(r)
-        if rs.lower().endswith("id"):
+        if _is_id_field(rs):
             out.add(rs)
     props = sch.get("properties") or {}
     if isinstance(props, dict):
@@ -185,7 +216,7 @@ def _address_set(info: dict) -> set:
             if not isinstance(sub, dict):
                 continue
             for pk in sub:
-                if str(pk).lower().endswith("id"):
+                if _is_id_field(pk):
                     out.add(str(pk))
     return out
 
@@ -694,7 +725,11 @@ def pick_for_injection(meta: dict, user_input: str, min_keep: int = 8, top_n: in
         "selected": len(chosen),
         "keep": want,
         "semantic": len([nm for nm in chosen if nm in scores]),
-        "semantic_names": [nm for nm in semantic_hits if nm in chosen_set],
+        # 2026-11-29 OCR 审查（low）：`semantic_names` 原用 `chosen_set` 过滤，但那是
+        # **重 schema 裁剪之前**的快照 —— 被裁掉的工具仍会出现在"语义命中"清单里，
+        # 台账据此判"语义召回有效"，而实际它没进模型上下文（统计口径与事实不一致）。
+        # 改用裁剪后的 chosen。
+        "semantic_names": [nm for nm in semantic_hits if nm in set(chosen)],
         "expanded": [nm for nm in names if nm in set(expanded)],
         "chain": [nm for nm in names if nm in set(chain)],
         "heavy_skipped": heavy_skipped,

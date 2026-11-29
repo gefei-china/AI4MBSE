@@ -27,6 +27,9 @@ SQLite 的 `CURRENT_TIMESTAMP` 是 **UTC**，Python 的 `datetime.now()` 是**�
 所以本模块**所有时间比较一律在 SQL 内用 julianday 完成**，不把时间戳取回 Python 做差。
 """
 import json
+import logging
+
+_logger = logging.getLogger("mbse.orchestration.checkpoint")
 
 __all__ = [
     "PHASE_PLANNED", "PHASE_EXECUTING", "PHASE_SUMMARIZING", "PHASE_DONE",
@@ -216,7 +219,15 @@ def mark_interrupted(conn, run_ids) -> int:
 
 
 def bump_attempt(conn, run_id: int) -> int:
-    """resume 计数 +1，返回最新值。达到上限后 `resumable` 不再给出该 run（防自愈死循环）。"""
+    """resume 计数 +1，返回最新值；**写失败返回 -1**。
+
+    达到上限后 `resumable` 不再给出该 run（防自愈死循环）。
+
+    2026-11-29 OCR 审查（medium）：原来异常路径 `return 0` —— 而"run 不存在"
+    也返回 0（`SELECT` 取不到行），于是**写库失败与「没有这个检查点」完全同形**。
+    消费者据此判"计数没到上限"，下一轮继续重投同一个批次（可能就是因为它一直撞锁）。
+    ⇒ 失败改返 -1（0 保留给"无此行"），并留 warning。
+    """
     try:
         conn.execute(
             "UPDATE orch_checkpoints SET attempt_count=COALESCE(attempt_count,0)+1, "
@@ -225,8 +236,10 @@ def bump_attempt(conn, run_id: int) -> int:
         row = conn.execute("SELECT attempt_count FROM orch_checkpoints WHERE run_id=?",
                            (int(run_id),)).fetchone()
         return int((row[0] if row else 0) or 0)
-    except Exception:
-        return 0
+    except Exception as e:                              # noqa: BLE001
+        _logger.warning("bump_attempt 失败（返回 -1，与「无此检查点」的 0 区分）: run=%s %s",
+                        run_id, e)
+        return -1
 
 
 # ── 读取 ────────────────────────────────────────────────────────────────────

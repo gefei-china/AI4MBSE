@@ -499,6 +499,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_agent_todo_fixes.py
 
+      # ocr scan（agent 批 第八批）—— 章节正则看围栏 / 交错血缘去重 / 省略字数 / 锚点来源键。
+      - name: Guard agent 扫描修复（第八批 53 项 + 9 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_batch8_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

@@ -128,8 +128,16 @@ check("D2 过滤条件只要求 key 存在（不裁字段）",
 
 print("\n=== E. 落库链路会写 expected_output ===")
 t_src = io.open(TQUEUE, encoding="utf-8").read()
-check("E1 INSERT 语句含 expected_output 列", "expected_output" in t_src.split("INSERT INTO agent_tasks")[1][:400]
-      if "INSERT INTO agent_tasks" in t_src else False)
+# ★ 2026-11-29：原判据只取**第一处** INSERT 之后 400 字符。
+#   `create_plan` 改为「有列/缺列」两分支后，第一处 INSERT 是**动态列名**那句
+#   `INSERT INTO agent_tasks (%s) VALUES (%s)`（列名在运行时拼），紧随其后的兼容分支
+#   INSERT 里那串列名被挤出 400 字符窗口 ⇒ E1 恒红，而 `expected_output` 明明在
+#   INSERT 里（`services/task_queue.py:337`）。这是**判据看错对象**，不是产品缺陷。
+#   改为：拆出**所有** INSERT 片段，只要有一处显式写了该列即算通过。
+_ins_segs = t_src.split("INSERT INTO agent_tasks")[1:]
+check("E1 至少一处 INSERT 显式含 expected_output 列",
+      any("expected_output" in _s[:400] for _s in _ins_segs),
+      "共 %d 处 INSERT，均未在前 400 字符内声明该列" % len(_ins_segs))
 check("E2 取值来自 t.get(\"expected_output\")", 't.get("expected_output")' in t_src)
 check("E3 build_subtask_context 会注入「期望产出」",
       '期望产出' in p_src)

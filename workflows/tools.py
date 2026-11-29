@@ -1,10 +1,13 @@
 """工具注册表（ToolRegistry）+ 真实工具执行器（ToolExecutor）。内置工具 + DB 可配置工具（MCP/Tool/Skill）合并视图。"""
 import json
+import logging
 import re
 import time
 import uuid
 from datetime import datetime
 from typing import Any, Optional
+
+logger = logging.getLogger("mbse.workflows.tools")
 from services.tools.file_tools import exec_file_tool, FILE_TOOL_NAMES as _FILE_TOOL_NAMES  # 基础通用文件操作工具
 from services.tools.report_tools import exec_report_tool, REPORT_TOOL_NAMES as _REPORT_TOOL_NAMES  # 基础通用报告导出工具
 # ★ 2026-11-06（P0）：代码沙箱执行 + 文档文本提取（两个"有实现但此前没接线"的原子能力）
@@ -360,7 +363,12 @@ class ToolExecutor:
                     for _r in _cand:
                         try:
                             _tools = _json.loads(_r["tools"] or "[]")
-                        except Exception:
+                        except Exception as _e:
+                            # 2026-11-29（静默兜底账本 B1）：某台 MCP 服务器的 tools
+                            # 字段坏了就被跳过 ⇒ 症状是「工具名明明配了却解析不到服务器」，
+                            # 没有这条日志就只能一台台手查 JSON。
+                            logger.debug("MCP 服务器 tools 字段解析失败（跳过 server id=%s）: %s",
+                                         _r["id"], _e)
                             continue
                         if isinstance(_tools, list) and name in _tools:
                             row = _r

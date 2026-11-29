@@ -67,8 +67,15 @@ def _prose_gaps(text: str, spans: list) -> list:
     return gaps
 
 
-def _tail_slice(text: str, spans: list, budget: int) -> str:
+def _tail_slice(text: str, spans: list, budget: int) -> tuple:
     """从尾部往前累加**散文段**，直到 budget 用尽；代码块整段跳过。
+
+    返回 `(拼接后的文本, 真正取自原文的字符数)`。
+
+    为什么要返回第二个值（2026-11-29 OCR 审查 medium）：尾部是**多个不连续散文段**
+    用 `⟪…⟫` 标记拼起来的，`len(返回值)` 里混进了标记文字、又漏掉了被跳过的围栏，
+    与原文长度没有对应关系 ⇒ `len(s) - len(head) - len(tail)` 算出的省略量是错的
+    （尾部有多个缺口时偏差可达数百字，而它正是给用户看的那句话）。
 
     为什么跳过而不是截进去：半份代码对下游零价值，还会让下游误以为模型写崩了。
     为什么继续往前取：结论/风险常紧跟在代码块**之前**（"## 结论" 在 ``` 之上），
@@ -76,7 +83,7 @@ def _tail_slice(text: str, spans: list, budget: int) -> str:
     拼接处用 `⟪…⟫` 明示"这里有内容被跳过"，不制造内容连续性的错觉。
     """
     if budget <= 0:
-        return ""
+        return "", 0
     gaps = _prose_gaps(text, spans)
     picked, used = [], 0
     for a, b in reversed(gaps):
@@ -89,9 +96,9 @@ def _tail_slice(text: str, spans: list, budget: int) -> str:
         picked.append(seg[len(seg) - take:])
         used += take
     if not picked:
-        return ""
+        return "", 0
     # picked 是从尾往前的顺序 ⇒ 反转后按正序拼接；段之间用占位标记提示跳过
-    return "\n⟪…（中间含代码块/正文，已省略）…⟫\n".join(reversed(picked))
+    return "\n⟪…（中间含代码块/正文，已省略）…⟫\n".join(reversed(picked)), used
 
 
 def smart_excerpt(text: str, cap: int, tail_ratio: float = 0.35) -> tuple:
@@ -132,19 +139,24 @@ def smart_excerpt(text: str, cap: int, tail_ratio: float = 0.35) -> tuple:
     head_cut = _safe_cut(s, head_len, spans)
     if head_cut <= 0:
         # 第一个围栏就顶在最前面 ⇒ 头段无可安全内容，改为只取尾（结论优先）
-        tail_only = _tail_slice(s, spans, cap)
+        tail_only, _used = _tail_slice(s, spans, cap)
         if tail_only:
-            omitted = max(0, len(s) - len(tail_only))
             # 2026-11-29 OCR 审查（low）：省略的是**头部**、随后输出的是保留的尾部，
             # 原用 MARK_TAIL（"以下内容已省略"）与内容语序相反 ⇒ 改用 MARK_HEAD。
+            # 2026-11-29 OCR 审查（medium）：省略量按**真正取自原文的字符数**算，
+            # 不能用 len(tail_only) —— 它含拼接标记、且漏掉了被跳过的围栏。
+            omitted = max(0, len(s) - _used)
             return MARK_HEAD.format(n=omitted) + tail_only, omitted
         cut = min(cap, len(s))
         return s[:cut] + MARK_TAIL.format(n=len(s) - cut), len(s) - cut
 
     head = s[:head_cut]
-    tail = _tail_slice(s, spans, tail_len)
-    # 尾部内容若整体落在 head 之后 ⇒ 省略量 = len(s) - len(head) - len(tail)（近似）
-    omitted = max(0, len(s) - len(head) - len(tail))
+    tail, tail_used = _tail_slice(s, spans, tail_len)
+    # 省略量 = 原文总长 - 头部实际保留 - 尾部实际取自原文的字符数（精确值）。
+    # 2026-11-29 OCR 审查（medium）：原为 len(s) - len(head) - len(tail)，
+    # 而 tail 含 `⟪…⟫` 拼接标记（凭空多出几十字）、又漏掉被整段跳过的围栏
+    # ⇒ 有多个散文缺口时省略量偏差可达数百字。
+    omitted = max(0, len(s) - len(head) - tail_used)
     if not tail:
         return head + MARK_TAIL.format(n=omitted), omitted
     return head + MARK_MID.format(n=omitted) + tail, omitted

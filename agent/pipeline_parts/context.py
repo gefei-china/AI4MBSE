@@ -84,7 +84,10 @@ class ContextMixin:
                 props = json.loads(_raw_props) if isinstance(_raw_props, str) and _raw_props else {}
                 if not isinstance(props, dict):
                     props = {}
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as _e:
+                # 2026-11-29（静默兜底账本 B1）：脏 properties 被静默降级成 {}，
+                # 上下文里那一行仍会出现（只是丢了属性），肉眼看不出是数据坏了还是本来就空。
+                logger.debug("图谱实体 properties 解析失败（按空属性降级）: %s", _e)
                 props = {}
             cat = e.get("knowledge_category") or ""
             tag = f"[图谱·{cat}]" if cat else "[图谱]"
