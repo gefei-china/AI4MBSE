@@ -90,6 +90,10 @@ def _keep_row(table: str, rec: dict) -> bool:
     return True
 
 #: 关联表：导出名字而非 id（跨库移植的前提）
+#: 只属于运行期、**不参与行身份**的列：自举时既不覆盖、也不作为"是不是同一行"的判据。
+#: （`enabled` 已在模块头写明不覆盖；把它放进 WHERE 会让"用户停用过"变成"查不到 ⇒ 重复插入"。）
+_RUNTIME_ONLY = {"enabled", "status"}
+
 REL_SPEC = {
     "agent_tools": {
         "table": "agent_tools",
@@ -395,6 +399,13 @@ def _bootstrap_relations(conn, snap: dict, out: dict, dry_run: bool) -> None:
                 ins_cols.append(rs["target_col"])
                 ins_vals.append(tid)
             for f in fields:
+                # ⚠️ `enabled` 是**运行期开关**（模块头已明确"不覆盖"），不能参与行身份。
+                #   把快照里的 enabled 混进 WHERE 后：用户在 UI 里停用过某条绑定
+                #   （库 enabled=0）而快照是 1 ⇒ 查不到已存在的行 ⇒ 走 INSERT ⇒
+                #   撞 UNIQUE(agent_id, tool_type, tool_name) / UNIQUE(main, sub)
+                #   ⇒ IntegrityError ⇒ **整个自举回滚**。一个开关位就能让初始化失败。
+                if f in _RUNTIME_ONLY:
+                    continue
                 sel += " AND %s=?" % _q(f)
                 params.append(rec.get(f))
             if conn.execute("SELECT 1 FROM %s WHERE %s" % (_q(rs["table"]), sel),

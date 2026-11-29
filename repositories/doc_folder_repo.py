@@ -127,12 +127,25 @@ class DocFolderRepo(BaseRepo):
             guard += 1
         return list(reversed(chain))
 
+    @staticmethod
+    def _like_prefix(path: str) -> str:
+        """物化路径作 LIKE 前缀：必须转义通配符。
+
+        ⚠️ 目录名只拒了 `/` 与 `\\`，`%` / `_` 是**允许**的（如 "a_b"、"100%"）。
+        不转义时 `path LIKE '/a_b/%'` 会命中 `/aXb/`、`/a1b/` 等**无关目录**：
+        `_descendant_ids` 会把别人的子树一起删掉，`_rewrite_path_prefix` 会用
+        旧前缀长度去切别人的路径，把兄弟目录的 path 改坏。
+        """
+        esc = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return esc + "%"
+
     def _descendant_ids(self, folder_id: int) -> list:
         """本目录 + 全部后代 id（物化路径前缀法，一次查询，不递归 SQL）。"""
         p = self.path_of(folder_id)
         if p == "/":
             return []
-        rows = self.rows("SELECT id, path FROM doc_folders WHERE path LIKE ?", (p + "%",))
+        rows = self.rows("SELECT id, path FROM doc_folders WHERE path LIKE ? ESCAPE '\\'",
+                         (self._like_prefix(p),))
         return [r["id"] for r in rows]
 
     # ── 私有：物化路径维护 / 同级排序 ──
@@ -157,7 +170,8 @@ class DocFolderRepo(BaseRepo):
         """
         if old_path == new_path:
             return 0
-        rows = self.rows("SELECT id, path FROM doc_folders WHERE path LIKE ?", (old_path + "%",))
+        rows = self.rows("SELECT id, path FROM doc_folders WHERE path LIKE ? ESCAPE '\\'",
+                         (self._like_prefix(old_path),))
         for r in rows:
             self.execute("UPDATE doc_folders SET path=? WHERE id=?",
                          (new_path + r["path"][len(old_path):], r["id"]))

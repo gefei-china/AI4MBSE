@@ -1945,6 +1945,11 @@ def init_db():
     _backfill_pipeline_detail(conn)
     # ── 种子数据（仅空库时执行，用户数据永不被 demo 覆盖）──
     _seed(conn)
+    # ⚠️ 幂等再跑一次：首次安装时上面那次调用发生在 `_seed` **之前**（roles 还是空表），
+    #   三条 preset 角色是 `_seed` 刚写进去的、且种子里没有 agent_tool/hil/memory 域。
+    #   ⇒ 新装环境设计师/知识工程师对所有 Agent 工具 403 —— 正是 permissions.py
+    #   头注释点名要防的事故。迁移本身幂等，重复执行只是补几个 op。
+    _migrate_agent_tool_perm(conn)
     # ── 项目/场景/本体种子（projects 表空时执行，老库升级也能获得）──
     _seed_projects(conn)
     # ── Agent 注册表种子（agents 表空时执行，老库升级也能获得）──

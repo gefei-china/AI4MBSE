@@ -443,6 +443,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_services_fixes.py
 
+      # 2026-11-29：ocr scan（repositories + database 批）—— 匿名可导全量记忆、
+      # __all__ 导出断裂、LIKE 通配符越界、跨项目作废、自举撞唯一键、权限迁移早于种子、重建丢列。
+      - name: Guard 仓储与数据库层扫描修复（29 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_repos_db_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

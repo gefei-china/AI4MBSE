@@ -252,19 +252,28 @@ class RequirementRepo:
                 "ac_rate": round(ac_filled / max(1, items), 3)}
 
     # ── 生命周期 ──────────────────────────────────────────────
+    # ⚠️ `req_id`（REQ-F001）只在**项目内**唯一：真库 60 行里同名编号跨项目重复。
+    #   历史实现用 `(?='' OR project_id=?)` 把空 project_id 翻译成"不过滤"
+    #   ⇒ `retire('REQ-F001')` 会把**所有项目**的该编号一起作废（跨项目数据破坏），
+    #   而且不过滤 status 会把 merged/superseded 行再改成 retired，覆盖版本链状态。
+    #   现在：project_id 必填；只动 active 行。
     def retire(self, req_id: str, project_id: str = "", reason: str = "") -> int:
         """作废（留痕，不物理删除 —— 追溯链上被引用过的编号不能消失）。"""
+        if not str(project_id or "").strip():
+            raise ValueError("retire 必须指定 project_id：req_id 仅在项目内唯一，缺省会跨项目全量作废")
         cur = self.conn.execute(
             "UPDATE requirement_items SET status='retired', reason=COALESCE(NULLIF(?,''),reason), "
-            "updated_at=? WHERE req_id=? AND (?='' OR project_id=?)",
-            (reason, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), req_id, project_id, project_id))
+            "updated_at=? WHERE req_id=? AND project_id=? AND status='active'",
+            (reason, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), req_id, project_id))
         return cur.rowcount
 
     def merge(self, src_req_id: str, dst_req_id: str, project_id: str = "") -> int:
         """合并（同义需求收敛）：src → merged，并记录 merged_into（可回溯，不删行）。"""
+        if not str(project_id or "").strip():
+            raise ValueError("merge 必须指定 project_id：req_id 仅在项目内唯一，缺省会跨项目全量合并")
         cur = self.conn.execute(
             "UPDATE requirement_items SET status='merged', merged_into=?, updated_at=? "
-            "WHERE req_id=? AND (?='' OR project_id=?)",
+            "WHERE req_id=? AND project_id=? AND status='active'",
             (dst_req_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-             src_req_id, project_id, project_id))
+             src_req_id, project_id))
         return cur.rowcount

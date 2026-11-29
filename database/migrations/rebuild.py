@@ -1,50 +1,122 @@
-"""表结构重建/外键修复/分支重命名（entities PK、relations/documents FK、release/dev 分支）。"""
+"""表结构重建/外键修复/分支重命名（entities PK、relations/documents FK、release/dev 分支）。
+
+⚠️ 本模块的三处重建**曾经手抄列清单**，那是"当年 schema 的快照"：
+   `documents` 抄了 17 列，真库已有 31 列（lifecycle_status / folder_id / summary /
+   ocr_progress / content_sha256 / origin / source_artifact_id / deprecated_* …）；
+   `entities` 抄了 19 列，真库 28 列（valid_from/valid_to/is_current/tx_*/canonical_id/
+   sysml_version_id/acceptance_criteria …）。一旦老库触发这些迁移，
+   `INSERT ... SELECT` 只搬清单里的列 —— 其余列**静默清零/丢默认值**，不报任何错，
+   而 `DROP TABLE *_old` 之后原数据已不可恢复。
+   ⇒ 现在统一改为「按 sqlite_master 里的原始 DDL 克隆」：列定义、默认值、CHECK、
+   索引、触发器全部沿用，只摘掉指定的坏外键。新增列自动跟随，不需要再改本文件。
+"""
+import logging
+import re
+
+logger = logging.getLogger(__name__)
+
+#: 列级 `REFERENCES <t>(...)` 及其后置动作（ON DELETE/UPDATE ...）。
+_REF_RE = re.compile(
+    r"\s*REFERENCES\s+([\"`\[]?)([A-Za-z0-9_]+)\1\s*\([^)]*\)"
+    r"(?:\s+ON\s+(?:DELETE|UPDATE)\s+(?:CASCADE|SET\s+NULL|SET\s+DEFAULT|RESTRICT|NO\s+ACTION))*",
+    re.I,
+)
+#: 表级 `PRIMARY KEY (id)` / 行内 `id TEXT PRIMARY KEY` —— 只给 entities 改复合主键用。
+_PK_TABLE_RE = re.compile(r"PRIMARY\s+KEY\s*\(\s*id\s*\)", re.I)
+_PK_INLINE_RE = re.compile(r"\bid\s+TEXT\s+PRIMARY\s+KEY\b", re.I)
+
+
+def _strip_refs(sql: str, drop: set, fix: dict) -> str:
+    """从 DDL 里摘掉指向 `drop` 的外键、把指向 `fix` 旧名的引用改回新名。"""
+    def _sub(m):
+        target = m.group(2)
+        if target in fix:
+            return m.group(0).replace(target, fix[target])
+        if target in drop:
+            return ""
+        return m.group(0)
+
+    out = _REF_RE.sub(_sub, sql)
+    kept = []
+    for ln in out.splitlines():
+        up = ln.upper()
+        if "FOREIGN KEY" in up and any(t.upper() in up for t in drop):
+            continue          # 表级约束整行去掉
+        kept.append(ln)
+    return "\n".join(kept)
+
+
+def _rebuild_table(conn, table: str, *, drop_ref=(), fix_ref=None, pk_cols=None) -> int:
+    """按原 DDL 克隆重建一张表，保留**全部**列/索引/触发器，返回列数。
+
+    :param drop_ref: 要摘掉的被引用表名（坏外键）
+    :param fix_ref:  {旧名: 新名}，把因 RENAME 被 SQLite 改写的引用还原
+    :param pk_cols: 需要重写主键时给出的列名（entities 的 (id, branch)）
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    if not row or not row[0]:
+        return 0
+    ddl = _strip_refs(row[0], set(drop_ref), dict(fix_ref or {}))
+    if pk_cols:
+        ddl = _PK_TABLE_RE.sub("PRIMARY KEY (%s)" % ", ".join(pk_cols), ddl)
+        ddl = _PK_INLINE_RE.sub("id TEXT NOT NULL", ddl)
+    info = conn.execute('PRAGMA table_info("%s")' % table).fetchall()
+    cols = [c[1] for c in info]
+    # NOT NULL 列在旧库里可能是 NULL（DEFAULT 不约束显式 NULL）⇒ 用默认值兜住，避免整迁移失败
+    sel = []
+    for c in info:
+        name, dflt, notnull = c[1], c[4], c[3]
+        if notnull and dflt is not None:
+            sel.append('COALESCE("%s", %s)' % (name, dflt))
+        else:
+            sel.append('"%s"' % name)
+    idx = [r[0] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+        (table,))]
+    trg = [r[0] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND sql IS NOT NULL",
+        (table,))]
+    old = table + "_old"
+    conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (table, old))
+    conn.execute(ddl)
+    conn.execute('INSERT INTO "%s" (%s) SELECT %s FROM "%s"'
+                 % (table, ", ".join('"%s"' % c for c in cols), ", ".join(sel), old))
+    conn.execute('DROP TABLE "%s"' % old)
+    for s in idx + trg:
+        conn.execute(s)
+    return len(cols)
+
+
+def _sync_seq(conn, tables) -> None:
+    for t in tables:
+        try:
+            conn.execute(
+                "UPDATE sqlite_sequence SET seq=(SELECT COALESCE(MAX(id),0) FROM \"%s\") WHERE name=?"
+                % t, (t,))
+        except Exception as _se:      # noqa: BLE001
+            # 非 AUTOINCREMENT / 无 sqlite_sequence 行 —— 正常情况，但仍留痕便于排查
+            logger.debug("rebuild: 同步 %s 自增序列跳过: %s", t, _se)
 def _rebuild_entities_pk(conn):
     """实体版本化迁移：entities 由 id 单列主键 → (id, branch) 复合主键。
 
-    SQLite 不支持 ALTER 修改主键，采用「重建表 + 拷数据 + 改名」：
+    SQLite 不支持 ALTER 修改主键，采用「按原 DDL 克隆 + 改主键 + 拷全列」：
     - 幂等：检测到已是 id+branch 两列主键则跳过
     - 老库单列主键时重建（relations 的 REFERENCES 未启用外键约束，安全）
     - 必须在 _migrate_columns 之后执行（graph_source/graph_x/graph_y 等列已补齐）
+    ⚠️ 不再手抄列清单：旧实现只搬 19 列，真库 28 列 ⇒ temporal / canonical_id /
+    sysml_version_id / acceptance_criteria 等语义列会被静默丢掉。
     """
     cols = conn.execute("PRAGMA table_info(entities)").fetchall()
     pk_cols = [c["name"] for c in cols if c["pk"] > 0]
     if len(pk_cols) == 2:
         return  # 已是复合主键
     conn.execute("PRAGMA foreign_keys=OFF")
-    conn.execute("ALTER TABLE entities RENAME TO entities_old")
-    conn.execute("""CREATE TABLE entities (
-        id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
-        properties TEXT DEFAULT '{}',
-        status TEXT DEFAULT 'candidate',
-        branch TEXT DEFAULT 'dev',
-        project_id TEXT DEFAULT '',
-        source_doc TEXT DEFAULT '',
-        source_type TEXT DEFAULT '',
-        confidence REAL DEFAULT 1.0,
-        created_by TEXT DEFAULT '',
-        reviewed_by TEXT DEFAULT '',
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        reviewed_at TEXT DEFAULT '',
-        graph_source TEXT DEFAULT 'manual',
-        graph_x REAL DEFAULT 0,
-        graph_y REAL DEFAULT 0,
-        sysml_import_id TEXT DEFAULT '',
-        PRIMARY KEY (id, branch)
-    )""")
-    conn.execute(
-        "INSERT INTO entities (id, name, entity_type, properties, status, branch, project_id, "
-        "source_doc, source_type, confidence, created_by, reviewed_by, created_at, reviewed_at, "
-        "graph_source, graph_x, graph_y, sysml_import_id) "
-        "SELECT id, name, entity_type, properties, status, COALESCE(branch,'dev'), project_id, "
-        "source_doc, source_type, confidence, created_by, reviewed_by, created_at, reviewed_at, "
-        "COALESCE(graph_source,'manual'), COALESCE(graph_x,0), COALESCE(graph_y,0), "
-        "COALESCE(sysml_import_id,'') FROM entities_old")
-    conn.execute("DROP TABLE entities_old")
+    n = _rebuild_table(conn, "entities", pk_cols=["id", "branch"])
+    _sync_seq(conn, ("entities",))
     conn.commit()
-    print("[init_db] 迁移: entities 重建为复合主键 (id, branch)（实体版本化）")
+    print("[init_db] 迁移: entities 重建为复合主键 (id, branch)（实体版本化，保留 %d 列）" % n)
+
 
 def _repair_relations_fk(conn):
     """修复 relations 表外键失效问题。
@@ -54,37 +126,20 @@ def _repair_relations_fk(conn):
     `REFERENCES "entities_old"(id)`；随后 DROP entities_old，FK 目标表消失。
     连接开启 PRAGMA foreign_keys=ON 时，任何 INSERT INTO relations 都会报
     `no such table: main.entities_old`。
-    修复：检测到 schema 含 entities_old 引用则重建 relations 表（去掉 FK）——
+    修复：检测到 schema 含 entities_old 引用则重建 relations 表（去掉坏 FK）——
     实体版本化后 entities 主键为 (id, branch) 复合键，单列 FK REFERENCES entities(id)
-    本就不能成立，直接移除。
+    本就不能成立，直接移除。列/索引/触发器全部沿用原 DDL。
     """
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='relations'").fetchone()
     if not row or "entities_old" not in (row[0] or ""):
         return
     conn.execute("PRAGMA foreign_keys=OFF")
-    conn.execute("ALTER TABLE relations RENAME TO relations_old")
-    conn.execute("""CREATE TABLE relations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        source_id TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        relation_type TEXT NOT NULL,
-        properties TEXT DEFAULT '{}',
-        status TEXT DEFAULT 'candidate',
-        branch TEXT DEFAULT 'dev',
-        project_id TEXT DEFAULT '',
-        confidence REAL DEFAULT 1.0,
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        props TEXT DEFAULT '{}'
-    )""")
-    conn.execute(
-        "INSERT INTO relations (id, source_id, target_id, relation_type, properties, status, branch,"
-        " project_id, confidence, created_at, props) "
-        "SELECT id, source_id, target_id, relation_type, properties, status, branch,"
-        " project_id, confidence, created_at, props FROM relations_old")
-    conn.execute("DROP TABLE relations_old")
+    n = _rebuild_table(conn, "relations", drop_ref=("entities_old",))
+    _sync_seq(conn, ("relations",))
     conn.commit()
-    print("[init_db] 迁移: relations 重建（移除失效的 entities_old 外键引用）")
+    print("[init_db] 迁移: relations 重建（移除失效的 entities_old 外键引用，保留 %d 列）" % n)
+
 
 def _rename_release_branch(conn):
     """分支改名迁移：release/v1.2 → release（统一发布分支名）。
@@ -117,100 +172,29 @@ def _repair_documents_fk(conn):
     连接开启 PRAGMA foreign_keys=ON 时，任何 documents 写操作（文档上传、
     发布快照 snapshot_documents 的 DELETE/INSERT）都会报
     `no such table: main.data_sources_old`。
-    修复：检测到该坏外键则重建 documents/document_chunks/doc_metadata 三表
-    （source_id 保留为普通列；chunks/metadata 的 document_id 外键重新指向新
-    documents 表，保持 ON DELETE CASCADE 语义），模式同 _repair_relations_fk。
+    修复：检测到该坏外键则按原 DDL 克隆重建 documents / document_chunks /
+    doc_metadata（source_id 保留为普通列；chunks/metadata 的 document_id 外键
+    重新指向新 documents 表，ON DELETE CASCADE 语义保持）。
+
+    ⚠️ 旧实现手抄了 documents 的 17 列，真库 31 列 —— 一旦触发，lifecycle_status /
+    folder_id / summary / ocr_progress / content_sha256 / origin 等列全部丢失
+    （且这些列在克隆点之后才被其它迁移补上，所以"反正会补回来"不成立：
+    补的是空默认值，不是原值）。
     """
     fks = conn.execute("PRAGMA foreign_key_list(documents)").fetchall()
     if not any(r["table"] == "data_sources_old" for r in fks):
         return
     conn.execute("PRAGMA foreign_keys=OFF")
-    # ① 重建 documents（去掉失效 FK，source_id 为普通列）
-    conn.execute("ALTER TABLE documents RENAME TO documents_old")
-    conn.execute("""CREATE TABLE documents (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename TEXT NOT NULL,
-        file_type TEXT DEFAULT '',
-        file_size INTEGER DEFAULT 0,
-        parse_status TEXT DEFAULT 'pending',  -- pending | parsing | completed | failed
-        chunk_count INTEGER DEFAULT 0,
-        entity_count INTEGER DEFAULT 0,
-        quality_score REAL DEFAULT 0,
-        source_id INTEGER,                    -- 数据源 id（普通列，不设外键）
-        uploaded_by TEXT DEFAULT '',
-        branch TEXT DEFAULT 'dev',
-        knowledge_category TEXT DEFAULT '',
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        pipeline_detail TEXT DEFAULT '{}',
-        error_msg TEXT DEFAULT '',
-        domain TEXT DEFAULT 'unknown',
-        domain_confidence REAL DEFAULT 0
-    )""")
-    conn.execute(
-        "INSERT INTO documents (id, filename, file_type, file_size, parse_status, chunk_count,"
-        " entity_count, quality_score, source_id, uploaded_by, branch, knowledge_category, created_at,"
-        " pipeline_detail, error_msg, domain, domain_confidence) "
-        "SELECT id, filename, file_type, file_size, parse_status, chunk_count, entity_count,"
-        " quality_score, source_id, uploaded_by, COALESCE(branch,'dev'), COALESCE(knowledge_category,''),"
-        " created_at, COALESCE(pipeline_detail,'{}'), COALESCE(error_msg,''),"
-        " COALESCE(domain,'unknown'), COALESCE(domain_confidence,0) FROM documents_old")
-    conn.execute("DROP TABLE documents_old")
-    # ② 重建 document_chunks（document_id 外键重新指向新 documents 表，级联保留）
-    conn.execute("ALTER TABLE document_chunks RENAME TO document_chunks_old")
-    conn.execute("""CREATE TABLE document_chunks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        chunk_index INTEGER DEFAULT 0,
-        content TEXT NOT NULL,
-        embedding TEXT DEFAULT '[]',
-        embed_version TEXT DEFAULT 'bigram-tf',
-        source_doc TEXT DEFAULT '',
-        branch TEXT DEFAULT 'dev',
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        bm25_text TEXT DEFAULT '',
-        section TEXT DEFAULT '',
-        linked_entity_ids TEXT DEFAULT '[]',
-        domain TEXT DEFAULT 'unknown',
-        hyde_questions TEXT DEFAULT '[]',
-        hyde_embedding TEXT DEFAULT '[]'
-    )""")
-    conn.execute(
-        "INSERT INTO document_chunks (id, document_id, chunk_index, content, embedding,"
-        " embed_version, source_doc, branch, created_at, bm25_text, section, linked_entity_ids,"
-        " domain, hyde_questions, hyde_embedding) "
-        "SELECT id, document_id, chunk_index, content, COALESCE(embedding,'[]'),"
-        " COALESCE(embed_version,'bigram-tf'), COALESCE(source_doc,''), COALESCE(branch,'dev'),"
-        " created_at, COALESCE(bm25_text,''), COALESCE(section,''), COALESCE(linked_entity_ids,'[]'),"
-        " COALESCE(domain,'unknown'), COALESCE(hyde_questions,'[]'), COALESCE(hyde_embedding,'[]')"
-        " FROM document_chunks_old")
-    conn.execute("DROP TABLE document_chunks_old")
+    n1 = _rebuild_table(conn, "documents", drop_ref=("data_sources_old",))
+    # documents 已被 rename 过一次 ⇒ 另两表里对它的引用已被改写成 documents_old，需还原
+    n2 = _rebuild_table(conn, "document_chunks", fix_ref={"documents_old": "documents"})
+    n3 = _rebuild_table(conn, "doc_metadata", fix_ref={"documents_old": "documents"})
     conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(document_id)")
-    # ③ 重建 doc_metadata（document_id 外键重新指向新 documents 表，级联保留）
-    conn.execute("ALTER TABLE doc_metadata RENAME TO doc_metadata_old")
-    conn.execute("""CREATE TABLE doc_metadata (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        document_id INTEGER NOT NULL UNIQUE REFERENCES documents(id) ON DELETE CASCADE,
-        title TEXT DEFAULT '',
-        author TEXT DEFAULT '',
-        version TEXT DEFAULT 'v1.0',
-        tags TEXT DEFAULT '[]',
-        source TEXT DEFAULT 'upload',
-        extra TEXT DEFAULT '{}',
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )""")
-    conn.execute(
-        "INSERT INTO doc_metadata (id, document_id, title, author, version, tags, source, extra, created_at) "
-        "SELECT id, document_id, COALESCE(title,''), COALESCE(author,''), COALESCE(version,'v1.0'),"
-        " COALESCE(tags,'[]'), COALESCE(source,'upload'), COALESCE(extra,'{}'), created_at"
-        " FROM doc_metadata_old")
-    conn.execute("DROP TABLE doc_metadata_old")
-    # 自增序列修正：显式拷贝 id 后同步 sqlite_sequence，避免后续 INSERT 主键冲突
-    for table in ("documents", "document_chunks", "doc_metadata"):
-        conn.execute(
-            "UPDATE sqlite_sequence SET seq=(SELECT COALESCE(MAX(id),0) FROM " + table + ") WHERE name=?",
-            (table,))
+    _sync_seq(conn, ("documents", "document_chunks", "doc_metadata"))
     conn.commit()
-    print("[init_db] 迁移: documents 重建（移除失效的 data_sources_old 外键引用）")
+    print("[init_db] 迁移: documents 重建（移除失效的 data_sources_old 外键引用；"
+          "documents %d 列 / chunks %d 列 / metadata %d 列）" % (n1, n2, n3))
+
 
 def _rename_dev_branch(conn):
     """主开发分支改名：dev → dev（默认三分支 release / dev / personal）。

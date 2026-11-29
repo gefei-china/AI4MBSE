@@ -21,6 +21,7 @@ from repositories.user_repo import UserRepo
 from repositories.conversation_repo import ConversationRepo
 from repositories.knowledge_repo import KnowledgeRepo
 from repositories.branch_repo import BranchRepo
+from repositories.commit_repo import CommitRepo
 from repositories.studio_repo import StudioRepo
 from repositories.llm_repo import LlmRepo
 from repositories.meta_repo import MetaRepo

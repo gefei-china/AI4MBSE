@@ -74,12 +74,18 @@ class MemoryAdminRepo:
 
     @classmethod
     def _viewer_clause(cls, viewer, cols: set):
-        """身份过滤子句 → (sql, params)。admin / 无身份 / 无 scope_type 列 → ("", [])。"""
-        if viewer is None or "scope_type" not in cols or cls._is_admin(viewer):
+        """身份过滤子句 → (sql, params)。admin 全量；匿名只给非 user 记忆。"""
+        if "scope_type" not in cols or cls._is_admin(viewer):
             return "", []
+        if viewer is None:
+            # ⚠️ 匿名（`auth.mode` 未强制登录时 `current_user` 返回 None）**不能**放行全量。
+            #   历史写法把 viewer is None 与 admin 并列返回 ("", []) ⇒ 不登录就能
+            #   列表/导出全部记忆，包括 scope_type='user' 的他人私有记忆。
+            #   这里收紧成"只看公共"，与下方"无用户名 → 只看公共"同口径。
+            return "(COALESCE(scope_type,'')<>'user')", []
         uid = str((viewer.get("username") or viewer.get("display_name") or "")).strip()
         if not uid:
-            return "", []                # 匿名/无用户名 → 只看公共（不泄露 user 记忆）
+            return "(COALESCE(scope_type,'')<>'user')", []   # 匿名/无用户名 → 只看公共
         return "(scope_type<>'user' OR scope_id=?)", [uid]
 
     @classmethod
@@ -349,8 +355,15 @@ class MemoryAdminRepo:
             self.conn.commit()
         return {"deleted": len(allowed), "skipped": skipped, "ids": allowed}
 
-    def hard_delete_forgotten(self) -> int:
-        """清除全部已软删（forgotten=1）记忆，返回条数。用于「清空已归档」。"""
+    def hard_delete_forgotten(self, viewer=None) -> int:
+        """清除全部已软删（forgotten=1）记忆，返回条数。用于「清空已归档」。
+
+        ⚠️ 破坏性全库操作，**仓储层自己也判一次 admin**：路由层那道的检查
+        在新增调用方时极易漏掉（本仓已多次出现"路由检了、别的入口没检"）。
+        `viewer=None` 保留给既有内部/运维调用（不新增调用方时应显式传身份）。
+        """
+        if viewer is not None and not self._is_admin(viewer):
+            raise PermissionError("清除已归档记忆仅限管理员")
         if "forgotten" not in self._cols():
             return 0
         cur = self.conn.execute("DELETE FROM agent_memory WHERE forgotten=1")

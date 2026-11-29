@@ -189,7 +189,7 @@ def purge_forgotten(conn=Depends(db_session), user=Depends(current_user),
     """
     if not MemoryAdminRepo._is_admin(user):
         return JSONResponse({"error": "清理全部已归档记忆仅限管理员"}, 403)
-    n = MemoryAdminRepo(conn).hard_delete_forgotten()
+    n = MemoryAdminRepo(conn).hard_delete_forgotten(viewer=user)
     audit(audit_user(user), "memory_purge", "清除已归档记忆 %d 条" % n, conn=conn)
     return {"ok": True, "deleted": n}
 
