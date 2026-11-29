@@ -89,14 +89,21 @@ class FlowNodesMixin:
         兜底只抽**关键字段**（`score` / `passed`）且**不臆造**：抽不到就返回 `{}`，
         由调用方按"无输出/解析失败"如实标注。截断这件事**不静默** —— 挂一条 issue 提示。
         """
-        m = re.search(r"\{[\s\S]*\}", raw or "")
-        if m:
+        # 2026-11-29 OCR 审查（medium）：原贪婪 `\{[\s\S]*\}` 从首个 { 吃到最后一个 }，
+        # 模型输出含解释文字或多个 JSON 块时整段匹配失败 ⇒ 降级只抽 score/passed，
+        # 其余字段全丢。改为在每个 { 处用 raw_decode 解析（支持嵌套），
+        # 取第一个合法 dict；仍解析不出才走下方宽松兜底。
+        _dec = json.JSONDecoder()
+        _text = raw or ""
+        for _i, _ch in enumerate(_text):
+            if _ch != "{":
+                continue
             try:
-                d = json.loads(m.group(0))
-                if isinstance(d, dict):
-                    return d
+                _d, _ = _dec.raw_decode(_text[_i:])
+                if isinstance(_d, dict):
+                    return _d
             except Exception:                                      # noqa: BLE001
-                pass
+                continue
         loose = {}
         ms = re.search(r'"score"\s*:\s*(-?\d+)', raw or "")
         if ms:

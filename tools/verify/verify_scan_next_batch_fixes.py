@@ -52,7 +52,8 @@ def fresh_db():
         CREATE TABLE plugins (plugin_id TEXT PRIMARY KEY, name TEXT, scope TEXT, status TEXT,
                               manifest_json TEXT, author_id INTEGER DEFAULT 0,
                               install_count INTEGER DEFAULT 0, current_version TEXT DEFAULT 'v1.0.0');
-        CREATE TABLE plugin_installs (user_id INTEGER, plugin_id TEXT, version TEXT, enabled INTEGER);
+        CREATE TABLE plugin_installs (user_id INTEGER, plugin_id TEXT, version TEXT, enabled INTEGER,
+                                      UNIQUE(user_id, plugin_id));
         CREATE TABLE skills (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE tools (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE mcp_servers (id INTEGER PRIMARY KEY, name TEXT);

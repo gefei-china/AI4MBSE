@@ -1633,7 +1633,9 @@ class FlowPlannerMixin:
                 ok = bool(r.get("ok"))
                 meta = self._delegate_result(content, status="done" if ok else "failed")
                 return content, meta, ok, "" if ok else content
-            return "", {}, True, f"未知任务类型 {ttype}"
+            # 2026-11-29 OCR 审查（medium）：原返回 ok=True + 空结果，
+            # TaskQueue.complete 会把未知类型的任务标记完成 ⇒ 该任务从未执行却算成功。
+            return "", {}, False, f"未知任务类型 {ttype}"
         except Exception as e:
             return "", {}, False, f"{type(e).__name__}: {str(e)[:150]}"
 

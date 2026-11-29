@@ -3322,6 +3322,12 @@
    "tier": "pr",
    "timeout": 300,
    "reason": "ocr scan（models/llm/workflows/plugin_system 批）第二批 14 条 high 的修复门禁（2026-11-29）：llm 组 9 条 —— registry 的 except TypeError 包住整个构造吞掉构造体内部真错误（改按 inspect.signature 判签名，含 object.__init__ 特判）；last=None 首轮墙钟 break ⇒ raise None（改真实异常初值）；流式失败只记 used_mock 不记 call_failed ⇒ 已计费 token 被 usage_of 过滤掉（改与流式对称）；fallback 探针槽 allow 后流式不结算 ⇒ 永久『探针在飞』拒绝（去 not stream 守卫）；熔断探针无超时一次未结算永久锁死（加 probe_at + probe_timeout_sec）；迟到 completion 改 OPEN 状态（加 probe_gen 代次校验，代次经 status() 暴露，reason 保持原值以兼容既有精确相等断言）；thinking 高档扩张绕过 max_tokens ceiling ⇒ 400 错误（扩张后重新受 _ceil/cw 约束）；probe 的 required=False fail 被当致命 ⇒ 纯 chat 模型误报不可用（required 参与聚合，optional fail 降 warn）；probe 解析异常冒泡 500（宽异常兜底）。plugin_system/workflows 组 5 条 —— allowed_tools 键名/类型错致白名单恒空；JSON-RPC error 误报成功；manifest 的 ptype 为 list/dict 时 unhashable TypeError；依赖 DELETE+N INSERT 无事务（加 SAVEPOINT）；update_plugin 不校验 name 冲突可 rename 撞名；软删能力无法复活（find_plugin_by_legacy 加 include_removed）；一个用户卸载切断共享旧表影响所有人（改判任意启用安装行）；visibility 无判定与空集同形误杀全部插件能力（改 None=fail-open）；MCP 工具名 LIKE 子串匹配串错服务器（改 JSON 精确匹配）；planner 的 .format 二次解析用户文本抛 KeyError（改直接内联，还原 JSON 示例单花括号）。判据 38 条行为化（真函数直调 + 假时钟 + 内存库），含 5 条变异自证；修正中 4 次 FAIL 逐个证伪：2 条产品回归（registry 签名判定漏无默认值形态、record_* 改 .get 致 CLOSED 态永不熔断）已修，2 条夹具过时已修。实测 38/38。"
+  },
+  {
+   "script": "verify_scan_next_batch_med_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（models/llm/workflows/plugin_system 批）medium/low 批 10 条确证缺陷的修复门禁（2026-11-29）：94 条 medium/low 逐条核实后只修真缺陷，纯建议与设计权衡（如 ConvProjectIn.project_id 默认空串=刻意解绑语义）不改。A routers/reports 归档作者可由客户端 created_by 伪造 ⇒ 审计链失真，改服务端登录态定；B soft_delete 删安装行不重算 install_count ⇒ 计数虚高永不回落；C INSERT OR IGNORE 掩盖禁用态 ⇒ 重装后仍不可用，改 UPSERT 显式写回启用；D server.json/SKILL.md 非原子写 + 非字符串 content 抛 TypeError，改临时文件+os.replace+类型收口；E legacy_sync 推进 current_version 不插 plugin_versions ⇒ 版本历史断链，补幂等插入；F 未知 task_type 返回 ok=True ⇒ 未执行任务被标完成，改 False；G 评审 JSON 贪婪正则跨多块匹配失败 ⇒ 字段全丢，改逐点 raw_decode 取首个合法 dict；H update_plugin 不校验 manifest id 与 URL id 一致 ⇒ 事实源分裂；I 版本号可倒退（2.0.0→1.0.0）⇒ 违反只增不减。判据 22 条行为化（真文件写入 + JSON 解析对照 + semver 元组），含 4 条变异自证。实测 22/22。"
   }
  ]
 }

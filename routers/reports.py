@@ -79,7 +79,10 @@ def save_report(body: ReportSaveIn, conn=Depends(db_session), u=Depends(current_
     sections = body.sections if isinstance(body.sections, list) else []
     if not sections:
         return JSONResponse({"error": "报告内容为空，无法归档"}, 400)
-    created_by = body.created_by or (audit_user(u) if u else "匿名")
+    # 2026-11-29 OCR 审查（medium · security）：原 `body.created_by or audit_user(u)`
+    # 让任何登录用户传他人名字即可伪造归档作者，reports.created_by 审计链失真。
+    # 作者身份只能由登录态决定，不接受请求体覆盖（保留字段仅为兼容旧客户端）。
+    created_by = audit_user(u) if u else "匿名"
     rtype = body.report_type if body.report_type in _REPORT_TYPE_LABEL else "analysis"
     # P1-2（2026-09-28 补闸门洞）：归属顺序 **显式 project_id → 会话归属 → 平台默认兜底**。
     # 原写法是 `body.project_id or resolve_project_id(conn)`：会话明明已归属工程 A，

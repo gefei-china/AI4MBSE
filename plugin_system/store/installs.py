@@ -76,9 +76,14 @@ def install(conn, plugin_id, user, enabled=True):
     #   特殊调用约定、不是生产路径。放宽它等于白白拆掉一道登录闸门，故维持原样。
     if not user or not user.get("id"):
         return False, "未登录，无法安装"
+    # 2026-11-29 OCR 审查（medium）：原 INSERT OR IGNORE 在已存在行上静默 no-op，
+    # 用户先前 set_enabled(False) 禁用后重新安装，enabled 仍是 0 —— 界面显示安装成功
+    # 但能力依旧不可用。改为 UPSERT：重装显式写回启用态与当前版本。
     conn.execute(
-        """INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled)
-           VALUES (?,?,?,?)""",
+        """INSERT INTO plugin_installs (user_id, plugin_id, version, enabled)
+           VALUES (?,?,?,?)
+           ON CONFLICT(user_id, plugin_id) DO UPDATE SET
+             version=excluded.version, enabled=excluded.enabled""",
         (user["id"], plugin_id, p["current_version"], 1 if enabled else 0))
     # 2026-09-17 P2-2：重算而非 +1（幂等，重复安装不会虚增）
     _sync_install_count(conn, plugin_id)
@@ -334,6 +339,9 @@ def soft_delete(conn, plugin_id, user):
     #   ② scope 卡在 public → 已删条目仍能被 withdraw_share / 市场查询命中。
     #   已软删的能力不存在消费路径，记录与市场可见性都无保留价值。
     conn.execute("DELETE FROM plugin_installs WHERE plugin_id=?", (plugin_id,))
+    # 2026-11-29 OCR 审查（medium）：原删除安装行后不重算 install_count，
+    # 已软删条目的计数虚高且永不回落（真实库存在孤儿数据）。与 install/uninstall 同源。
+    _sync_install_count(conn, plugin_id)
     conn.commit()
     # 同步桥：删除 = 旧表不可用（保留旧表数据，不做物理删除）
     _sync_legacy_safe(conn, plugin_id, False)

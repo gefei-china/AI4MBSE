@@ -5,12 +5,32 @@ import os
 from plugin_system.store.base import PLUGIN_DIR, _ensure_plugin_dir
 
 
+def _atomic_write(path, write_fn):
+    """临时文件 + os.replace 原子落盘（2026-11-29 OCR 审查 medium）。
+
+    原直接 open(path,'w') 写入：进程中断/并发更新会留下半截文件，
+    随后 read_* 静默解析成 None —— 表现为「配置莫名丢失」且无留痕。
+    """
+    tmp = path + ".tmp.%d" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            write_fn(f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def save_server_json(plugin_id, server):
     """MCP 插件的 server.json 落盘（与 base_url/凭证解耦，对齐设计方案 §3.4）。"""
     d = _ensure_plugin_dir(plugin_id)
     path = os.path.join(d, "server.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(server, f, ensure_ascii=False, indent=2)
+    _atomic_write(path, lambda f: json.dump(server, f, ensure_ascii=False, indent=2))
     return path
 
 
@@ -26,10 +46,16 @@ def read_server_json(plugin_id):
 
 
 def save_skill_md(plugin_id, content):
+    # 2026-11-29 OCR 审查（medium/low）：原 `content or ""` 只兜假值，
+    # 若传入 dict/list/number（接口直接透传 JSON body）f.write 抛 TypeError。
+    # 明确类型收口：非字符串一律拒绝，不静默落空文件。
+    if content is None:
+        content = ""
+    if not isinstance(content, str):
+        raise TypeError("SKILL.md 内容必须是字符串，收到 %s" % type(content).__name__)
     d = _ensure_plugin_dir(plugin_id)
     path = os.path.join(d, "SKILL.md")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content or "")
+    _atomic_write(path, lambda f: f.write(content))
     return path
 
 

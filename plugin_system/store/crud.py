@@ -76,6 +76,11 @@ def update_plugin(conn, plugin_id, normalized, user):
     p = get_plugin(conn, plugin_id)
     if not p:
         return False, "插件不存在"
+    # 2026-11-29 OCR 审查（medium）：normalized["id"] 与 URL plugin_id 不一致时，
+    # 后续 UPDATE 按 plugin_id 落行但 manifest_json 里写的是另一个 id，
+    # 两处事实源永久分裂。路由只传 URL 参数，不会自动校验，故在 store 层堵住。
+    if normalized.get("id") and normalized["id"] != plugin_id:
+        return False, f"manifest id 与插件 id 不一致：{normalized['id']} != {plugin_id}"
     # 首道守卫：作者 / 系统管理员 / （public 时）市场管理员 —— 顺序很重要：
     # 市场管理员既非作者也未必满足 is_admin，须在 public 分支前放行，
     # 再由下方 public 专属检查决定其能否直改（作者/设计师在此被拒）。
@@ -107,6 +112,15 @@ def update_plugin(conn, plugin_id, normalized, user):
     new_v = normalized["version"]
     # 版本只能增（同版本原地更新不产生新版本记录；版本号变更需 semver 更大或全新）
     if new_v != old_v:
+        # 2026-11-29 OCR 审查（medium）：原只查「该版本没出现过」，不校验大小，
+        # 于是 2.0.0 → 1.0.0 被接受，current_version 倒退、历史升序不变量被破坏。
+        def _vtuple(v):
+            try:
+                return tuple(int(x) for x in str(v).split(".")[:3])
+            except (TypeError, ValueError):
+                return (0,)
+        if _vtuple(new_v) <= _vtuple(old_v):
+            return False, f"新版本 {new_v} 必须大于当前版本 {old_v}（版本只增不减）"
         exist = conn.execute(
             "SELECT id FROM plugin_versions WHERE plugin_id=? AND version=?", (plugin_id, new_v)).fetchone()
         if exist:

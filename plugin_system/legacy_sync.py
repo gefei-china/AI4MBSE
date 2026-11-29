@@ -342,10 +342,26 @@ def sync_from_legacy(conn, table, row_id):
         rt = mf.setdefault("runtime", {})
         rt["legacy_table"] = table
         rt["legacy_id"] = row_id
+        # 2026-11-29 OCR 审查（medium）：原更新路径推进 current_version 却不插
+        # plugin_versions 行 ⇒ 版本历史断链，回滚/审计按版本取 manifest 时缺行。
+        # 与 crud.update_plugin 同口径：版本号变了就补一条版本记录（幂等）。
+        _new_ver = mf["version"]
+        try:
+            _has_ver = conn.execute(
+                "SELECT 1 FROM plugin_versions WHERE plugin_id=? AND version=?",
+                (pid, _new_ver)).fetchone()
+            if not _has_ver:
+                conn.execute(
+                    "INSERT INTO plugin_versions (plugin_id, version, manifest_json, status) "
+                    "VALUES (?,?,?,?)",
+                    (pid, _new_ver, json.dumps(mf, ensure_ascii=False),
+                     "published" if status == "published" else "submitted"))
+        except Exception:
+            pass  # 同步桥不阻断主流程（既有纪律），缺表时跳过
         conn.execute(
             "UPDATE plugins SET description=?, category=?, status=?, scope=?, current_version=?, "
             "manifest_json=?, updated_at=? WHERE plugin_id=?",
-            (desc, cat, status, scope, mf["version"],
+            (desc, cat, status, scope, _new_ver,
              json.dumps(mf, ensure_ascii=False), _now(), pid))
         # ★ 2026-11-20：历史行 author_id=0（本地创建时未记归属）→ 现在能解析到 owner 就回填。
         #   只回填 0/空，**不覆盖已有归属**（可能是管理员代建、或已转移）。
