@@ -15,6 +15,12 @@ _CLARIFY_ACTION_VERBS = (
 # 规则 3 阈值：长输入信息量通常已足够，反问反而打断
 _CLARIFY_SKIP_MIN_CHARS = 80
 
+# 「系统明确没把握」的路由集合：确认卡的核心判据（模块级，便于单测与跨模块复用）。
+# ★ 2026-11-29（审查 #4）：stream.py 的动态澄清 `allow_skip` 曾只写死 llm_weak，
+#   导致其余同类路由在 LLM 返回 need:false 时确认卡被静默丢掉。
+#   判据必须**只有这一份**，两个调用方共用，不再各写一套。
+_HARD_UNSURE_ROUTES = ("llm_weak", "fused_conflict", "semantic_weak", "llm_conflict")
+
 
 class SessionMixin:
     """会话状态、意图槽位与澄清（clarify）持久化。"""
@@ -362,14 +368,18 @@ class SessionMixin:
         route = (meta or {}).get("route") or ""
         conf = float((meta or {}).get("confidence") or 0)
         # P0-1：`llm_conflict`（语义与 LLM 互斥）同样要问 —— 不硬选。
-        if route in ("llm_weak", "fused_conflict", "semantic_weak", "llm_conflict"):
-            return True
-        if route == "llm" and conf < 0.85:
+        if self._is_hard_unsure(meta):
             return True
         if route == "chat" and conf <= 0:      # 完全无信号：只有"像在求助"时才问
             t = (user_input or "").strip()
             return len(t) >= 6 and any(k in t for k in self._REQUEST_HINTS)
         return False
+
+    # 「系统明确没把握」的路由集合见模块级 `_HARD_UNSURE_ROUTES`（与 stream.py 共用一份）。
+    def _is_hard_unsure(self, meta) -> bool:
+        route = (meta or {}).get("route") or ""
+        conf = float((meta or {}).get("confidence") or 0)
+        return route in _HARD_UNSURE_ROUTES or (route == "llm" and conf < 0.85)
 
     def _intent_confirm_questions(self, user_input, current_intent, sem_alt=None) -> list:
         """构造"意图确认"题：**选项 = 候选意图（中文名 + 一句职责说明）**，当前猜测置顶并如实标注。

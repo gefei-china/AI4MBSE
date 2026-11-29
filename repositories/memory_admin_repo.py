@@ -37,7 +37,7 @@ TIER_ORDER = ("core", "recall", "archival")
 # 列表/导出**希望**返回的列（按实际存在性取交集，缺列不报错）
 _LIST_COLS = ("id", "agent_id", "mem_type", "content", "created_at", "source", "relevance",
               "activation", "access_count", "last_accessed_at", "forgotten", "mem_topic",
-              "scope_type", "scope_id")
+              "scope_type", "scope_id", "verify_state", "embed_version")
 
 
 class MemoryAdminRepo:
@@ -141,8 +141,13 @@ class MemoryAdminRepo:
             where.append("mem_type=?")
             args.append(mem_type)
         if scope_type and "scope_type" in cols:
-            where.append("scope_type=?")
-            args.append(scope_type)
+            if scope_type == "__global__":
+                # 前端「全局（无作用域）」：必须真正过滤空作用域。
+                # ⚠️ 曾经把它改写成 "" 再走 `if scope_type` ⇒ 空值跳过过滤 ⇒ 变成「全部」。
+                where.append("COALESCE(scope_type,'')=''")
+            else:
+                where.append("scope_type=?")
+                args.append(scope_type)
         if verify_state and "verify_state" in cols:
             where.append("COALESCE(verify_state,'unverifiable')=?")
             args.append(verify_state)
@@ -202,8 +207,8 @@ class MemoryAdminRepo:
             "by_tier": _grp(tier_expr, alive_where) if ("mem_type" in cols or has_tier) else {},
             "by_agent": _grp("agent_id", alive_where) if "agent_id" in cols else {},
             "by_mem_type": _grp("mem_type", alive_where) if "mem_type" in cols else {},
-            "by_scope_type": (_grp("COALESCE(scope_type,'')", alive_where)
-                              if "scope_type" in cols else {}),
+            # by_scope_type 已移除：全仓无消费方（作用域下拉是前端写死的），
+            # 每次 /api/memory/list 都白跑一次 GROUP BY。要恢复计数时再加回并接到下拉。
             "by_verify_state": (_grp("COALESCE(verify_state,'unverifiable')", alive_where)
                                 if "verify_state" in cols else {}),
             # 缺列时给 None（而不是 0）——「数据不足不许报 0」是本仓既定纪律
@@ -263,8 +268,13 @@ class MemoryAdminRepo:
             if k == "verify_state" and str(v) not in (
                     "verified", "needs_review", "unverifiable", "contradicted"):
                 return {"error": "verify_state 取值非法"}
-            if k == "forgotten" and int(v) not in (0, 1):
-                return {"error": "forgotten 只能是 0/1"}
+            if k == "forgotten":
+                # 先转再判：非数字要落到 400「取值无效」，不能抛 ValueError 变 500
+                try:
+                    if int(v) not in (0, 1):
+                        return {"error": "forgotten 只能是 0/1"}
+                except (TypeError, ValueError, OverflowError):
+                    return {"error": "forgotten 取值无效"}
             try:
                 val = self._EDITABLE[k](v)
             except (TypeError, ValueError):
@@ -272,6 +282,7 @@ class MemoryAdminRepo:
             casts.append((k, val))
         if not casts:
             return {"error": "没有可编辑的字段（或字段在当前库不存在）"}
+        upd = dict(casts)
         sets, args = [], []
         for k, val in casts:
             sets.append("%s=?" % k)
@@ -282,18 +293,61 @@ class MemoryAdminRepo:
                     sets.append("embedding=NULL")
                 if "embed_version" in cols:
                     sets.append("embed_version=''")
-        updated, skipped = [], []
+        ids = [int(x) for x in (ids or [])]
+        if not ids:
+            return {"updated": 0, "skipped": [], "ids": [], "fields": [k for k, _ in casts]}
         sql = "UPDATE agent_memory SET " + ", ".join(sets) + " WHERE id=?"
-        for mid in (ids or []):
-            row = self.get(mid)
+        # 一次取回全部目标行（原来逐条 self.get ⇒ N 次 SELECT + N 次 UPDATE）
+        _ph = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT * FROM agent_memory WHERE id IN (" + _ph + ")", ids).fetchall()
+        by_id = {r["id"]: dict(r) for r in rows}
+        touched, skipped, rejected = [], [], []
+        for mid in ids:
+            row = by_id.get(mid)
             if not row or not self._can_touch(row, viewer):
                 skipped.append(mid)
                 continue
-            self.conn.execute(sql, args + [mid])
-            updated.append(mid)
+            # scope_id 未显式给出时，回落到该行现值再判断配对
+            st = str(upd.get("scope_type", row.get("scope_type") or "") or "").strip()
+            sid = str(upd.get("scope_id", row.get("scope_id") or "") or "").strip()
+            if st == "user" and not sid:
+                rejected.append(mid)
+                continue
+            touched.append(mid)
+        if rejected:
+            return {"error": "有 %d 条记录会成为「用户级但无作用域 ID」，已整批取消；请同时指定 scope_id"
+                             % len(rejected), "rejected": rejected}
+        if touched:
+            self.conn.executemany(sql, [args + [mid] for mid in touched])
         self.conn.commit()
-        return {"updated": len(updated), "skipped": skipped, "ids": updated,
+        return {"updated": len(touched), "skipped": skipped, "ids": touched,
                 "fields": [k for k, _ in casts]}
+
+    def batch_hard_delete(self, ids, viewer=None) -> dict:
+        """批量真删：一次查权限、一次删。等价于逐条 hard_delete，但只发 2 条 SQL。
+
+        权限口径与单条删除一致（`_can_touch`）：无权或不存在的 id 进 skipped，不静默删。
+        """
+        ids = [int(x) for x in (ids or [])]
+        if not ids:
+            return {"deleted": 0, "skipped": [], "ids": []}
+        _ph = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT * FROM agent_memory WHERE id IN (" + _ph + ")", ids).fetchall()
+        by_id = {r["id"]: dict(r) for r in rows}
+        allowed, skipped = [], []
+        for mid in ids:
+            row = by_id.get(mid)
+            if not row or not self._can_touch(row, viewer):
+                skipped.append(mid)
+                continue
+            allowed.append(mid)
+        if allowed:
+            _aph = ",".join("?" * len(allowed))
+            self.conn.execute("DELETE FROM agent_memory WHERE id IN (" + _aph + ")", allowed)
+            self.conn.commit()
+        return {"deleted": len(allowed), "skipped": skipped, "ids": allowed}
 
     def hard_delete_forgotten(self) -> int:
         """清除全部已软删（forgotten=1）记忆，返回条数。用于「清空已归档」。"""

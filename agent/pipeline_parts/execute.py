@@ -316,7 +316,7 @@ class ExecuteMixin:
             except Exception:
                 _clarify_qs = None
             if _clarify_qs:
-                self._persist_clarify(conversation_id, user_input, intent, branch, attachments,
+                self._persist_clarify(conversation_id, user_input, intent, branch, _att_explicit,
                                       forced_intent, skill_name, team, _clarify_qs)
                 return {"ok": True, "clarify_asked": True, "intent": intent,
                         "content": "需要您确认建模信息（详见澄清卡片，回答后将继续）",
@@ -665,6 +665,12 @@ class ExecuteMixin:
         # ★ 2026-10-17（米爸「harness 持续工作」）：自主续跑计数先声明——
         #   cache-hit 分支不走续跑（恒 0），但下方返回 dict 两分支共用，须先有定义。
         _auto_continues = 0
+        # ★ 2026-11-29（ocr scan critical）：澄清信号与工具调用史也必须在 cache-hit **之前**声明。
+        #   此前它们只在 else（真实 LLM 路径）里初始化 ⇒ 语义缓存命中时，下方
+        #   `if _clarify_req:` 与返回 dict 的 `len(_ac_tools_hist or [])` 直接 UnboundLocalError
+        #   ——恰好把缓存本来要加速的那条请求打挂（且只在"命中"时才复现，极难排查）。
+        _clarify_req = None
+        _ac_tools_hist = []
         if _cache_hit:
             llm_response = {"choices": [{"message": {"role": "assistant", "content": _cache_hit}}],
                             "_meta": {"provider": "semantic-cache", "model": "-", "used_mock": False, "latency_ms": 0}}
@@ -1324,11 +1330,11 @@ class ExecuteMixin:
                             "INSERT INTO messages (conversation_id, role, content, msg_type, attachments) "
                             "VALUES (?,?,?,?,?)",
                             (conversation_id, "user", user_input, "text",
-                             json.dumps(attachments or [], ensure_ascii=False)))
+                             json.dumps(_att_explicit, ensure_ascii=False)))
                 except Exception:
                     pass
                 _mid = self._persist_clarify(conversation_id, user_input, intent, branch,
-                                             attachments or [], forced_intent, skill_name,
+                                             _att_explicit, forced_intent, skill_name,
                                              team, _iqs) or 0
             return {"ok": True, "clarify_asked": True, "intent": intent,
                     "content": "AI 执行中需要你确认（详见澄清卡片，回答后将继续）",

@@ -5726,9 +5726,13 @@ class StreamMixin:
                 try:
                     # ★ 2026-11-28：llm_weak 是上层明确判出的“系统没把握”，
                     # 动态澄清模块不得用 need:false 把它覆盖掉（否则确认卡静默消失）。
+                    # ★ 2026-11-29（审查 #4）：判据改为与 `_should_confirm_intent` 同一份
+                    # `_is_hard_unsure` —— 原来只堵 llm_weak，fused_conflict / semantic_weak /
+                    # llm_conflict / llm(conf<0.85) 仍会被 need:false 静默跳过。
+                    _allow_skip = not self._is_hard_unsure(_intent_meta)
                     _llm_r = self._llm_intent_confirm_questions(
                         user_input, intent, conversation_id,
-                        allow_skip=(_intent_meta.get("route") != "llm_weak"))
+                        allow_skip=_allow_skip)
                 except Exception:
                     _llm_r = None
                 if _llm_r and _llm_r[0] == "skip":

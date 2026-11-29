@@ -117,8 +117,13 @@ def build_head(text: str, budget: int = HEAD_CHARS) -> str:
                       if any(re.match(pat, sub_t) for pat in _KEEP_IN_EXCLUDED)]
             if not picked:
                 # 该段**没有可切分的子节**（实测 state：整段就是散文，
-                # 「明确禁止…」以行内列表形式出现）⇒ 退而抽取「明确禁止」所在段落
-                m = re.search(r"(?ms)^.*明确禁止.*?(?:\n\n|\Z)", body)
+                # 「明确禁止…」以行内列表形式出现）⇒ 退而抽取「明确禁止」所在段落。
+                # ⚠️ 2026-11-29 修复（ocr scan high）：原正则 `(?ms)^.*明确禁止.*?(?:\n\n|\Z)`
+                #   的 `^.*` 在 DOTALL 下从正文开头一路吃到**最后一个**「明确禁止」，
+                #   捕获块里塞进了父标题与全部前置散文；随后 `sub_b[:1200]` 从头截断，
+                #   真正要保住的约束反而被切掉（正是这次改造要消除的视图照抄回归）。
+                #   改为：只取**含「明确禁止」的那一行 + 其后续非空行**，不跨段。
+                m = re.search(r"(?m)^[^\n]*明确禁止[^\n]*(?:\n(?!\s*\n)[^\n]*)*", body)
                 if m:
                     picked = [("（行内约束）", m.group(0))]
             for sub_t, sub_b in picked:

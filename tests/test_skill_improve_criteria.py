@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 
 import pytest
 
@@ -188,7 +189,19 @@ def conn():
 
 
 def _add(c, name, uses, fail, status="published", source="manual",
-         updated_at="2026-10-29 00:00:00"):
+         updated_at=None):
+    """造一条技能。`updated_at` 默认取**当前时间**。
+
+    ⚠️ 2026-11-29：原默认值是硬编码 `"2026-10-29 00:00:00"`，而 `candidates()` 的
+    **闲置通道**判据是「uses≥min_uses 且超过 improve_idle_days(30) 未更新」。
+    于是这些用例**只在那一天之后 30 天内成立**：系统时钟一过 2026-11-28，
+    `test_low_ratio_and_low_abs_not_triggered` 里的"健康技能"就先被闲置通道命中，
+    断言翻红 —— 而失败信息是"健康技能被误纳入候选"，看起来像判据被放宽了（假红指向错处）。
+    这就是典型的**日期炸弹**：判据没坏，是夹具在往回走。
+    修法：默认"刚更新过"（让闲置通道不参与），要测闲置的用例**显式传旧日期**。
+    """
+    if updated_at is None:
+        updated_at = time.strftime("%Y-%m-%d %H:%M:%S")
     c.execute(
         "INSERT INTO skills (name, use_stats, status, source, updated_at) VALUES (?,?,?,?,?)",
         (name, json.dumps({"uses": uses, "success": uses - fail, "fail": fail}),
@@ -265,6 +278,20 @@ def test_low_ratio_and_low_abs_not_triggered(conn):
     """两边都不够 ⇒ 不触发（防判据被放宽成"全都修"）。"""
     _add(conn, "healthy", uses=200, fail=3)   # 1.5%，abs 未达 15
     assert "healthy" not in _cands(conn), "健康技能被误纳入候选"
+
+
+def test_idle_channel_triggers_on_stale_skill(conn):
+    """闲置通道：长期未更新也纳入体检（**显式**传旧日期，不依赖默认值）。
+
+    单独一条的理由：上面那条「不触发」用例此前是靠夹具的过期日期**偶然**绕开闲置通道的，
+    频道本身零覆盖。显式区分后，两条互补 —— 一条守住"不该触发的不触发"，
+    一条守住"该触发的仍触发"（否则修日期炸弹时很容易把闲置通道一起关掉）。
+    """
+    from skill_improve import SkillImprover
+    idle_days = int(SkillImprover._cfg("improve_idle_days", 30))
+    old = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - (idle_days + 5) * 86400))
+    _add(conn, "idle-ok", uses=20, fail=0, updated_at=old)   # 失败数为 0，只有闲置通道能命中
+    assert "idle-ok" in _cands(conn), "闲置通道失效（久未更新的技能未被纳入）"
 
 
 def test_disabled_skill_not_scanned(conn):

@@ -312,10 +312,20 @@ class ContextMixin:
             content = ((resp.get("choices") or [{}])[0].get("message", {}) or {}).get("content") or ""
             idxs = self._parse_json_block(content)
             if isinstance(idxs, list) and idxs:
-                chosen = [cands[i] for i in idxs if isinstance(i, int) and 0 <= i < len(cands)]
+                # 按身份去重取候选（同一 dict 内容相等不应算"同一条"，且要容忍 LLM 重复给同一个下标）
+                _seen_idx, chosen = set(), []
+                for i in idxs:
+                    if isinstance(i, int) and 0 <= i < len(cands) and i not in _seen_idx:
+                        _seen_idx.add(i)
+                        chosen.append(cands[i])
                 if chosen:
-                    rest = [c for c in cands if c not in chosen]
-                    return chosen + rest
+                    _chosen_ids = {id(c) for c in chosen}
+                    rest = [c for c in cands if id(c) not in _chosen_ids]
+                    # ⚠️ 2026-11-29 修复（ocr scan high）：原 `return chosen + rest` 把
+                    #   `hits[top_n:]` 整段丢了。调用方会把结果写回 retrieval["chunk_hits"]，
+                    #   而 select_for_injection 的"槽位不足时从 RRF 池补位"只能在这 top_n 条里补
+                    #   ⇒ per_doc 配额挤掉同文档近邻后**无池可补**（正是当初加重排要解决的场景）。
+                    return chosen + rest + list(hits[top_n:])
         except Exception:
             pass
         return hits

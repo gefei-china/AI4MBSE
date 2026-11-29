@@ -37,6 +37,11 @@ import math
 import os
 import random
 import sqlite3
+
+#: 本模块日志（qrels 行解析失败等"跳过但不该无声"的分支走这里）
+import logging as _logging
+
+logger = _logging.getLogger(__name__)
 from datetime import datetime
 
 # 反馈词表单一真源（2026-10-29）：负反馈类型**不在本模块另存一份**
@@ -736,7 +741,12 @@ def _promote_intent(conn, r: dict, out: dict, failures: list) -> None:
             row = conn.execute(
                 "SELECT note FROM intent_samples WHERE text=?", (query,)).fetchone()
             note = (dict(row).get("note") or "") if row else ""
-            if ("queue#%d" % qid) not in note and ("#%d" % qid) not in note:
+            # ⚠️ 2026-11-29 修复：原判据 `("#%d" % qid) in note` 子串匹配，
+            #   qid=1 会被 `online_eval_queue#12` 命中 ⇒ 溯源 note 永不写入。
+            #   改为按分隔符精确匹配 queue 编号。
+            _tag = "online_eval_queue#%d" % qid
+            _has = any(t.strip() == _tag for t in (note or "").split(","))
+            if not _has:
                 conn.execute(
                     "UPDATE intent_samples SET note=? WHERE text=?",
                     ((note + ",online_eval_queue#%d" % qid).strip(","), query))
@@ -767,14 +777,28 @@ def _promote_retrieval(conn, r: dict, out: dict, failures: list,
     #   门禁传临时路径即可彻底消除这两点，产品调用行为不变。
     path = qrels_path or _QRELS_PATH
     try:
+        # ⚠️ 2026-11-29 修复（ocr scan critical）：原来用子串 `'"queue_id": %d' in line`
+        #   判重，qid=1 会被 `"queue_id": 12` 命中 ⇒ 合法样本被静默跳过（评测集缺样本）。
+        #   改为逐行 JSON 解析后比对数值。
         existed = False
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 for line in f:
-                    if '"queue_id": %d' % qid in line or \
-                            '"queue_id":%d' % qid in line:
-                        existed = True
-                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        _rec = json.loads(line)
+                    except Exception as _e_line:            # noqa: BLE001
+                        logger.debug("qrels 行非 JSON，跳过：%s", type(_e_line).__name__)
+                        continue
+                    try:
+                        if int(_rec.get("queue_id", -1)) == int(qid):
+                            existed = True
+                            break
+                    except (TypeError, ValueError) as _e_qid:
+                        logger.debug("qrels 行 queue_id 非法，跳过：%s", type(_e_qid).__name__)
+                        continue
         if existed:
             return
         # query_src 与 query 同行落盘：qrels 是评测集的"标准问法"，必须能分辨

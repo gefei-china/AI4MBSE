@@ -298,26 +298,36 @@ def pick_local_folder(body: dict = None):
     用户在对话框点取消 → ok=false + cancelled=true（不是错误，前端静默即可）；
     对话框不可用（非 Windows / 无 GUI）→ ok=false + error，前端保留手填路径兜底。
     """
+    import os
     import platform
     import subprocess
     if platform.system() != "Windows":
         return {"ok": False, "error": "当前系统不支持原生文件夹选择，请手动输入路径"}
-    initial = ((body or {}).get("initial") or "").strip().replace('"', "")
+    # ⚠️ 不要把这个值拼进 PowerShell 源码：它曾被塞进**单引号**字符串
+    # （`$d.SelectedPath = '{initial}'`），只剔双引号挡不住 `C:'; Start-Process calc; #`，
+    # 且合法路径里的单引号（O'Brien）还会让对话框语法报错。
+    # 改走环境变量传值：PowerShell 侧只引用 $env:，值不参与解析（2026-11-29 修复）。
+    initial = ((body or {}).get("initial") or "").strip()
     ps = (
         "Add-Type -AssemblyName System.Windows.Forms | Out-Null;"
         "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
         "$d.Description = '选择本地工作空间';"
         "$d.ShowNewFolderButton = $true;"
-        + (f"$d.SelectedPath = '{initial}';" if initial else "")
-        + "$r = $d.ShowDialog();"
+        "if($env:MBSE_PICK_INITIAL){ $d.SelectedPath = $env:MBSE_PICK_INITIAL };"
+        "$r = $d.ShowDialog();"
         "if($r -eq [System.Windows.Forms.DialogResult]::OK){"
         "  [Console]::Out.Write('OK|' + $d.SelectedPath)"
         "} else { [Console]::Out.Write('CANCEL') }"
     )
+    _env = dict(os.environ)
+    # 只在有值时设环境变量（空值会让 $d.SelectedPath 变成空串而抛错）
+    _env.pop("MBSE_PICK_INITIAL", None)
+    if initial:
+        _env["MBSE_PICK_INITIAL"] = initial
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-STA", "-Command", ps],
-            capture_output=True, timeout=300)
+            capture_output=True, timeout=300, env=_env)
         txt = (out.stdout or b"").decode("utf-8", "replace").strip()
     except Exception as e:
         return {"ok": False, "error": f"文件夹选择对话框不可用：{type(e).__name__}: {e}"}

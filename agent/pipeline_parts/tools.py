@@ -2030,7 +2030,10 @@ class ToolMixin:
             if name == "tool_result_fetch":
                 _oid = int((arguments or {}).get("id") or 0)
                 from agent.pipeline_parts import tool_offload as _to
-                _off = _to.fetch_offload(_oid)
+                # ★ 2026-11-29（ocr scan high）：必须带当前会话过滤 —— 注释一直写着
+                #   "仍限本会话（fetch_offload 按 conversation_id 校验）"，但实现此前只按主键取，
+                #   模型换个会话按自增 id 枚举即可读走别人的工具结果（记忆/附件/技能全文）。
+                _off = _to.fetch_offload(_oid, conversation_id=int(conv_ctx or 0))
                 # ★ 2026-10-30：**把"不存在"与"内容为空"分开说**。
                 #   原实现 `if _off` 把空串当"不存在"，于是行在库里、内容为空时
                 #   也报「offload #N 不存在」⇒ 模型据此判定"编号被删了"，改为猜别的编号
@@ -2041,7 +2044,8 @@ class ToolMixin:
                 if _off:
                     result = {"ok": True, "result": _off[:20000]}
                 else:
-                    _exists = _to.offload_exists(_oid) if hasattr(_to, "offload_exists") else False
+                    _exists = (_to.offload_exists(_oid, conversation_id=int(conv_ctx or 0))
+                               if hasattr(_to, "offload_exists") else False)
                     if _exists:
                         result = {"ok": False,
                                   "result": f"offload #{_oid} 存在但内容为空（该次工具调用没有产出正文）"
@@ -2276,7 +2280,14 @@ class ToolMixin:
                             preview=f"自动化钩子要求人工确认：{_hk.get('message') or name}，参数：{str(arguments or {})[:200]}",
                             conversation_id=conv_ctx or 0)
                     if _conf:
-                        result = {"ok": True,
+                        # ⚠️ 2026-11-29 修复（ocr scan high）：必须带 confirm_required。
+                        #   ReAct 循环只在 `result.get("confirm_required")` 为真时才中断并出确认卡
+                        #   （与 _hil_gate 的返回同构）。此前只回 ok=True ⇒ 循环继续、
+                        #   把"仅入队"当成已执行 ⇒ 模型可能继续发更多写请求（重复确认单）。
+                        result = {"ok": True, "confirm_required": True,
+                                  "confirm": {"id": _conf["id"], "tool": name,
+                                              "source": "hook",
+                                              "message": _hk.get("message") or ""},
                                   "result": f"「{name}」已进入人工确认队列（钩子要求，确认单 #{_conf['id']}），确认后生效"}
                     else:
                         result = {"ok": False,
@@ -2989,9 +3000,15 @@ class ToolMixin:
                 from core.redact import redact_text as _redact
                 _args_txt = _redact(_json.dumps(arguments or {}, ensure_ascii=False)[:2000])
                 _res_txt = _redact(_raw_res[:_LOG_RES_CAP])
-            except Exception:
-                _args_txt = _json.dumps(arguments or {}, ensure_ascii=False)[:2000]
-                _res_txt = "[redact-failed] " + _raw_res[:_LOG_RES_CAP]
+            except Exception as _e_redact:              # noqa: BLE001
+                # ⚠️ 2026-11-29 修复（ocr scan high）：脱敏失败时原来落的是**原始 JSON**
+                #   （结果侧加了个前缀，参数侧连前缀都没有）。HTTP/MCP 工具的 arguments
+                #   常带 Authorization/token ⇒ 脱敏一坏，审计表就成了新的密钥泄漏面。
+                #   失败即不落原文：只留占位与原因（可排障，不可还原）。
+                _args_txt = ("[redact-failed:%s] 参数已省略（含潜在密钥，不落原文）"
+                             % type(_e_redact).__name__)
+                _res_txt = ("[redact-failed:%s] 结果已省略 %d 字（含潜在密钥，不落原文）"
+                            % (type(_e_redact).__name__, _res_len))
             # P0-2：操作者。口径同 audit_logs.user_name（display_name，回落 username）。
             _uname = ""
             try:

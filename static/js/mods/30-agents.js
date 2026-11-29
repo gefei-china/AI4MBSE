@@ -2461,6 +2461,9 @@ async function saveLLM() {
   // 会话入口的模型切换面板与本表同源（都读 /api/llm/providers）⇒ 改完必须同步刷新，
   // 否则"改了描述但入口列表还是旧的"（双份缓存不同步的典型症状）。
   try{ if(typeof loadChatProviders === 'function') loadChatProviders(); }catch(e){}
+  // 能力缓存按 model_id 分键，改「模型类型 / 图片理解」不改 id ⇒ 必须显式失效
+  try{ if(typeof invalidateUploadCapabilities === 'function') invalidateUploadCapabilities(); }catch(e){}
+  try{ if(typeof refreshUploadCapabilityHint === 'function') refreshUploadCapabilityHint(); }catch(e){}
 }
 // ★ 2026-11-27：模型「测试」= **功能自检**结果展示。
 //   旧实现只 toast 一句「连接成功」——用户原话："只确认连接成功，功能是否正常其实无法知道"。

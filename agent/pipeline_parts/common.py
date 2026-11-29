@@ -132,16 +132,23 @@ def _lg_failed_rounds(lg) -> int:
 
 
 def _lg_limit_of(lg, rounds_limit: int) -> int:
-    """按stop_reason 返回对应的**上限值**（用于提示文案里的具体数字）。"""
+    """按 stop_reason 返回对应的**上限值**（用于提示文案里的具体数字）。
+
+    ⚠️ 2026-11-29 修复（ocr scan high）：
+      · LoopGuard 实际写的是 `"failed_rounds"`（loop_guard.py），此前只判 `"failed"`
+        ⇒ 该分支是死代码，失败轮停机时提示里的"上限"退化成 ReAct **轮次**上限；
+      · token 预算分支取的是 `tokens_used`（已消耗量）而非 `token_budget`（上限）
+        ⇒ 文案变成"已用 = 已用"，用户看不出天花板在哪。
+    """
     reason = _lg_stop_reason(lg)
-    if reason == "failed":
+    if reason in ("failed", "failed_rounds"):
         try:
             return int(getattr(lg, "max_failed_rounds", 0) or 0)
         except Exception:
             return 0
     if reason == "token_budget":
         try:
-            return int(getattr(lg, "tokens_used", 0) or 0)
+            return int(getattr(lg, "token_budget", 0) or 0)
         except Exception:
             return 0
     return int(rounds_limit or 0)
@@ -868,6 +875,12 @@ def reset_request_state(pipe) -> None:
     # ── ★ SysML 交付兜底缓存（本条即"产出雷同"的根因字段）──
     pipe._sysml_last_checked_code = None
     pipe._sysml_last_pass_code = None
+    # ★ 2026-11-29（ocr scan high）：影响分析图缓存也必须每请求清零。
+    #   写入点 memory.py:818、读取点 cards.py:682；AgentPipeline 是模块级单例，
+    #   若本次报告是 impact 却没产出新图（失败/提前退出），会把**上一次请求**的
+    #   impact_nodes/risk_analysis 原样写进本次卡片 —— 与 _att_sections/_citation_registry
+    #   同类的跨请求串味（跨用户数据泄漏）。
+    pipe._last_impact_graph = None
     # ── 编排 / 会话治理的瞬态标记 ──
     pipe._orch_error = None
     pipe._last_clarify_skip = ""

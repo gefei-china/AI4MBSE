@@ -82,25 +82,45 @@ def mark_stuck(conn, items: list) -> int:
 
     去重口径：同一工单在同一天只报一次（靠 alert_events 的既有去重），
     避免每 300s 刷一条同样的告警（那是噪音，比不报更糟）。
+
+    ⚠️ 2026-11-29 修复（ocr scan critical）：原 INSERT 写了 `message` / `detail` 两列，
+    而 `alert_events` 从来没有这两列（见 database/schema.py 建表 + migrations/columns.py），
+    于是每次必然抛 `no such column: message`，被下面的裸 `except: continue` 吞掉
+    ⇒ `mark_stuck` 恒返回 0，整条"停滞工单留痕"能力**从未生效过一次**。
+    现改为映射到既有列（rule_name / metric / note），并按 PRAGMA 探测可选列，
+    老库缺 note 时降级不崩。
     """
     from core.audit import audit
+    _cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_events)").fetchall()}
     n = 0
     for it in items:
         try:
-            detail = json.dumps({
+            payload = {
                 "workitem_id": it.get("id"), "source": it.get("source"),
                 "state": it.get("state"), "mode": it.get("mode"),
                 "actor": it.get("actor"), "title": (it.get("title") or "")[:80],
-            }, ensure_ascii=False)
-            conn.execute(
-                """INSERT INTO alert_events
-                     (rule_id, level, message, detail, status, created_at)
-                   VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)""",
-                ("ev_workitem_stuck", "warn",
-                 "事件工单停滞未推进: %s" % (it.get("title") or it.get("id") or "")[:60],
-                 detail, "open"))
+            }
+            _title = (it.get("title") or it.get("id") or "")
+            _name = "事件工单停滞未推进: %s" % str(_title)[:60]
+            if "note" in _cols:
+                conn.execute(
+                    """INSERT INTO alert_events
+                         (rule_name, metric, level, status, note, created_at)
+                       VALUES (?,?,?,?,?,CURRENT_TIMESTAMP)""",
+                    ("ev_workitem_stuck", "workitem_stuck", "warning", "open",
+                     json.dumps(payload, ensure_ascii=False)))
+            else:
+                # 老库无 note 列：至少把规则名与文案落进去（不静默丢）
+                conn.execute(
+                    """INSERT INTO alert_events
+                         (rule_name, metric, level, status, created_at)
+                       VALUES (?,?,?,?,CURRENT_TIMESTAMP)""",
+                    (_name, "workitem_stuck", "warning", "open"))
             n += 1
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # 不许静默：留痕失败本身就是需要被看见的故障
+            print("[watchdog] mark_stuck 写 alert_events 失败: %s: %s"
+                  % (type(exc).__name__, str(exc)[:160]))
             continue
     conn.commit()
     return n

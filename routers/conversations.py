@@ -130,8 +130,15 @@ def upload_capabilities(provider_id=None, conn=None) -> dict:
     # knowledge_pipeline.ocr（RapidOCR 离线 ONNX）；会话里模型不直接看图时复用
     # 同一引擎 + 同一套质量门禁，把图片转成正文文本注入，口径与文档库一致。
     # 复用 extract.ocr_enabled 作总开关：关掉它 = 两条 OCR 路径同时关闭。
-    ocr_ok = bool(_cfg.as_bool("extract", "ocr_enabled", True)) and bool(_ocr.available()[0])
+    #
+    # ★ 2026-11-29（审查 #5）：只在**没有视觉通道**时才探测 OCR。
+    #   `_ocr.available()` 首次调用会真正加载 ~46MB ONNX 引擎（~0.28s）并常驻；
+    #   本接口是页面加载 / 每次切模型（force=true）都会打的热点 GET，
+    #   视觉通道可用时 OCR 完全用不上，不该被这次探测拖上引擎。
     vision_mode = bool(enabled and vision_ok)
+    ocr_ok = bool((not vision_mode)
+                  and _cfg.as_bool("extract", "ocr_enabled", True)
+                  and _ocr.available()[0])
     ocr_mode = bool((not vision_mode) and ocr_ok)
     if vision_mode:
         reason = ""
@@ -145,11 +152,15 @@ def upload_capabilities(provider_id=None, conn=None) -> dict:
         reason = (f"当前模型「{model_name}」未声明图片理解能力，且文档 OCR 不可用。"
                   "可切换到勾选了「支持图片理解」的模型，或恢复 OCR 能力。")
     else:
-        reason = "图片能力不可用（视觉通道与 OCR 均未就绪）"
+        # 逻辑上不可达（enabled/vision_ok/ocr 的组合已被上面四支穷尽）。
+        # 真走到这里说明判据被改坏了，明确报出来，不要给一句含糊的兜底文案。
+        reason = (f"图片能力判定异常：视觉通道已开启且模型「{model_name}」声明支持看图，"
+                  "但能力判定仍不可用，请检查 vision.enabled 与 provider_supports_vision 口径。")
     return {
         "vision_enabled": enabled,
         "provider_vision": vision_ok,
-        "ocr_available": ocr_ok,
+        # None = 未探测（视觉通道已覆盖，无需加载 OCR 引擎）；False/True = 实际探测结果
+        "ocr_available": (None if vision_mode else ocr_ok),
         "image_mode": "vision" if vision_mode else ("ocr" if ocr_mode else "none"),
         "model_name": str(model_name),
         "image_upload_allowed": bool(vision_mode or ocr_mode),
@@ -565,7 +576,10 @@ def upload_file(file: UploadFile = File(...), model_id: int | None = Form(None),
             "capabilities": caps,
         }, 400)
     try:
-        content = file.file.read()
+        # ⚠️ 2026-11-29 修复（ocr scan high）：原来 `read()` 先把整个文件读进内存，
+        #   再比较大小 ⇒ 超大文件在返回 413 之前已被完整缓冲，可用来做内存耗尽型 DoS。
+        #   多读 1 字节即可判定"超限"，无需把文件收全。
+        content = file.file.read(MAX_UPLOAD_BYTES + 1)
     except Exception as e:
         return JSONResponse({"error": f"读取文件失败: {e}"}, 400)
     if len(content) > MAX_UPLOAD_BYTES:
@@ -2475,6 +2489,21 @@ def redraw_confirm(conv_id: int, body: dict = None, conn=Depends(db_session),
             "expired": bool((r or {}).get("expired"))}
 
 
+def _own_message(conn, msg_id: int, user) -> int:
+    """按消息 id 反查会话并校验归属（不可见即 404），返回 conversation_id。
+
+    2026-11-29 修复（ocr scan high）：反馈/质量/摘要三类端点此前只认 msg_id 就直接写库，
+    既不解析所属会话也不调 `_own_conv` ⇒ 任何登录用户都能对**他人会话**的消息
+    写反馈、打 up/down、改 card_data.summary（污染质量信号与结论速览）。
+    """
+    row = conn.execute("SELECT conversation_id FROM messages WHERE id=?", (int(msg_id),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    _cid = int(row["conversation_id"] or 0)
+    _own_conv(conn, _cid, user)
+    return _cid
+
+
 @router.post("/api/messages/{msg_id}/feedback")
 def message_feedback(msg_id: int, body: dict, conn=Depends(db_session),
                      user=Depends(current_user)):
@@ -2493,6 +2522,7 @@ def message_feedback(msg_id: int, body: dict, conn=Depends(db_session),
                             detail=f"type 取值非法：{fb_type!r}，允许 {list(_allowed)}")
     context = body.get("context", "") or ""
     actor = audit_user(user)
+    _own_message(conn, msg_id, user)          # 归属校验（他人消息一律 404）
     repo = ConversationRepo(conn)
     repo.update_message_feedback(msg_id, fb_type)
     repo.create_feedback(msg_id, fb_type, context, actor)
@@ -2539,6 +2569,9 @@ def message_quality(msg_id: int, body: dict, conn=Depends(db_session),
     if row is None:
         raise HTTPException(status_code=404, detail="消息不存在")
     conv_id = int(row[0] or 0)
+    # ⚠️ 2026-11-29 修复（ocr scan high）：只查了 conversation_id 却没校验归属 ——
+    #   取到 id 不等于"这个会话你有权访问"，任何登录用户仍可给他人消息打 up/down。
+    _own_conv(conn, conv_id, user)
     repo.update_message_quality(msg_id, q)
     if q:
         fb_id = repo.create_quality_feedback(msg_id, q, context, actor, conversation_id=conv_id)
@@ -2597,12 +2630,18 @@ def my_feedback_detail(fb_id: int, conn=Depends(db_session),
 # ── P0：消息结论速览生成（资料库与AI建模优化 §2.2）──
 
 @router.post("/api/messages/{msg_id}/summary")
-def generate_message_summary(msg_id: int, conn=Depends(db_session)):
+def generate_message_summary(msg_id: int, conn=Depends(db_session),
+                             user=Depends(current_user)):
     """根据已有 card_data 生成「结论速览」摘要，patch 到 messages.card_data.summary 字段。
 
     前端在 done 事件后异步调用（不阻塞主流程）。失败兜底为空 summary + 返回 ok=True。
+
+    ⚠️ 2026-11-29 修复（ocr scan high）：本端点原来**连鉴权依赖都没有**
+    （同文件其余消息端点至少挂 current_user），任何调用方都能改写任意消息的
+    card_data.summary。现补登录依赖 + 消息归属校验。
     """
     import json as _j
+    _own_message(conn, msg_id, user)
     row = conn.execute(
         "SELECT id, card_data, content FROM messages WHERE id=?", (msg_id,)).fetchone()
     if not row:

@@ -308,8 +308,24 @@ def probe_scheduler(ns=None):
     conn.executescript(_JOB_DDL + ";")
     conn.commit()
     try:
+        # ⚠️ 2026-11-29：探针必须把"作业时间戳"锚回 tick 用的 `now`。
+        #   `jq.submit()` 内部用**真实墙钟**写 `created_at`，而本探针用**固定**的
+        #   t0 / t0+3600 / t0+86400 去 tick。两者一旦跨天（写完 2026-11-27 之后隔天再跑），
+        #   `_last_attempt_day("memory_dream") == _today` 比较的就是"真实日期 vs 固定日期"
+        #   ⇒ 判成"今天没跑过" ⇒ 多提交一次 ⇒ F3e/F3f 假红。
+        #   实测：2026-11-27 当天 21/21 绿，2026-11-29 凌晨必红（与本次改动无关，stash 后同样红）。
+        #   这不是"时间炸弹"里最坏的一种，但同样属于**夹具的时间基准自己在动**。
+        def _restamp(now_ts):
+            try:
+                s = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now_ts))
+                conn.execute("UPDATE job_jobs SET created_at=?, updated_at=?", (s, s))
+                conn.commit()
+            except Exception:                       # noqa: BLE001
+                pass
+
         t0 = time.mktime(time.strptime("2026-11-27 10:00:00", "%Y-%m-%d %H:%M:%S"))
         r1 = tick(conn, now=t0)
+        _restamp(t0)
         n_after1 = conn.execute("SELECT COUNT(*) FROM job_jobs").fetchone()[0]
         # 立刻再判一次：在途 → 不得重复提交
         r2 = tick(conn, now=t0 + 60)
@@ -319,9 +335,11 @@ def probe_scheduler(ns=None):
         conn.commit()
         # 同一天内再判：维护未到点（6h）⇒ 不提交；dream 当天已跑 ⇒ 不提交
         r3 = tick(conn, now=t0 + 3600)
+        _restamp(t0 + 3600)
         n_after3 = conn.execute("SELECT COUNT(*) FROM job_jobs").fetchone()[0]
         # 跨 6h 且跨日（次日 10:00）⇒ 维护到点 + dream 到点，各提交一次
         r4 = tick(conn, now=t0 + 86400)
+        _restamp(t0 + 86400)
         n_after4 = conn.execute("SELECT COUNT(*) FROM job_jobs").fetchone()[0]
         kinds = {r[0] for r in conn.execute("SELECT kind FROM job_jobs")}
         # 新连接（模拟另一个进程）同一天再判 ⇒ 仍不重复提交（判据不靠内存状态）
@@ -725,20 +743,49 @@ def main() -> int:
               "%s: %s" % (type(e).__name__, e))
 
 
-    # M8：把 consolidate 的"排除已取代"去掉 ⇒ F2g 必须翻红
+    # M8：把"排除已取代"的两层守卫**同时**去掉 ⇒ F2g 必须翻红
     #   锚点取唯一那一行；跨行锚点被注释/换行改动打断时会产出语法错变异体，
     #   报 SyntaxError 看起来像"判据抓到了"，实际是变异打空（本仓记过的同族）。
+    #
+    # ⚠️ 2026-11-29：**变异锚点从一层变成两层**。此前只有 consolidate 的候选过滤守着
+    #   "已取代的行不再被合并"，所以拆那一处就能还原失效模式。现在 `_supersede_sql` 的
+    #   WHERE 里也有 `COALESCE(superseded_by,0)=0`（2026-11-29 修复：原语句重复执行会把
+    #   valid_to 反复前移），**任一层单独存在都足以挡住重复合并** ⇒ 只拆一层时变异体
+    #   行为与正式实现完全一致，"变异未让判据翻红"看起来像门禁坏了，其实是不变量已被双重保护。
+    #   故 M8 拆两层（还原失效模式），另加 M8b 只拆 SQL 层（证明单层即可守住，
+    #   同时说明 M8 的红不是"随便写个替换就能过"）。
+    _A_CONSOLIDATE = '                where += " AND COALESCE(superseded_by,0)=0"'
+    _A_SUPERSEDE = " WHERE id=? AND forgotten=0 AND COALESCE(superseded_by,0)=0"
+
     def _m8(src):
-        return src.replace('                where += " AND COALESCE(superseded_by,0)=0"',
-                           "                pass", 1)
+        out = src.replace(_A_CONSOLIDATE, "                pass", 1)
+        assert out != src, "M8 锚点未命中（consolidate 的排除条件被改写？）"
+        out2 = out.replace(_A_SUPERSEDE, " WHERE id=? AND forgotten=0", 1)
+        assert out2 != out, "M8 锚点未命中（_supersede_sql 的排除条件被改写？）"
+        return out2
+
+    def _m8b(src):
+        out = src.replace(_A_SUPERSEDE, " WHERE id=? AND forgotten=0", 1)
+        assert out != src, "M8b 锚点未命中（_supersede_sql 的排除条件被改写？）"
+        return out
+
     try:
         ns = exec_module("services/memory_service.py", _m8, "svc_m8")
         mim = probe_maintain_idempotent(ns["MemoryService"])
-        check("M8 去掉排除已取代 ⇒ F2g 翻红（同一对反复合并、时间线被推后）",
+        check("M8 两层守卫都去掉 ⇒ F2g 翻红（同一对反复合并、时间线被推后）",
               mim["r2"].get("merged", 0) > 0, mim["r2"])
     except Exception as e:  # noqa: BLE001
-        check("M8 去掉排除已取代 ⇒ F2g 翻红（同一对反复合并、时间线被推后）", False,
+        check("M8 两层守卫都去掉 ⇒ F2g 翻红（同一对反复合并、时间线被推后）", False,
               "%s: %s" % (type(e).__name__, e))
+
+    try:
+        ns_b = exec_module("services/memory_service.py", _m8b, "svc_m8b")
+        mim_b = probe_maintain_idempotent(ns_b["MemoryService"])
+        check("M8b 只去掉 SQL 层守卫仍不重复合并（证明两层是独立防线，F2g 不是靠单点侥幸）",
+              mim_b["r2"].get("merged", 0) == 0, mim_b["r2"])
+    except Exception as e:  # noqa: BLE001
+        check("M8b 只去掉 SQL 层守卫仍不重复合并（证明两层是独立防线，F2g 不是靠单点侥幸）",
+              False, "%s: %s" % (type(e).__name__, e))
 
     print()
     print("=" * 78)

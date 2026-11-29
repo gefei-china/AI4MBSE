@@ -208,8 +208,20 @@ def recognize_pdf_pages_scored(content: bytes, page_indices, scale: float = None
         logger.warning("PDF 渲染不可用（缺 pypdfium2）：%s", e)
         return {}, 0.0
 
-    scale = float(scale if scale is not None else _cfg("ocr_render_scale", 2.0))
-    want = sorted({int(i) for i in page_indices})
+    # ⚠️ 2026-11-29 审查修复：参数解析原本在降级 `try` **之前**，于是
+    #   `ocr_render_scale = "2x"`（配置串写错）或 `page_indices` 里混进非数字，
+    #   会从本函数**直接抛给调用方**（extract.py 的入库链路），破坏本模块
+    #   "任何失败都返回空结果 + 留痕"的契约 —— 一处配置笔误能整篇文档解析失败。
+    #   移到守卫里并额外校验 `scale > 0`（0/负数会让 pypdfium2 渲染出 0×0 图，
+    #   随后每页都识别失败，比抛异常更难查）。
+    try:
+        scale = float(scale if scale is not None else _cfg("ocr_render_scale", 2.0))
+        if not (scale > 0):
+            raise ValueError("ocr_render_scale 必须 > 0，实际为 %r" % (scale,))
+        want = sorted({int(i) for i in page_indices})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("PDF 渲染参数非法（本次不 OCR）：%s: %s", type(e).__name__, e)
+        return {}, 0.0
     out = {}
     t0 = time.time()
     doc = None

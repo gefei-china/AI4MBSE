@@ -87,7 +87,13 @@ def normalize_level(level) -> str:
     为什么不按 cosmetic 兜：非法的 level 多半是调用方写错了。若静默当 cosmetic，
     写错的降级会被当成"无需在意"过滤掉 —— 那正是本模块要消灭的东西。
     """
-    s = str(level or "").strip().lower()
+    # ⚠️ 2026-11-29 审查修复：`str(level or "")` 本身就可能抛（传进来的对象 `__bool__`/`__str__`
+    #   被重载、或 `level` 是个坏代理对象），而它在 try 之外 ⇒ 异常会直接冒出 `note()`，
+    #   把本模块第一条纪律"**绝不抛**"打穿。落到 degraded 与"非法值按 degraded 处理"同口径。
+    try:
+        s = str(level or "").strip().lower()
+    except Exception:                                   # noqa: BLE001
+        return DEGRADED
     if s in LEVEL_RANK:
         return s
     try:
@@ -132,12 +138,14 @@ class Collector:
     （信息量 0，噪音 100%）。合并成一条带 `×8` 才是人想看的。
     """
 
-    __slots__ = ("_events", "_index", "_cursor", "_lock")
+    __slots__ = ("_events", "_index", "_cursor", "_dirty", "_lock")
 
     def __init__(self) -> None:
         self._events: list[DegradeEvent] = []
         self._index: dict[str, int] = {}      # where -> 在 _events 里的下标
         self._cursor = 0                      # drain 游标（已交付条数）
+        #: 已交付后又被合并更新的下标（需要**只重发这几条**）
+        self._dirty: set[int] = set()
         self._lock = threading.Lock()
 
     def add(self, ev: DegradeEvent) -> None:
@@ -158,8 +166,14 @@ class Collector:
                     old.ctx = ev.ctx
                 # 游标回退到该条之前 —— 否则"合并后的更新"再也不会被 drain 出去
                 # （前端只会看到第一次的 ×1，看不到后来变成 ×8）
+                # ⚠️ 2026-11-29 审查修复：**不能把游标整体回退**。
+                #   假设已交付 A、B、C（cursor=3），之后 A 被合并更新 ⇒ 回退到 0 ⇒
+                #   下次 drain 把 `_events[0:]` 即 A、B、C **全部再发一遍**：
+                #   B、C 根本没变化却重复投递，前端会多出两张一样的降级卡。
+                #   正确做法：只把"已交付但内容变了"的下标记进 `_dirty`，
+                #   drain 时**只补发这几条**（顺序仍按原下标，不破坏保序）。
                 if i < self._cursor:
-                    self._cursor = i
+                    self._dirty.add(i)
                 return
             if len(self._events) >= _COLLECTOR_CAP:
                 # 满了：不再新增（保序不变），只把计数算到最后一个，避免内存无界
@@ -170,15 +184,23 @@ class Collector:
             self._events.append(ev)
 
     def drain(self) -> list[dict]:
-        """取走**尚未交付**的事件（含合并后的更新），返回 dict 列表。"""
+        """取走**尚未交付**的事件（含合并后的更新），返回 dict 列表。
+
+        `_dirty` 里的下标是"已交付过、但后来被合并更新"的事件：
+        它们要**再发一次**（让前端从 ×1 变成 ×8），但不能连带把未变化的邻居也重发。
+        """
         with self._lock:
-            out = [e.to_dict() for e in self._events[self._cursor:]]
+            new_idx = range(self._cursor, len(self._events))
+            out = [self._events[i].to_dict() for i in sorted(set(new_idx) | self._dirty)]
             self._cursor = len(self._events)
+            self._dirty.clear()
             return out
 
     def pending(self) -> int:
+        # `_dirty` 里的条目在游标之前，但**确实还没发出去**（要补发更新）⇒ 必须计入，
+        # 否则调用方看到 pending()==0 就不 drain 了，前端永远停在旧的 ×1。
         with self._lock:
-            return len(self._events) - self._cursor
+            return max(0, len(self._events) - self._cursor) + len(self._dirty)
 
     def all(self) -> list[dict]:
         with self._lock:

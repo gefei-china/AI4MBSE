@@ -128,7 +128,16 @@ def auth_config():
 
 @router.post("/local-login")
 def local_login(body: dict = Body(...), conn=Depends(db_session)):
-    """体验模式登录（免校验）：任意显示名进入，绑默认角色 —— 现阶段无真实数据（米爸）。"""
+    """体验模式登录（免校验）：任意显示名进入，绑默认角色 —— 现阶段无真实数据（米爸）。
+
+    ⚠️ 必须按 `auth.mode` 收口：本端点免校验直接签发会话，若在 `mode=sso` 的部署
+    仍然开放，任何人都能靠一个显示名绕过 IAM —— 且拿到的是默认角色（`_ROLE_FALLBACK`）。
+    只有 local 模式（单机/离线体验）才允许走这条路。
+    """
+    _mode = str((_auth_cfg().get("mode") or "local")).strip().lower()
+    if _mode != "local":
+        _audit_auth("auth_login", f"体验模式登录被拒绝：当前 auth.mode={_mode}", "failed")
+        raise HTTPException(403, "当前为统一身份认证（SSO）模式，请通过 IAM 登录")
     name = (body.get("display_name") or "").strip()
     if not name:
         _audit_auth("auth_login", "体验模式登录失败：display_name 为空", "failed")

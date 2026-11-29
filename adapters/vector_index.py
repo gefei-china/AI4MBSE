@@ -349,8 +349,26 @@ class ChunkVectorIndex:
     def _ensure_group(cls, conn, version: str, dim: int) -> bool:
         """加载指定 (version, dim) 组。优先二进制缓存，其次 JSON 重建。"""
         key = (version, dim)
-        if key in cls._MATRICES:
-            return True
+        # ⚠️ 2026-11-29 审查修复：内存缓存**必须带 epoch**。
+        #   原来 key 只有 (version, dim)，命中就 return True。于是另一个进程做
+        #   "重算向量 + bump_epoch()" 之后：磁盘层面新纪元文件生效了，但**正在长跑的服务**
+        #   永远返回自己内存里的旧矩阵（进程不重启就一直是旧向量），
+        #   而行数又可能恰好相同 ⇒ 正是本文件 2026-11-02 记下的"重算向量没生效"死角。
+        #   现在命中 key 时比对 epoch，不一致就丢弃内存项继续走磁盘/JSON 重建。
+        _ep = ""
+        try:
+            _ep = _read_epoch()
+        except Exception as _ep_exc:              # noqa: BLE001
+            _ep = ""                             # 读不到 epoch ⇒ 不因此阻断检索（退化为旧行为）
+            _log.debug("[vec_cache] 读 epoch 失败（按无 epoch 处理，退化为旧行为）：%s", _ep_exc)
+        _cached = cls._MATRICES.get(key)
+        if _cached is not None:
+            if not _ep or str(_cached.get("epoch") or "") == _ep:
+                return True
+            cls._MATRICES.pop(key, None)
+            cls._STATS["stale_mem"] = cls._STATS.get("stale_mem", 0) + 1
+            cls._STATS["stale_mem_detail"] = {"version": version, "dim": dim,
+                                              "cached_epoch": _cached.get("epoch"), "now": _ep}
         if not _HAS_NUMPY:
             return False
 
@@ -372,7 +390,7 @@ class ChunkVectorIndex:
                     "cached": len(ids), "db": want, "diff": want - len(ids)}
                 # 落到 ② 用 JSON 重建（不 return，继续往下）
             else:
-                cls._MATRICES[key] = {"m": m, "ids": ids}
+                cls._MATRICES[key] = {"m": m, "ids": ids, "epoch": _ep}
                 cls._STATS["hit_bin"] += 1
                 return True
 
@@ -401,7 +419,15 @@ class ChunkVectorIndex:
         norms = _np.linalg.norm(m, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         m = m / norms  # 单位向量（幂等：预归一化落库后再次归一化无副作用）
-        cls._MATRICES[key] = {"m": m, "ids": ids}
+        # 重建完成后**重新读** epoch：重建期间别人可能刚 bump（那这批就是旧纪元数据，
+        # 存进去只会让下一次调用再判一次 stale_mem；用重建后的真实纪元才收敛）。
+        _ep2 = _ep
+        try:
+            _ep2 = _read_epoch()
+        except Exception as _ep2_exc:        # noqa: BLE001
+            _ep2 = _ep
+            _log.debug("[vec_cache] 重建后读 epoch 失败（沿用加载时的 epoch）：%s", _ep2_exc)
+        cls._MATRICES[key] = {"m": m, "ids": ids, "epoch": _ep2}
         cls._STATS["hit_json"] += 1
         # 写回二进制（下次进程启动 ≈8ms 而非 ≈2.4s）
         # ★失败无所谓：只是慢，不影响正确性

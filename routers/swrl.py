@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from core.deps import db_session
+from core.deps import db_session, require_any_permission
 
 router = APIRouter(prefix="/api/swrl", tags=["SWRL 规则"])
 
@@ -179,10 +179,18 @@ def reject_fact(fact_id: int, conn=Depends(db_session)):
 
 
 @router.post("/facts/clear")
-def clear_facts(accepted_only: bool = False, conn=Depends(db_session)):
-    sql = "DELETE FROM inferred_facts"
-    if not accepted_only:
-        sql += " WHERE is_accepted=0"
+def clear_facts(accepted_only: bool = False, conn=Depends(db_session),
+                user=Depends(require_any_permission([("kb_ontology", "edit")]))):
+    """清理推理事实。`accepted_only=True` ⇒ **只清已人工裁决**的事实。
+
+    ⚠️ 2026-11-29 修复：原实现 `if not accepted_only: sql += " WHERE is_accepted=0"`，
+    `accepted_only=True` 时拼出的是**无 WHERE 的 `DELETE FROM inferred_facts`**，
+    会连同人工裁决过的事实一起清空（不可恢复），语义与参数名完全相反。
+    """
+    if accepted_only:
+        sql = "DELETE FROM inferred_facts WHERE COALESCE(is_accepted,0)=1"
+    else:
+        sql = "DELETE FROM inferred_facts WHERE COALESCE(is_accepted,0)=0"
     cur = conn.execute(sql)
     conn.commit()
-    return {"ok": True, "affected": cur.rowcount}
+    return {"ok": True, "affected": cur.rowcount, "accepted_only": bool(accepted_only)}

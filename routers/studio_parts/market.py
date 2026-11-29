@@ -312,8 +312,14 @@ def share_items(kind: str = "all", share_status: str = "", conn=Depends(db_sessi
 
 
 @router.get("/api/studio/share/log")
-def share_log(conn=Depends(db_session)):
-    """审批记录（数据源：plugin_reviews 审核表，倒序）。"""
+def share_log(conn=Depends(db_session),
+              user=Depends(require_permission("ai_studio", "market_admin"))):
+    """审批记录（数据源：plugin_reviews 审核表，倒序）。
+
+    ⚠️ 2026-11-29 修复：此前唯一依赖是 db_session（router 无全局依赖）⇒ 匿名可读
+    全部审核历史（插件名、审核人及其 id、自由文本意见）。与 market_update /
+    market_toggle_pin / share_review 同级，统一要求 market_admin。
+    """
     rows = conn.execute(
         "SELECT r.*, p.name AS item_name FROM plugin_reviews r LEFT JOIN plugins p ON p.plugin_id=r.plugin_id"
         " ORDER BY r.id DESC LIMIT 100").fetchall()

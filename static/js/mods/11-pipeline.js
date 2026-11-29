@@ -1810,13 +1810,97 @@ let _tokEl = null;
 // 现在保留**完整累积文本**，每帧用 renderMdLine（与最终渲染同一套行内/标题/列表解析）
 // 重建流式正文；只做行级渲染，不触发代码块折叠/Mermaid，避免高频重建的重副作用。
 let _tokText = '';
+// ★ 2026-11-29（审查 #24）：正文已改成「渲染后的 HTML」，`bodyEl.textContent` 不再是原文。
+// 下游（停止固化 / 停止后重绘）必须取原始 Markdown，否则换行与 # ** 标记会被吃掉。
+// 用 WeakMap 按 DOM 节点存原文：节点被丢弃时自动回收，且不受 _tokEl 指向变化影响。
+const _streamRawByEl = new WeakMap();
+function _streamRawText(el){
+  if(!el) return '';
+  const raw = _streamRawByEl.get(el);
+  if(typeof raw === 'string') return raw;
+  return el.textContent || '';
+}
+// ★ 2026-11-29（审查 #22/#23）：原来每帧 `el.innerHTML = 整段重排`：
+//   · O(n²)：第 k 帧要重排前 k 行，长回答越写越慢；
+//   · innerHTML 整体替换会销毁全部 DOM ⇒ 流式中无法选中复制、滚动位置被打断；
+//   · 逐行 renderMdLine 不识别代码围栏 ⇒ 代码里的 `#` 变标题、`-` 变列表。
+// 改为**增量追加**：已完成的行只追加一次，只有正在生长的尾行每帧更新；
+// 代码围栏内统一进 <pre class="md-code">，不参与行内 Markdown 解析。
+const _streamRenderState = new WeakMap();
+function _streamStateNew(){
+  return {linesDone: 0, inFence: false, fenceEl: null, fenceBuf: [], tailEl: null, renderedLen: 0};
+}
+function _streamAppendHtml(el, st, html){
+  if(!html) return;
+  const anchor = st.tailEl || null;
+  if(anchor) anchor.insertAdjacentHTML('beforebegin', html);
+  else el.insertAdjacentHTML('beforeend', html);
+}
+function _streamAppendNode(el, st, node){
+  const anchor = st.tailEl || null;
+  if(anchor) el.insertBefore(node, anchor);
+  else el.appendChild(node);
+}
+function _streamAppendLine(el, st, line){
+  const t = String(line == null ? '' : line).replace(/\n$/, '');
+  const isFence = /^\s*```/.test(t);
+  if(st.inFence){
+    if(isFence){                     // 收尾围栏：内容已在 fenceEl 里，直接退出
+      // 尾行阶段曾把 ``` 一并写进 fenceEl.textContent（见下面的 tail 分支），
+      // 这里必须用 fenceBuf 重写一次，否则 <pre> 末尾会残留一行 ```。
+      if(st.fenceEl) st.fenceEl.textContent = st.fenceBuf.join('\n');
+      st.inFence = false; st.fenceEl = null; st.fenceBuf = [];
+      return;
+    }
+    st.fenceBuf.push(t);
+    if(st.fenceEl) st.fenceEl.textContent = st.fenceBuf.join('\n');
+    return;
+  }
+  if(isFence){                       // 开围栏：建一个 <pre>，语言标注只记在 dataset
+    st.inFence = true; st.fenceBuf = [];
+    st.fenceEl = document.createElement('pre');
+    st.fenceEl.className = 'md-code';
+    const lang = t.replace(/^\s*```/, '').trim();
+    if(lang) st.fenceEl.dataset.lang = lang;
+    _streamAppendNode(el, st, st.fenceEl);
+    return;
+  }
+  _streamAppendHtml(el, st, renderMdLine(t, null, null));
+}
 function _renderStreamText(el, text){
   if(!el) return;
   if(typeof renderMdLine !== 'function'){ el.textContent = text; return; }
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-  let html = '';
-  for(let i = 0; i < lines.length; i++) html += renderMdLine(lines[i], null, null);
-  el.innerHTML = html;
+  const src = String(text || '').replace(/\r\n/g, '\n');
+  let st = _streamRenderState.get(el);
+  // 文本变短 ⇒ 同一节点被新流复用（或内容被回退），重建状态
+  if(!st || src.length < st.renderedLen){
+    el.innerHTML = '';
+    st = _streamStateNew();
+    _streamRenderState.set(el, st);
+  }
+  st.renderedLen = src.length;
+  const lines = src.split('\n');
+  const complete = Math.max(0, lines.length - 1);   // 最后一行仍在生长
+  for(let i = st.linesDone; i < complete; i++) _streamAppendLine(el, st, lines[i]);
+  if(complete > st.linesDone) st.linesDone = complete;
+  const tail = lines.length ? lines[lines.length - 1] : '';
+  if(st.inFence){
+    // 尾行可能是：普通代码行 / 收尾围栏。收尾 ``` 不能留在 <pre> 里
+    // （流正好停在收尾行、后面没有换行时，它永远不会走 _streamAppendLine 的闭合分支）。
+    const _closing = /^\s*```/.test(tail);
+    if(st.fenceEl){
+      st.fenceEl.textContent = (_closing ? st.fenceBuf : st.fenceBuf.concat([tail])).join('\n');
+    }
+    if(st.tailEl) st.tailEl.innerHTML = '';
+    return;
+  }
+  if(!st.tailEl){
+    st.tailEl = document.createElement('div');
+    st.tailEl.className = 'md-tail';
+    el.appendChild(st.tailEl);
+  }
+  // 正在输入的围栏标记（``` 或 ```js）本身不该显示成段落
+  st.tailEl.innerHTML = /^\s*```/.test(tail) ? '' : renderMdLine(tail, null, null);
 }
 function _flushTokens(){
   _tokRaf = 0;
@@ -1824,6 +1908,7 @@ function _flushTokens(){
   if(!txt) return;
   if(_tokEl && _tokEl.isConnected){
     _tokText += txt;
+    _streamRawByEl.set(_tokEl, _tokText);   // 原文真源：下游停止固化/重绘都取它
     _renderStreamText(_tokEl, _tokText);
     // 2026-09-29：贴底才跟随（原为无条件钉底 → AI 输出期间用户上滑被强行拽回）。
     stickBottom();

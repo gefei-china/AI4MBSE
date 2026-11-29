@@ -237,13 +237,26 @@ class MemoryService:
             where = ["agent_id=?", "forgotten=0", "embed_version=?",
                      "COALESCE(embedding,'')<>''", "COALESCE(embedding,'')<>'[]'"]
             params: list = [agent_id, ver]
+            # ⚠️ 2026-11-29 审查修复：**已取代的行不能当去重/取代目标**。
+            #   它们的内容是"旧口径、已作废"，若被命中：① 去重闸会把新写入合并到废条上
+            #   （把旧结论当现行结论用）；② 取代闸会对废条再写一次 superseded_by，覆盖追溯链。
+            #   两者都是"用一条已声明作废的记录承接现在的写入"，方向性错误。
+            #   缺列（老库）⇒ 不拼，逐字回到旧行为（与 `_has_tier_col` 同一套守卫）。
+            if MemoryService._has_superseded_col(conn):
+                where.append("COALESCE(superseded_by,0)=0")
             if str(mem_topic or "").strip():
                 where.append("mem_topic=?")
                 params.append(str(mem_topic).strip())
             if exclude_id:
                 where.append("id<>?")
                 params.append(int(exclude_id))
-            cols = "id, content, tier, embedding, embed_version, mem_topic"
+            # ⚠️ 2026-11-29 审查修复：`tier` **不能硬编码**。此前整条 SELECT 无条件带 `tier`，
+            #   而老库/门禁夹具没有该列 ⇒ 抛 `no such column: tier` ⇒ 被下面的 `except` 吞成
+            #   "探测失败，本次不拦写" ⇒ **写前去重闸对老库整体失效**且日志只有一行 warning。
+            #   本文件其余查询（search/forget/list）都有 `_has_tier_col` 守卫，此处是唯一漏点。
+            #   缺列时用 `'' AS tier` 占位：调用方（deposit）只判 `tier == "archival"`，空串即"不分层"。
+            cols = ("id, content, " + ("tier" if MemoryService._has_tier_col(conn) else "'' AS tier")
+                    + ", embedding, embed_version, mem_topic")
             rows = conn.execute(
                 "SELECT " + cols + " FROM agent_memory WHERE " + " AND ".join(where)
                 + " ORDER BY id DESC LIMIT 400", params).fetchall()
@@ -775,7 +788,27 @@ class MemoryService:
             except Exception:
                 pass
             return cur.lastrowid
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # ⚠️ 2026-11-29 审查修复：原样只有 `return None`，与"内容为空 / 被安全扫描拦下"
+            #   这两个**合法**的 None（skipped / blocked）完全同形 ⇒ 写库真失败（锁库、缺列、
+            #   schema 漂移）表现为"这条本来就不值得记"，沉淀静默丢失且不重试、无迹象。
+            #   与 `_cols_of` 同一条纪律：**失败不得伪装成期望值**。
+            #   三条出口：① 日志 ② degrade 面板计数 ③ `info.action="failed"`（`_memory_notice`
+            #   对未知 action 返回 None，不会打扰用户；排查的人能看到"这次是被写失败吞掉的"）。
+            try:
+                logger.warning("记忆写入失败（本条未落库）：%s: %s",
+                               type(exc).__name__, str(exc)[:160])
+            except Exception as _log_exc:            # noqa: BLE001
+                # 兜底的兜底也不能 `pass`（静默 except 台账会记账）：至少留一行 debug。
+                logger.debug("deposit 失败日志写入失败（不阻断）：%s", type(_log_exc).__name__)
+            try:
+                from core import degrade as _deg_dp
+                _deg_dp.note("memory_service.deposit", exc=exc, level=_deg_dp.DEGRADED,
+                             impact="记忆沉淀写入失败，本条记忆已丢失（检索侧不可见、不会重试）")
+            except Exception as _deg_exc:            # noqa: BLE001
+                logger.debug("degrade 登记失败（不阻断）：%s", type(_deg_exc).__name__)
+            if isinstance(_info, dict):
+                _info.update(action="failed", reason="write_error:%s" % type(exc).__name__)
             return None
 
     # ── P2：命中记访问（激活度随使用上调，供遗忘引擎评估）──
@@ -1244,10 +1277,16 @@ class MemoryService:
         （把"影子标记"改成"真删"）要能**稳定命中**这一句。此前 SQL 直接内联在
         `mark_superseded` 里，加了一列（valid_to）就把锚点打断 —— 门禁会以
         "变异锚点未命中"报红，看起来像实现坏了，实际是判据耦合了文本形态。
+        ⚠️ 2026-11-29 审查修复：WHERE 补 `COALESCE(superseded_by,0)=0`。
+        没有这条守卫时，同一 `old_id` 被取代两次（重复沉淀、重跑维护、人工补标）会把
+        `valid_to` **反复前移**到第二次执行的时间点 ⇒ 双时态区间被拉长，历史"当时有效"
+        被悄悄改写；`superseded_by` 也会被后者覆盖，追溯链断掉。
+        补上后本语句**幂等**：第二次 `rowcount=0`，`mark_superseded` 返回 False（"这次没动"）。
+        `COALESCE` 必需 —— `superseded_by` 存量行可能是 NULL，`=0` 会把它们全过滤掉。
         """
         return ("UPDATE agent_memory SET superseded_by=?, superseded_at=datetime('now','localtime')"
                 + (", valid_to=datetime('now')" if has_valid_to else "")
-                + " WHERE id=? AND forgotten=0")
+                + " WHERE id=? AND forgotten=0 AND COALESCE(superseded_by,0)=0")
 
     @staticmethod
     def mark_superseded(conn, old_id: int, new_id: int) -> bool:

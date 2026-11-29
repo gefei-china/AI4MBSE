@@ -358,6 +358,34 @@ def pdf_text_layer(content: bytes, max_pages: int = 20) -> str:
         return ""
 
 
+def ocr_page_budget(sparse, resume, cap) -> tuple:
+    """按 `cap`（本次 OCR 的**页数预算**）切出「本次要处理」与「真正未处理」的页号。
+
+    ⚠️ 为什么单独抽成函数（2026-11-29 审查修复）：原实现内联在 `_extract_pdf_ex` 里，写作
+    `todo = [i for i in todo if i < cap]` —— 拿**页号**去比**页数**。`sparse` 是 0 起的**全局页号**
+    （如 [5, 50, 100]），一旦它们都 ≥ cap（如 cap=2），过滤后 `todo` 全空：
+      · **一页都不 OCR**，而 note 只声称"第 3 页起未处理"、dropped 只记 1 页；
+      · 上层看到的是"解析成功"⇒ 典型的"静默丢失伪装成正常"。
+    而这段判据藏在 200 行的 PDF 主流程里，除了读代码**无法验证**。抽出来后门禁可以直接喂数据。
+
+    语义（三句话）：
+      1. `cap` 是本次**处理页数**上限，按**位置**切，不按页号；
+      2. 已续跑的页（`resume`）也算进本次预算，否则续跑轮会突破上限；
+      3. `dropped` 必须按**待办队列**算（`pending[keep:]`），不能按 `sparse[cap:]` 猜 ——
+         续跑页可能夹在稀疏页中间，按位置切会把"其实已经处理过"的页报成丢弃。
+
+    返回 `(todo, dropped)`；`cap` 为假值（0/None）⇒ 不限，`dropped` 恒空。
+    """
+    pending = [i for i in sparse if i not in resume]
+    if not cap:
+        return pending, []
+    try:
+        _keep = max(0, int(cap) - len(resume))
+    except Exception:                        # noqa: BLE001
+        _keep = 0
+    return pending[:_keep], pending[_keep:]
+
+
 def _extract_pdf_ex(content: bytes, state: dict = None):
     info = _ocr_meta()
     try:
@@ -425,12 +453,17 @@ def _extract_pdf_ex(content: bytes, state: dict = None):
     info["pages_resumed"] = len(resume)
     if cap and len(sparse) > cap:
         # 硬上限仍保留（有人显式配置），但**必须显式告警**，不能静默丢页
-        dropped = sparse[cap:]
-        todo = [i for i in todo if i < cap]
+        # ⚠️ 2026-11-29 审查修复：原实现 `todo = [i for i in todo if i < cap]` 拿**页号**比
+        #   **页数**。稀疏页号是 0 起的全局页号，一旦它们都 ≥ cap（如 sparse=[5,50,100] 而 cap=2），
+        #   过滤后 todo 全空 ⇒ **一页都不 OCR**，而 info["note"] 只声称"第 3 页起未处理"、
+        #   dropped 只记 1 页，上层看到的是"解析成功"（本仓最忌讳的"静默丢失伪装成正常"）。
+        # 正确语义见 `ocr_page_budget` 的文档：cap 是**页数预算**，按位置切，续跑页也占预算。
+        todo, dropped = ocr_page_budget(sparse, resume, cap)
         info["pages_dropped_by_cap"] = len(dropped)
         info["truncated"] = True
-        info["note"] = (f"⚠️ 稀疏页共 {len(sparse)} 页，但 extract.ocr_max_pages={cap}，"
-                        f"第 {cap + 1}~{len(sparse)} 页**未处理**"
+        info["note"] = (f"⚠️ 稀疏页共 {len(sparse)} 页（其中 {len(resume)} 页已续跑），"
+                        f"但 extract.ocr_max_pages={cap} ⇒ 本次仅处理 {len(resume) + len(todo)} 页，"
+                        f"仍有 {len(dropped)} 页**未处理**"
                         f"（把 ocr_max_pages 设为 0 可解除该限制）")
     else:
         info["truncated"] = False

@@ -30,21 +30,34 @@ def save_offload(tool_name: str, content: str, conversation_id: int = 0) -> int:
         return int(cur.lastrowid)
 
 
-def fetch_offload(offload_id: int) -> str:
-    """按 id 取回全文；不存在返回空串。"""
+def fetch_offload(offload_id: int, conversation_id: int = None) -> str:
+    """按 id 取回全文；不存在返回空串。
+
+    `conversation_id` 给了就**限本会话**（`conversation_id=0` 视为未归属、一并放行）。
+    2026-11-29 修复（ocr scan high）：原实现只按主键取内容，而 offload id 是自增整数、
+    且模型可以通过 `tool_result_fetch` 的 `id` 参数任意指定 ⇒ 换个会话按顺序枚举
+    就能读到别人的工具结果（正文常是记忆/附件/技能全文）。调用方（tools.py）现在会传当前会话。
+    """
     if not offload_id or int(offload_id) <= 0:
         return ""
     from database import get_db
     conn = get_db()
     try:
-        row = conn.execute(
-            "SELECT content FROM tool_result_offloads WHERE id=?", (int(offload_id),)).fetchone()
+        if conversation_id is None:
+            row = conn.execute(
+                "SELECT content FROM tool_result_offloads WHERE id=?",
+                (int(offload_id),)).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT content FROM tool_result_offloads WHERE id=? "
+                "AND (conversation_id=? OR COALESCE(conversation_id,0)=0)",
+                (int(offload_id), int(conversation_id))).fetchone()
         return (row["content"] or "") if row else ""
     finally:
         conn.close()
 
 
-def offload_exists(offload_id: int) -> bool:
+def offload_exists(offload_id: int, conversation_id: int = None) -> bool:
     """该编号**是否有行**（与"内容是否为空"分开）。
 
     为什么单独一个函数（2026-10-30）：`fetch_offload` 返回空串时无法区分
@@ -57,8 +70,14 @@ def offload_exists(offload_id: int) -> bool:
     from database import db_conn
     try:
         with db_conn() as conn:
+            if conversation_id is None:
+                return conn.execute(
+                    "SELECT 1 FROM tool_result_offloads WHERE id=?", (int(offload_id),)
+                ).fetchone() is not None
             return conn.execute(
-                "SELECT 1 FROM tool_result_offloads WHERE id=?", (int(offload_id),)
+                "SELECT 1 FROM tool_result_offloads WHERE id=? "
+                "AND (conversation_id=? OR COALESCE(conversation_id,0)=0)",
+                (int(offload_id), int(conversation_id))
             ).fetchone() is not None
     except Exception:            # noqa: BLE001  表缺失/库异常 ⇒ 保守判"不知道有"，不阻断
         return False
@@ -197,23 +216,30 @@ def cleanup_expired(days: int = 30) -> int:
     ——不：直接删除会重演丢证据。故失败时**一行都不删**，把原因打进返回值所在日志。
     """
     from database import db_conn
+    import logging
+    _log = logging.getLogger(__name__)
     with db_conn() as conn:
         try:
             from core.memory_retention import archive_then_delete_expired as _arch
+        except Exception as exc:  # noqa: BLE001
+            # 归档模块不可用（老库/夹具）⇒ **本轮不删**。
+            # 2026-11-29 修复（ocr scan critical）：原实现此处只打一行 warning 就落到裸
+            # DELETE —— 那正是本函数 2026-11-11 改造要消除的「丢证据」行为。
+            _log.warning("offload TTL 归档模块不可用，本轮跳过清理（不裸删）：%s: %s",
+                         type(exc).__name__, exc)
+            return 0
+        try:
             r = _arch(conn, table="tool_result_offloads", days=int(days))
-            if r.get("ok"):
-                return int(r.get("removed") or 0)
-            # 归档不可用（老库/夹具无该模块）⇒ 保持旧行为，但不静默：打一行日志
-            import logging
-            logging.getLogger(__name__).warning(
-                "offload TTL 归档不可用，回退直接删除：%s", r.get("reason"))
-        except Exception:
-            pass
-        cur = conn.execute(
-            "DELETE FROM tool_result_offloads WHERE created_at < datetime('now', ?)",
-            (f"-{int(days)} days",))
-        conn.commit()
-        return cur.rowcount
+        except Exception as exc:  # noqa: BLE001
+            _log.warning("offload TTL 归档执行异常，本轮一行都不删：%s: %s",
+                         type(exc).__name__, exc)
+            return 0
+        if r.get("ok"):
+            return int(r.get("removed") or 0)
+        # 归档没成功（SCAN_FAILED / FAILED_NO_DELETE 等）⇒ 一行都不删，把原因打进日志。
+        _log.warning("offload TTL 归档未成功（%s），本轮一行都不删，避免无归档副本的永久丢失",
+                     r.get("reason"))
+        return 0
 
 
 def cleanup_conversation(conversation_id: int, conn=None) -> int:

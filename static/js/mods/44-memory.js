@@ -72,7 +72,7 @@ function memFillFilters(stats) {
   };
   fill('mem-f-agent', s.by_agent, 'Agent：全部', (k, n) => `${k}（${n}）`);
   fill('mem-f-type', s.by_mem_type, '类型：全部', (k, n) => `${MEM_TYPE_LABEL[k] || k}（${n}）`);
-  const VERIFY_LABEL = { verified: '已证实', needs_review: '待人工', unverifiable: '无法验证', contradicted: '已证伪' };
+  const VERIFY_LABEL = MEM_VERIFY_LABEL;
   fill('mem-f-verify', s.by_verify_state, '校验：全部', (k, n) => `${VERIFY_LABEL[k] || k}（${n}）`);
 }
 
@@ -217,7 +217,18 @@ async function memDetail(id) {
     const m = await api(`/api/memory/${id}`);
     if (!m || m.error) { toast.error('读取详情失败：' + (m && m.error || '未知错误')); return; }
     const kv = (k, v) => `<div class="kv"><span>${esc(k)}</span><b style="font-weight:500;word-break:break-word;">${esc(v == null || v === '' ? '—' : String(v))}</b></div>`;
-    const emb = m.embedding ? `已向量化（维度 ${Array.isArray(m.embedding) ? m.embedding.length : '—'}，版本 ${esc(m.embed_version || '—')}）` : '无向量（等待重建）';
+    // embedding 是 JSON **文本**列（'[]' 表示未向量化），必须解析后再判长度：
+    // 直接 Array.isArray 永远为 false（维度恒 —），且 '[]' 是真值 ⇒ 未向量化被误报成已向量化。
+    let _vec = [];
+    try {
+      if (typeof m.embedding === 'string') _vec = JSON.parse(m.embedding || '[]');
+      else if (Array.isArray(m.embedding)) _vec = m.embedding;
+    } catch (e) { _vec = []; }
+    if (!Array.isArray(_vec)) _vec = [];
+    let emb = '无向量（等待重建）';
+    if (_vec.length) {
+      emb = `已向量化（维度 ${_vec.length}，版本 ${esc(m.embed_version || '—')}）`;
+    }
     const html = '<div style="font-size:13px;line-height:1.9;">'
       + kv('ID', m.id) + kv('Agent', m.agent_id) + kv('类型', MEM_TYPE_LABEL[m.mem_type] || m.mem_type)
       + kv('层级', (MEM_TIER_META[m.tier] || {}).label || m.tier) + kv('作用域', (MEM_SCOPE_LABEL[m.scope_type || ''] || m.scope_type || '全局') + ' / ' + (m.scope_id || '—'))
@@ -351,14 +362,15 @@ async function memBatchDelete() {
   const ids = memSelectedIds();
   if (!ids.length) { toast.error('请先勾选记忆'); return; }
   if (!(await confirmDialog(`确认永久删除选中的 ${ids.length} 条记忆？\n\n编号：${ids.slice(0, 20).join(', ')}${ids.length > 20 ? '…' : ''}\n\n删除后不可恢复。`, { title: '批量永久删除（不可恢复）', okText: '永久删除' }))) return;
-  let ok = 0, fail = 0;
-  for (const id of ids) {
-    try {
-      const r = await api(`/api/memory/${id}`, { method: 'DELETE' });
-      if (r && r.error) fail++; else ok++;
-    } catch (e) { fail++; }
-  }
-  toast(`已删除 ${ok} 条${fail ? '，失败 ' + fail + ' 条' : ''}`);
+  try {
+    // 一次请求删完（原来逐条 for-await ⇒ 整页最多 500 次往返）
+    const r = await api('/api/memory/batch/delete', {
+      method: 'POST', body: JSON.stringify({ ids }),
+    });
+    if (!r || r.error) { toast.error('批量删除失败：' + (r && r.error || '未知错误')); return; }
+    const ok = r.deleted || 0, fail = (r.skipped || []).length;
+    toast(`已删除 ${ok} 条${fail ? '，失败 ' + fail + ' 条' : ''}`);
+  } catch (e) { toast.error('批量删除失败：' + (e.message || e)); }
   loadMemories();
 }
 

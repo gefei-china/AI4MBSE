@@ -344,7 +344,12 @@ class OrchestrMixin:
             from workflows import FlowExecutor
             from database import get_db
             # Task 5：编排池动态化——传入 discover 动态池（无 DB 元数据时降级旧固定池，行为不变）
-            _pool = self._orch_pool(get_db())
+            # 2026-11-29（ocr scan high）：连接必须显式关闭 —— 原实现把 `get_db()` 直接
+            # 内联传参，`_orch_pool`/`discover` 只读不关，每个非流式编排轮漏一条连接
+            # （含文件描述符与 WAL 句柄）。交给 db_conn()（commit/rollback/close 必达）。
+            from database import db_conn
+            with db_conn() as _conn:
+                _pool = self._orch_pool(_conn)
             return FlowExecutor().run_planner_plan(
                 goal=user_input, agents=self._ORCH_AGENTS, max_tasks=self._ORCH_MAX_TASKS,
                 parallel=True, provider_id=provider_id, attachments=attachments, pool=_pool,

@@ -77,7 +77,14 @@ def move_doc_folder(folder_id: int, body: dict, conn=Depends(db_session),
     """
     repo = DocFolderRepo(conn)
     before = repo.get(folder_id)
-    r = repo.move_folder(folder_id, body.get("parent_id", ROOT_FOLDER_ID),
+    # ⚠️ 缺省不能取 ROOT_FOLDER_ID(0)：前端「上移/下移」只发 before_id/after_id
+    # （见 static/js/mods/40-docfolders.js 的 docFolderMoveBy），此处若默认 0，
+    # repo 会把嵌套目录连同子树搬到根目录 —— 与上方"只排序、父不变"的约定相反。
+    # 未显式给 parent_id ⇒ 沿用当前父节点，语义回到"同级排序"。
+    _pid = body.get("parent_id")
+    if _pid is None:
+        _pid = (before or {}).get("parent_id", ROOT_FOLDER_ID)
+    r = repo.move_folder(folder_id, _pid,
                          before_id=body.get("before_id"), after_id=body.get("after_id"))
     if r.get("ok") and not r.get("unchanged"):
         name = (before or {}).get("name") or f"#{folder_id}"

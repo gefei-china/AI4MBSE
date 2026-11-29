@@ -306,12 +306,18 @@ def graph_review_edge(eid: int, body: dict, conn=Depends(db_session),
                       user=Depends(require_permission("kb_review", "confirm"))):
     """关系审核：confirm → reviewed（审核人/时间留痕）；reject → deprecated。"""
     action = body.get("action", "confirm")
+    if action not in ("confirm", "reject"):
+        return JSONResponse({"error": "action 必须是 confirm|reject"}, 400)
     row = conn.execute("SELECT id, branch FROM relations WHERE id=?", (eid,)).fetchone()
     if not row:
         return JSONResponse({"error": "edge not found"}, 404)
-    KnowledgeRepo(conn).review_relation(eid, action, operator=_actor(user))
-    audit(_actor(user), "relation_review", f"审核关系 #{eid}: {action}", conn=conn, branch=row["branch"] or "dev")
-    return {"ok": True, "action": action}
+    # ⚠️ 必须带被审核行自己的分支：review_relation 的 WHERE 是 `id=? AND branch=?`，
+    # 缺省 branch="personal" 而图库边默认落在 dev/release ⇒ UPDATE 命中 0 行，
+    # 状态没变但端点仍返回 ok 并写审计（"审核被静默吞掉"）。
+    _br = (row["branch"] or "dev")
+    KnowledgeRepo(conn).review_relation(eid, action, branch=_br, operator=_actor(user))
+    audit(_actor(user), "relation_review", f"审核关系 #{eid}: {action}", conn=conn, branch=_br)
+    return {"ok": True, "action": action, "branch": _br}
 
 
 @router.post("/api/knowledge/graph/edges/merge")

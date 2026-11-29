@@ -48,23 +48,41 @@ def gate_mode(conn) -> str:
 
 
 def set_gate_mode(conn, mode: str) -> bool:
+    """写入门禁模式。**返回是否真的持久化成功**（失败必须如实返回 False）。
+
+    ⚠️ 2026-11-29 修复（ocr scan critical）：
+      ① 原实现用 `conn.total_changes` 判"UPDATE 有没有命中"——它是**整条连接**的累计改动数，
+         不是上一条语句的行数。连接此前只要写过任何行，这个值就 > 0 ⇒ UPDATE 命中 0 行
+         也会去执行 INSERT，撞唯一键抛 IntegrityError；
+      ② 抛出的异常被 `except: pass` 吞掉，函数**仍然 return True**；
+         而 `conn.commit()` 在失败语句之后 ⇒ 前面成功的 UPDATE 也没提交
+         ⇒ 调用方以为已切到 enforce，实际库里还是旧值（安全闸静默失效）。
+    现改为：用 cursor.rowcount 判定；失败记日志并返回 False；UPDATE 之后先 commit。
+    """
     if mode not in ("off", "warn", "enforce"):
         return False
     try:
-        conn.execute("INSERT INTO settings (key, value) VALUES (?,?) "
-                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                     (GATE_MODE_KEY, mode))
+        cur = conn.execute("INSERT INTO settings (key, value) VALUES (?,?) "
+                           "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           (GATE_MODE_KEY, mode))
         conn.commit()
         return True
-    except Exception:
+    except Exception as _e_upsert:  # noqa: BLE001  老 SQLite / 老表结构无 upsert
         try:  # 老表无 upsert 语法时
-            conn.execute("UPDATE settings SET value=? WHERE key=?", (mode, GATE_MODE_KEY))
-            if conn.total_changes:
+            cur = conn.execute("UPDATE settings SET value=? WHERE key=?", (mode, GATE_MODE_KEY))
+            matched = int(getattr(cur, "rowcount", 0) or 0)
+            if matched <= 0:
                 conn.execute("INSERT INTO settings (key, value) VALUES (?,?)", (GATE_MODE_KEY, mode))
             conn.commit()
-        except Exception:
-            pass
-        return True
+            return True
+        except Exception as _e_fallback:  # noqa: BLE001
+            print("[ingest_gate] set_gate_mode 持久化失败（%s / %s），模式未变更"
+                  % (type(_e_upsert).__name__, type(_e_fallback).__name__))
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            return False
 
 
 def _shapes_graph(conn):
@@ -103,11 +121,17 @@ def _load_data_graph(conn, triples: list | None = None):
     if triples is None:
         # 权威源：entities + relations（triples 表是 AI 候选流，为空是常态）
         # 类层级公理并入数据图：SHACL 规范的 sh:class 依赖数据图内 rdfs:subClassOf 做子类闭包
+        # ⚠️ 2026-11-29 修复（ocr scan high）：原实现边遍历边查 id2name，
+        #   若子行先于父行返回，`id2name.get(parent_id)` 为 None ⇒ subClassOf 公理
+        #   被静默丢弃 ⇒ SHACL 的 sh:class 子类闭包变弱，真实违规漏判。
+        #   改为两趟：先把全部 id→name 收齐，再解析父类。
+        _rows = [dict(t) for t in conn.execute(
+            "SELECT id, name, parent_id FROM ontology_types").fetchall()]
         id2name = {}
-        parent_of = {}
-        for t in conn.execute("SELECT id, name, parent_id FROM ontology_types").fetchall():
-            t = dict(t)
+        for t in _rows:
             id2name.setdefault(t["id"], t["name"])
+        parent_of = {}
+        for t in _rows:
             parent_of[t["name"]] = id2name.get(t["parent_id"]) if t["parent_id"] else None
         for child, parent in parent_of.items():
             if parent:

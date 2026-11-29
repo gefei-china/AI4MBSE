@@ -4,6 +4,8 @@
 由 tools/split_pipeline.py 从 agent/pipeline.py 机械切分而成；⚠️ 切分脚本**已一次性执行完毕、不可重跑**—— 此后本文件按普通源码维护（方法体与其它模块一样可直接改）。"""
 from .common import *
 
+import time as _time
+
 # P2 视觉通道（2026-09-21）：图片附件扩展名（与 routers/conversations.py 的 IMAGE_EXTS 保持同一集合）
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
@@ -32,6 +34,10 @@ _ATT_INHERIT_MAX = 5
 # 会话级附件会被后续多轮继承，故按 (落盘路径, mtime_ns, size) 做小缓存，避免每轮重复 OCR。
 _OCR_ATT_CACHE = {}
 _OCR_ATT_CACHE_MAX = 32
+# ★ 审查 #2/#4：失败结论既不能永久缓存（开 OCR、调低门禁后重试永远无效，只能重启），
+#   也不能完全不缓存（会话附件每轮继承，失败图会每轮重跑一次 OCR）。
+#   折中：失败结论只复用 60s —— 一轮会话内不重复跑，配置调整后一分钟内自动生效。
+_OCR_FAIL_TTL = 60.0
 
 
 def _ocr_attachment_text(path, fname):
@@ -43,7 +49,9 @@ def _ocr_attachment_text(path, fname):
         return "", f"无法读取图片：{type(e).__name__}: {e}"
     hit = _OCR_ATT_CACHE.get(path)
     if hit and hit[0] == sig:
-        return hit[1], hit[2]
+        # 成功结果长期有效；失败结果只复用 _OCR_FAIL_TTL 秒（见常量注释）
+        if hit[1] or (_time.monotonic() - float(hit[3] or 0)) < _OCR_FAIL_TTL:
+            return hit[1], hit[2]
     text, reason = "", ""
     try:
         import io as _io
@@ -62,9 +70,23 @@ def _ocr_attachment_text(path, fname):
         try:
             with Image.open(_io.BytesIO(raw)) as _im:
                 _im.load()
+                _resized = False
                 if max_side > 0 and max(_im.size) > max_side:
                     _r = float(max_side) / float(max(_im.size))
                     _im = _im.resize((max(1, int(_im.width * _r)), max(1, int(_im.height * _r))))
+                    _resized = True
+                # ★ 审查 #1/#10：透明通道不能直接 convert("RGB")（会压成黑底，黑字压黑底
+                #   ⇒ 架构图/截图 OCR 乱码）。且这段处理必须在**缩放分支之外**：
+                #   否则长边 ≤ max_side 的透明图会绕过白底合成，仍以原样进入识别。
+                if (_im.mode in ("RGBA", "LA")
+                        or (_im.mode == "P" and "transparency" in _im.info)):
+                    _rgba = _im.convert("RGBA")
+                    _bg = Image.new("RGB", _rgba.size, (255, 255, 255))
+                    _bg.paste(_rgba, mask=_rgba.split()[-1])
+                    _buf = _io.BytesIO()
+                    _bg.save(_buf, format="PNG")          # 保住白底，不能存 JPEG
+                    raw = _buf.getvalue()
+                elif _resized:
                     if _im.mode not in ("RGB", "L"):
                         _im = _im.convert("RGB")
                     _buf = _io.BytesIO()
@@ -78,9 +100,10 @@ def _ocr_attachment_text(path, fname):
     except Exception as e:
         text = ""
         reason = f"OCR 失败：{type(e).__name__}: {e}"
+    # ★ 审查 #2/#4：成功结果长期缓存；失败结果带时间戳，只复用 _OCR_FAIL_TTL 秒。
     if len(_OCR_ATT_CACHE) >= _OCR_ATT_CACHE_MAX:
         _OCR_ATT_CACHE.clear()
-    _OCR_ATT_CACHE[path] = (sig, text, reason)
+    _OCR_ATT_CACHE[path] = (sig, text, reason, 0.0 if text else _time.monotonic())
     return text, reason
 
 
@@ -357,29 +380,34 @@ class HistoryMixin:
         ⚠️ 只读、失败即返回空串 —— 附件取不到绝不能让整轮对话失败。
         """
         try:
-            from database import get_db
-            conn = get_db()
-            # ⚠️ 列名是 **`document_id`**（不是 `doc_id`）—— 写错会抛
-            #   `no such column: doc_id`，而本函数用 `except: return ""`兜底
-            #   ⇒ 附件又变成"取不到" ⇒ 静默退��原路径，**症状与改动前完全一样**。
-            #   （判据纪律：这类"查表"必须先 PRAGMA 看列名，不凭直觉写。）
-            rows = conn.execute(
-                "SELECT content, section FROM document_chunks WHERE document_id=? "
-                "ORDER BY chunk_index",
-                (int(doc_id),)).fetchall()
-            if not rows:
-                return ""
-            parts = []
-            for r in rows:
-                c = r[0] if not isinstance(r, dict) else (r.get("content") or "")
-                sec = r[1] if not isinstance(r, dict) else (r.get("section") or "")
-                if c:
-                    c = str(c)
-                    # 章节上下文（见上方 docstring）：条款号只在 section 列
-                    parts.append(f"{sec}\n{c}" if sec else c)
-            return "\n".join(parts).strip()
+            from database import db_conn
+            with db_conn() as conn:
+                return self._attachment_chunks_from(conn, doc_id)
         except Exception:
             return ""
+
+    def _attachment_chunks_from(self, conn, doc_id) -> str:
+        """（内部）在给定连接上拼接附件分块正文。
+
+        ⚠️ 列名是 **`document_id`**（不是 `doc_id`）—— 写错会抛 `no such column: doc_id`，
+        而调用方用 `except: return ""` 兜底 ⇒ 附件又变成"取不到" ⇒ 静默退回原路径，
+        **症状与改动前完全一样**。（判据纪律：这类"查表"必须先 PRAGMA 看列名。）
+        """
+        rows = conn.execute(
+            "SELECT content, section FROM document_chunks WHERE document_id=? "
+            "ORDER BY chunk_index",
+            (int(doc_id),)).fetchall()
+        if not rows:
+            return ""
+        parts = []
+        for r in rows:
+            c = r[0] if not isinstance(r, dict) else (r.get("content") or "")
+            sec = r[1] if not isinstance(r, dict) else (r.get("section") or "")
+            if c:
+                c = str(c)
+                # 章节上下文（见 docstring）：条款号只在 section 列
+                parts.append(f"{sec}\n{c}" if sec else c)
+        return "\n".join(parts).strip()
 
     # ★ 2026-11-13：提纲层取用入口（薄封装）。
     #   做成方法而非让 stream.py 直接 import 模块函数 —— 各 Mixin 之间靠 `self.` 协作
@@ -738,7 +766,9 @@ class HistoryMixin:
             ext = os.path.splitext(fname)[1].lower()
             text = ""
             try:
-                if ext in _IMAGE_EXTS and a.get("mode") in ("image_ocr", "image_ocr_failed"):
+                # 审查 #3：`image_ocr_failed` 全仓无写入方（upload_file 只产出 image_vision /
+                # image_ocr，失败只进 skipped）⇒ 该值恒不出现，判断它属于死代码，已移除。
+                if ext in _IMAGE_EXTS and a.get("mode") == "image_ocr":
                     text, _ocr_why = _ocr_attachment_text(path, fname)
                     if not text:
                         skipped.append(fname + "（" + _ocr_why + "）")
@@ -828,7 +858,7 @@ class HistoryMixin:
             fname = (a.get("filename") or url.split("/")[-1] or "附件") if isinstance(a, dict) else "附件"
             if os.path.splitext(fname)[1].lower() not in _IMAGE_EXTS:
                 continue  # 非图片附件归文本通道处理，不算「被跳过」
-            if isinstance(a, dict) and a.get("mode") in ("image_ocr", "image_ocr_failed"):
+            if isinstance(a, dict) and a.get("mode") == "image_ocr":
                 continue  # OCR 文本通道已消费，避免同一张图既进正文又进多模态（双份注入）
             if not url.startswith("/static/"):
                 skipped.append(f"{fname}（附件地址非 /static/ 前缀，无法定位落盘副本）")
@@ -956,19 +986,22 @@ class HistoryMixin:
         # 建好的需求模型当成不存在。无产物 → _digest 为空列表 → 返回值与改动前逐字一致。
         _digest = []
         try:
-            conn = get_db()
-            rows = conn.execute(
-                "SELECT id, role, content FROM messages WHERE conversation_id=? AND role IN ('user','assistant') "
-                "ORDER BY id", (conversation_id,)).fetchall()
-            topics = self._tag_topics(conn, conversation_id)
-            try:
-                from agent.session_artifacts import build_digest
-                _dgt = build_digest(conn, conversation_id)
-                if _dgt:
-                    _digest = [{"role": "system", "content": _dgt}]
-            except Exception:
-                _digest = []
-            conn.close()
+            # 2026-11-29（ocr scan high）：连接生命周期交给 db_conn() ——
+            # 原来 `conn.close()` 写在 `_tag_topics` 之后，它抛错就直接漏一条连接
+            # （且异常被外层吞成"空历史"）。db_conn 保证 commit/rollback/close 必达。
+            from database import db_conn
+            with db_conn() as conn:
+                rows = conn.execute(
+                    "SELECT id, role, content FROM messages WHERE conversation_id=? "
+                    "AND role IN ('user','assistant') ORDER BY id", (conversation_id,)).fetchall()
+                topics = self._tag_topics(conn, conversation_id)
+                try:
+                    from agent.session_artifacts import build_digest
+                    _dgt = build_digest(conn, conversation_id)
+                    if _dgt:
+                        _digest = [{"role": "system", "content": _dgt}]
+                except Exception:
+                    _digest = []
         except Exception:
             return []
         if not rows:
@@ -1515,23 +1548,28 @@ class HistoryMixin:
             return ""
         anchor = seg[-1]["id"]
         try:
-            conn = get_db()
-            row = conn.execute(
-                "SELECT summary FROM conversation_summaries WHERE conversation_id=? AND scope=? AND anchor_id=?",
-                (conversation_id, scope, anchor)).fetchone()
-            if row and row["summary"]:
-                return row["summary"][:max_chars]
-            text = "\n".join(f"{'用户' if m['role'] == 'user' else '助手'}: {m['content'][:300]}" for m in seg)
-            summary = self._llm_summarize(text, scope)
-            conn.execute(
-                "INSERT OR REPLACE INTO conversation_summaries (conversation_id, scope, anchor_id, summary) "
-                "VALUES (?,?,?,?)",
-                (conversation_id, scope, anchor, summary))
-            conn.commit()
-            conn.close()
-            return summary[:max_chars]
+            from database import db_conn
+            with db_conn() as conn:
+                return self._history_summary_on(conn, conversation_id, scope, anchor, seg, max_chars)
         except Exception:
             return ""
+
+    def _history_summary_on(self, conn, conversation_id, scope, anchor, seg, max_chars=800):
+        """（内部）在给定连接上取/生成摘要；生命周期由调用方的 db_conn() 负责。"""
+        row = conn.execute(
+            "SELECT summary FROM conversation_summaries WHERE conversation_id=? AND scope=? AND anchor_id=?",
+            (conversation_id, scope, anchor)).fetchone()
+        if row and row["summary"]:
+            return row["summary"][:max_chars]
+        text = "\n".join(f"{'用户' if m['role'] == 'user' else '助手'}: {m['content'][:300]}"
+                          for m in seg)
+        summary = self._llm_summarize(text, scope)
+        conn.execute(
+            "INSERT OR REPLACE INTO conversation_summaries (conversation_id, scope, anchor_id, summary) "
+            "VALUES (?,?,?,?)",
+            (conversation_id, scope, anchor, summary))
+        conn.commit()
+        return summary[:max_chars]
 
     def _llm_summarize(self, text, scope):
         """LLM 摘要（P1-3 四段式契约：目标/状态/约束/下一步，防目标漂移）；Mock/失败 → 规则降级（首句拼接）。

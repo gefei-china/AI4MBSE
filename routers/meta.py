@@ -98,9 +98,13 @@ def preview_meta(doc_id: int, filename: str, file_type: str = "") -> dict:
 
 
 @router.get("/api/meta/backup")
-def backup_db(conn=Depends(db_session)):
+def backup_db(conn=Depends(db_session),
+              user=Depends(require_any_permission([("admin", "ops_manage"),
+                                                  ("system_config", "write")]))):
     """备份数据库：WAL checkpoint 落盘后导出 db 文件快照下载。
 
+    ⚠️ 本端点把整库（含用户、审计、文档、口令散列）原样吐出，必须限管理员/运维：
+    2026-11-29 修复前只依赖 db_session，匿名即可下载整个 mbse.db。
     返回 application/octet-stream，文件名带时间戳，可离线归档/迁移。
     """
     import os

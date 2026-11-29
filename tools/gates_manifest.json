@@ -3262,6 +3262,36 @@
    "tier": "pr",
    "timeout": 600,
    "reason": "中断固化必须写 finalize_key（2026-11-28 真机 run 205 复盘）：用户反馈「切换到其他页面回来后 AI 内容不见了，刷新提示上一轮有 309 帧输出未落库」。日志链证明：整页重载 → SSE 断开 → 转后台续跑 → 60s 内无订阅认领 → grace_expired 取消 → _persist_partial_stream 落了 14781 字正文，但**该 INSERT 不写 finalize_key**，而 /recovery 正是按 finalize_key 反查 ⇒ 正文在库里、recovery 却返回 found=False ⇒ 前端弹「回放上一轮输出」，用户以为内容丢了。判据：S1 INSERT 含 finalize_key；S2 键口径与路由层一致（<conv>:<末条 user id>）；S3 用 INSERT OR IGNORE；S4 rowcount=0 时不再归档；S5 写库前 PRAGMA 探测列存在；P0 夹具库 schema 就绪（CI 空库就地 init_db）；P1 落库消息的 finalize_key 等于期望键；P2 用 /recovery 的同一条 SQL 能命中（跨边界可用，不只断言源码字符串）；P3 同轮重复固化仍 1 条；P4 新一轮允许再落 1 条；P4b 不同轮键互不相同；P5 部分唯一索引 ux_messages_finalize(finalize_key<>'') 存在；P6 缺 finalize_key 列的旧库必须**降级不崩且内容仍落库**（纪律：加列必须带缺列兼容——实测裸写新列会把 verify_partial_persist 的 4 条判据打红，内容本来能保住却丢了）；P7 缺列时必须打 warning 说明代价（不许静默退回）。判据走真实 StreamMixin._persist_partial_stream + 整库副本临时库（零污染生产库），零 LLM、不联网。变异自证 2 条：写入键改成空串（P1/P2/P4b 红，其余 11 绿）、去掉缺列探测（P6/P7 红，其余 12 绿）。实测 14/14。"
+  },
+  {
+   "script": "verify_router_auth_hardening.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "ocr scan（routers 批）10 条 critical 的修复门禁（2026-11-29）：A SPARQL 白名单可被 `;` 串联绕过（INSERT DATA{...}; DROP ALL 会清库）、IRI 里的 # 被当注释截断导致合法 PREFIX 被误杀、as_of 可闭合字面量注入；B SWRL accepted_only=True 拼出无 WHERE 的 DELETE，会把人工裁决过的事实一起清空；C 关系审核缺 branch 参数（默认 personal）⇒ UPDATE 命中 0 行却返回成功并写假审计；D 实体合并去重作用在整张 relations 表（删全库合法自环、跨 release 分支删边、MIN(id) 保留策略会把 reviewed 行删掉）；E 文档目录只给 before_id 排序时母目录被搬到根；F meta/backup 匿名可下整库、studio/share/log 零鉴权、local-login 在 sso 模式下仍可签发会话、pick-folder 把 initial 拼进解释器脚本的单引号串。判据全部行为化（内存库直调端点/函数），另含 3 条对照断言证明旧写法会判红。另含 G 段：conversations.py 上传先全量入内存、消息反馈/质量/摘要三处越权写他人消息。实测 32/32。"
+  },
+  {
+   "script": "verify_scan_pipeline_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent/pipeline_parts 批）高优缺陷的修复门禁（2026-11-29）：A 语义缓存命中时 _clarify_req/_ac_tools_hist 未初始化 ⇒ UnboundLocalError，恰好把缓存想加速的请求打挂；B offload TTL 归档失败/抛异常仍裸 DELETE（丢证据）、fetch_offload 不校验 conversation_id（按自增 id 枚举即可读走他人工具结果）；C 历史压缩对同前缀只裁第一块（第二块起永远处理不到，即本模块声称已修的\"裁 0 tok\"沉默空转），且未裁剪也计 cut 数；D failed_rounds/token 预算停机时报的不是上限值；E _last_impact_graph 未每请求清零 ⇒ impact 失败时把上一请求的图写进本次卡片；F 重排把 hits[top_n:] 静默丢弃 ⇒ 补位池被掏空；G 技能正文排除段兜底正则从父标题整段吞并再被 1200 字截头切掉约束。判据全部行为化，另含 2 条正对照（清理功能未被关掉、无需裁剪时不计数）。另含 H 段：钩子 require_confirm 不带 confirm_required（循环不停）、脱敏失败落原始密钥。实测 27/27。"
+  },
+  {
+   "script": "verify_scan_core_fixes.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "ocr scan（core 批）critical/high 的修复门禁（2026-11-29）：A code_guard 是自注册脚本的唯一静态闸，实测四类绕过全部成立 —— import os as o 别名、from os import system 裸名、os.execvp/os.spawnv 同前缀兄弟（原匹配只能命中子模块，os.spawn 这条规则永远打不中）、open(file=..., mode=...) 关键字参数与 mode 非字面量、破坏性调用 + 绝对路径只告警（判据表写着 BLOCK）；B ingest_gate.set_gate_mode 用 conn.total_changes 判 UPDATE 命中（整连接累计值）且异常被吞后仍 return True ⇒ 以为已切 enforce 实际没落库；C 类层级公理边遍历边解析 ⇒ 子行先于父行时 subClassOf 静默丢弃，SHACL 子类闭包变弱；D watchdog.mark_stuck 往 alert_events 写不存在的 message/detail 列，异常被裸 except 吞掉 ⇒ 停滞工单留痕从未生效。判据 7 条必须阻断 + 4 条不得误杀 + 1 条告警口径不变。实测 21/21。"
+  },
+  {
+   "script": "verify_ocr_review_fixes.py",
+   "tier": "pr",
+   "timeout": 300,
+   "reason": "ocr 代码审查 24 条修复的回归门禁（2026-11-29）：路由注册顺序（/api/memory/{mid} 抢走 /api/memory/notes）、列表字段缺 verify_state/embed_version、全局作用域筛选退化为不过滤、user 类记忆缺 scope_id 必须整批拒绝、forgotten 非数字 400、批量删除端点、意图确认判据双入口同源（_is_hard_unsure 与 allow_skip）、OCR 能力探测顺序（视觉模式下完全不碰 knowledge_pipeline.ocr.available）、近重复探测的 tier 列守卫与「已取代不算候选」、deposit 失败必须留痕、_supersede_sql 幂等、OCR 参数解析必须落在降级 try 内。实测 43/43。"
+  },
+  {
+   "script": "verify_stream_render.py",
+   "tier": "pr",
+   "timeout": 120,
+   "reason": "流式 Markdown 渲染门禁（2026-11-29）：用 node vm + 最小 DOM 替身**直接执行** static/js/mods/11-pipeline.js 里的真函数（不复制逻辑），断言围栏代码块、增量追加、原文真源（_streamRawText）在「中断续写 / 转后台 / 收尾围栏」三条路径下都不丢字、不重复、不残留 ```。实测 18/18。"
   }
  ]
 }

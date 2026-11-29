@@ -761,11 +761,21 @@ class MemoryMixin:
                     #   一条失败（如改名后 name 查不到）会让**后续技能全部跳过**，
                     #   且失败本身不可见。现在单条失败只影响单条，并打印前 120 字原因。
                     try:
+                        # ⚠️ 2026-11-29 审查修复：**读一行，就必须写同一行**。
+                        #   `skills.name` 没有 UNIQUE 约束（上方 capability 查询为此专门用
+                        #   `ORDER BY id LIMIT 1`）。原来读的是 fetchone() 随意一行，
+                        #   写却用 `WHERE name=?` **广播到全部同名行** ⇒
+                        #   ① 同名技能的 uses/success/feedback_notes 互相覆盖；
+                        #   ② 未发布行也被写统计；③ 自进化读到的输入被污染。
+                        #   改法：把 id 读出来，两个 UPDATE 都按 id 精确落一条。
+                        #   `ORDER BY id` 固定取哪一行，避免"读的和写的不是同一行"。
                         row = conn.execute(
-                            "SELECT use_stats, feedback_notes FROM skills WHERE name=? AND status='published'",
+                            "SELECT id, use_stats, feedback_notes FROM skills "
+                            "WHERE name=? AND status='published' ORDER BY id LIMIT 1",
                             (name,)).fetchone()
                         if not row:
                             continue
+                        _sid = int(row["id"])
                         try:
                             st = json.loads(row["use_stats"] or "{}")
                         except Exception:
@@ -775,8 +785,8 @@ class MemoryMixin:
                         st.update({"uses": uses, "success": succ, "fail": uses - succ,
                                    "last_used": time.strftime("%Y-%m-%d %H:%M:%S")})
                         if ok:
-                            conn.execute("UPDATE skills SET use_stats=?, updated_at=CURRENT_TIMESTAMP WHERE name=?",
-                                         (json.dumps(st, ensure_ascii=False), name))
+                            conn.execute("UPDATE skills SET use_stats=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                                         (json.dumps(st, ensure_ascii=False), _sid))
                         else:
                             try:
                                 notes = json.loads(row["feedback_notes"] or "[]")
@@ -785,8 +795,8 @@ class MemoryMixin:
                             notes.append({"ts": st["last_used"], "run_id": _rid_note,
                                           "intent": intent or "", "note": note})
                             conn.execute(
-                                "UPDATE skills SET use_stats=?, feedback_notes=?, updated_at=CURRENT_TIMESTAMP WHERE name=?",
-                                (json.dumps(st, ensure_ascii=False), json.dumps(notes[-5:], ensure_ascii=False), name))
+                                "UPDATE skills SET use_stats=?, feedback_notes=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                                (json.dumps(st, ensure_ascii=False), json.dumps(notes[-5:], ensure_ascii=False), _sid))
                     except Exception as _one:
                         # 单条失败不静默：技能统计是自进化的输入，悄悄丢等于让它瞎猜。
                         print("[skill-feedback] 技能「%s」统计写入失败（已跳过，不影响其余）: %s: %s"

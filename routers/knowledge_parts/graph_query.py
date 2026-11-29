@@ -49,6 +49,47 @@ def graph_update_edge(eid: int, body: dict, conn=Depends(db_session),
     return {"ok": True, "post": res.get("post")}
 
 
+def _merge_relations(conn, entity_id: str, target_id: str) -> int:
+    """实体合并的边处理：删两实体之间的边 → 重定向到目标 → 同三元组去重。返回删除行数。
+
+    ⚠️ 顺序是硬约束：「两实体之间的边」必须在**重定向之前**删——重定向后它们变成
+    (target,target) 自环，就与「目标实体本来就有的合法自环」无法区分了。
+
+    2026-11-29 修复（ocr scan critical）——原实现有三处越界：
+      ① `DELETE FROM relations WHERE source_id=target_id` 删的是**全库**自环，
+         而本体明确支持 reflexive（见 shared.py 的 _CHAR_MUTEX），合法自环被静默清除；
+      ② 去重 GROUP BY 跨全部 branch 执行，连 release 只读分支也删，绕过 _release_guard；
+      ③ 保留策略取 MIN(id) 不看状态，会把 reviewed 行删掉、留下 candidate（图库直接丢边）。
+    新口径：只处理本次合并涉及的边；release 分支不动；同组优先留 reviewed。
+    """
+    cur = conn.execute(
+        "DELETE FROM relations WHERE ((source_id=? AND target_id=?) "
+        "OR (source_id=? AND target_id=?)) AND COALESCE(branch,'dev')<>'release'",
+        (entity_id, target_id, target_id, entity_id))
+    dropped = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    conn.execute("UPDATE relations SET source_id=? WHERE source_id=?", (target_id, entity_id))
+    conn.execute("UPDATE relations SET target_id=? WHERE target_id=?", (target_id, entity_id))
+    rows = conn.execute(
+        "SELECT id, branch, source_id, target_id, relation_type, status FROM relations "
+        "WHERE (source_id=? OR target_id=?) AND COALESCE(branch,'dev')<>'release' "
+        "ORDER BY id", (target_id, target_id)).fetchall()
+    best: dict = {}
+    rank = {"reviewed": 0, "candidate": 1, "deprecated": 2}
+    for r in rows:
+        k = (r["branch"], r["source_id"], r["target_id"], r["relation_type"])
+        cur_best = best.get(k)
+        if cur_best is None:
+            best[k] = r
+            continue
+        if rank.get(r["status"], 3) < rank.get(cur_best["status"], 3):
+            best[k] = r
+    keep_ids = {r["id"] for r in best.values()}
+    drop = [r["id"] for r in rows if r["id"] not in keep_ids]
+    if drop:
+        conn.executemany("DELETE FROM relations WHERE id=?", [(i,) for i in drop])
+    return dropped + len(drop)
+
+
 @router.post("/api/knowledge/entities/{entity_id}/merge")
 def merge_entity(entity_id: str, body: dict, conn=Depends(db_session),
                  user=Depends(require_any_permission(WRITE_PERMS))):
@@ -74,13 +115,8 @@ def merge_entity(entity_id: str, body: dict, conn=Depends(db_session),
                             (entity_id,)).fetchone()
     _tgt_row = conn.execute("SELECT name FROM entities WHERE id=? LIMIT 1",
                             (target_id,)).fetchone()
-    # 关联边重定向（全部分支版本）
-    conn.execute("UPDATE relations SET source_id=? WHERE source_id=?", (target_id, entity_id))
-    conn.execute("UPDATE relations SET target_id=? WHERE target_id=?", (target_id, entity_id))
-    # 去重：自环 + 同一 (源,目标,关系类型) 每分支只保留最小 id
-    conn.execute("DELETE FROM relations WHERE source_id=target_id")
-    conn.execute("""DELETE FROM relations WHERE id NOT IN
-                    (SELECT MIN(id) FROM relations GROUP BY branch, source_id, target_id, relation_type)""")
+    # 关联边处理：删两实体之间的边 → 重定向 → 去重（见 _merge_relations）
+    _merge_relations(conn, entity_id, target_id)
     # 删除源实体全部版本行
     conn.execute("DELETE FROM entities WHERE id=?", (entity_id,))
     try:

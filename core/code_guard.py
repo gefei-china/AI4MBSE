@@ -64,12 +64,14 @@ _BLOCK_CALLS = {
     "__import__": "动态导入（__import__）",
     "os.system": "任意命令执行（os.system）",
     "os.popen": "任意命令执行（os.popen）",
-    "os.execv": "进程替换（os.exec*）",
-    "os.execl": "进程替换（os.exec*）",
-    "os.execve": "进程替换（os.exec*）",
-    "os.spawn": "起子进程（os.spawn*）",
+    # ⚠️ 2026-11-29 修复（ocr scan high）：原写法 `name == pat or startswith(pat + ".")`
+    #   只能命中"子模块"，命中不了同前缀的兄弟函数 —— `os.spawn` 这条**永远打不中**
+    #   （Python 只有 spawnl/spawnv/spawnve…），execv 也拦不住 execvp/execvpe。
+    #   带 `*` 的规则按前缀匹配（见 _match_rule）。
+    "os.exec*": "进程替换（os.exec*）",
+    "os.spawn*": "起子进程（os.spawn*）",
     "os.fork": "fork 进程",
-    "os.kill": "发信号（os.kill）",
+    "os.kill*": "发信号（os.kill*）",
     "shutil.rmtree": "递归删除目录",
     "ctypes": "原生调用（ctypes）",
     "cffi": "原生调用（cffi）",
@@ -120,6 +122,51 @@ def _dotted(node) -> str:
         base = _dotted(node.value)
         return (base + "." + node.attr) if base else node.attr
     return ""
+
+
+def _alias_map(tree) -> dict:
+    """收集 import 别名：`本地名 -> 全名`。
+
+    2026-11-29 修复（ocr scan high）：原实现只按 `_dotted()` 得到的**书写形式**匹配规则，
+    于是三类别名全部可绕过：
+      · `import os as o; o.system(...)`      → name 是 `o.system`，不命中 `os.system`
+      · `from os import system; system(...)` → name 是 `system`，谁都不命中
+      · `import subprocess as sp`            → 被 import 规则拦住（这条本来有效）
+    这里把别名还原成全名后再匹配；`from X import Y as Z` 记成 `X.Y`。
+    """
+    m = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                local = a.asname or a.name.split(".")[0]
+                m[local] = a.name
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            for a in node.names:
+                if a.name == "*":
+                    continue
+                local = a.asname or a.name
+                m[local] = (base + "." + a.name) if base else a.name
+    return m
+
+
+def _expand_alias(name: str, aliases: dict, depth: int = 0) -> str:
+    """把 `o.system` 还原成 `os.system`（只展开首段，最多 3 层防环）。"""
+    if not name or not aliases or depth > 3:
+        return name
+    head, sep, rest = name.partition(".")
+    full = aliases.get(head)
+    if not full:
+        return name
+    nxt = full + (sep + rest if sep else "")
+    return _expand_alias(nxt, aliases, depth + 1) if nxt != name else name
+
+
+def _match_rule(name: str, pat: str) -> bool:
+    """规则匹配：精确 / 子模块（`os.path` 命中 `os.path`）/ 通配前缀（`os.exec*`）。"""
+    if pat.endswith("*"):
+        return name.startswith(pat[:-1])
+    return name == pat or name.startswith(pat + ".")
 
 
 def _is_abs_literal(node) -> bool:
@@ -179,17 +226,18 @@ def audit_code(code: str) -> dict:
                 warns.append({"line": getattr(node, "lineno", 0), "rule": "import_warn",
                               "detail": "import %s：%s" % (m, _WARN_MODULES[top])})
 
-    # ── ② 调用点审查 ──
+    # ── ② 调用点审查（别名先还原成全名，否则 `import os as o` 一行就能绕过全部规则）──
+    _aliases = _alias_map(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = _dotted(node.func)
+        name = _expand_alias(_dotted(node.func), _aliases)
         if not name:
             continue
         line = getattr(node, "lineno", 0)
         hit = None
         for pat, why in _BLOCK_CALLS.items():
-            if name == pat or name.startswith(pat + "."):
+            if _match_rule(name, pat):
                 hit = why
                 break
         if hit:
@@ -197,32 +245,57 @@ def audit_code(code: str) -> dict:
                            "detail": "禁止调用 %s（%s）" % (name, hit)})
             continue
         # 写模式 + 绝对路径字面量 ⇒ 直白越界写（阻断）
-        if name == "open" and node.args:
-            _mode = ""
-            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
-                _mode = str(node.args[1].value or "")
+        if name == "open":
+            # ⚠️ 2026-11-29 修复（ocr scan high）：
+            #   ① 路径只从位置参数取 ⇒ `open(file="/etc/passwd", mode="w")` 整段跳过检查；
+            #   ② mode 非字面量（变量/拼接/f-string）时 _mode 为空 ⇒ 越界**写**被降级成读告警。
+            #   现：路径同时认 file/name 关键字；mode 写了但不可静态求值 ⇒ 按"可能写"。
+            _path_node = node.args[0] if node.args else None
+            if _path_node is None:
+                for kw in node.keywords:
+                    if kw.arg in ("file", "name"):
+                        _path_node = kw.value
+                        break
+            _mode, _mode_seen, _mode_known = "", False, False
+            if len(node.args) >= 2:
+                _mode_seen = True
+                if isinstance(node.args[1], ast.Constant):
+                    _mode, _mode_known = str(node.args[1].value or ""), True
             for kw in node.keywords:
-                if kw.arg == "mode" and isinstance(kw.value, ast.Constant):
-                    _mode = str(kw.value.value or "")
-            _is_write = any(ch in _mode for ch in ("w", "a", "x", "+"))
-            if _is_abs_literal(node.args[0]):
+                if kw.arg == "mode":
+                    _mode_seen = True
+                    if isinstance(kw.value, ast.Constant):
+                        _mode, _mode_known = str(kw.value.value or ""), True
+            # 没写 mode ⇒ 默认只读；写了但求不出值 ⇒ 保守按可能写
+            _is_write = (any(ch in _mode for ch in ("w", "a", "x", "+"))
+                         if (not _mode_seen or _mode_known) else True)
+            if _path_node is not None and _is_abs_literal(_path_node):
                 blocks.append({
                     "line": line, "rule": "abs_path_write" if _is_write else "abs_path_read",
                     "detail": ("写/改绝对路径文件：%s — 自注册能力只允许在沙箱内写"
-                               % ast.unparse(node.args[0])[:80]) if _is_write
+                               % ast.unparse(_path_node)[:80]) if _is_write
                               else ("读绝对路径文件：%s — 允许但需审批人知情"
-                                    % ast.unparse(node.args[0])[:80])})
+                                    % ast.unparse(_path_node)[:80])})
                 if not _is_write:
                     # 读绝对路径降级为告警（读不产生副作用）
                     blocks.pop()
                     warns.append({"line": line, "rule": "abs_path_read",
-                                  "detail": "读绝对路径：%s" % ast.unparse(node.args[0])[:80]})
+                                  "detail": "读绝对路径：%s" % ast.unparse(_path_node)[:80]})
             elif name in _WARN_CALLS:
                 warns.append({"line": line, "rule": "call_warn",
                               "detail": "%s（%s）" % (name, _WARN_CALLS[name])})
             continue
-        # rmtree 的 target 是绝对路径字面量 ⇒ 多记一条（更严重）
         if name in _WARN_CALLS:
+            # ⚠️ 2026-11-29 修复（ocr scan high）：判据表把「os.remove/os.unlink/os.rename/
+            #   shutil.move + 绝对路径字面量」列为 BLOCK，实现里只发了 warn。
+            #   这里对**破坏性**调用套用与 open 相同的绝对路径字面量判定。
+            _destructive = name not in ("open", "os.makedirs")
+            _first = node.args[0] if node.args else None
+            if _destructive and _first is not None and _is_abs_literal(_first):
+                blocks.append({"line": line, "rule": "abs_path_destructive",
+                               "detail": "对绝对路径执行破坏性操作：%s(%s) — 只允许在沙箱内"
+                                         % (name, ast.unparse(_first)[:80])})
+                continue
             warns.append({"line": line, "rule": "call_warn",
                           "detail": "%s（%s）" % (name, _WARN_CALLS[name])})
 

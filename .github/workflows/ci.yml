@@ -412,6 +412,31 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_memory_api.py
 
+      # 2026-11-29：ocr 代码审查 24 条修复的回归门禁（路由顺序 / 列表字段 /
+      # 全局作用域筛选 / 作用域配对 / 批量删除 / 意图确认判据同口径 / OCR 探测顺序）。
+      - name: Guard ocr 审查修复回归（19 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_ocr_review_fixes.py
+
+      # 2026-11-29：ocr scan（routers 批）10 条 critical —— 越权/注入/删数据。
+      # 覆盖：SPARQL `;` 串联绕过白名单、SWRL 清空已裁决事实、关系审核丢分支、
+      # 实体合并全表去重、目录排序误搬父级、backup/share_log 零鉴权、local-login 绕 SSO。
+      - name: Guard 路由层鉴权与注入加固（28 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_router_auth_hardening.py
+
+      # 2026-11-29：ocr scan（agent/pipeline_parts 批）高优缺陷 ——
+      # 缓存命中崩、归档失败裸删、跨会话读 offload、压缩只裁第一块、停止原因报错量、跨请求串味。
+      - name: Guard 编排链路扫描修复（25 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_pipeline_fixes.py
+
+      # 2026-11-29：ocr scan（core 批）—— 代码闸被别名绕过、门禁模式写入假装成功、
+      # 类层级公理顺序依赖、停滞告警从未落库。
+      - name: Guard 核心闸门扫描修复（21 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_core_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）
@@ -1666,6 +1691,12 @@ jobs:
       - name: Guard 图谱前端 P0 —— 单一真源 / 拖拽增量 / 统一焦点（34 条 + 4 变异）
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_graph_p0_render.py
+
+      # 2026-11-29：流式正文增量渲染 / 代码围栏 / 停止固化取原文（审查 #22/#23/#24）。
+      # 与图谱门禁同款：Node + 最小 DOM 替身，直接 exec 11-pipeline.js 的真函数。
+      - name: Guard 流式渲染增量与围栏（18 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_stream_render.py
 
       # 图谱 P1（2026-11-28）：框选多选 / 路径高亮 / 双击折叠 / 标签密度 / 布局参数。
       # 同样 exec 真函数；BFS 调用带 vm 超时，避免「变异体死循环」把门禁挂成环境问题。

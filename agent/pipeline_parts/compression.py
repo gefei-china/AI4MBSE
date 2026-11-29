@@ -93,13 +93,18 @@ def pressure_tier(before: int, total_cap: int) -> int:
     return tier
 
 
-def _block_span(text: str, header: str):
+def _block_span(text: str, header: str, start: int = 0):
     """定位「header 开头、到下一个已知块头/文末」的块 span（start, end）。
 
     附件/摘要等块以【块头】开头；块尾取 `_NEXT_BLOCK_MARKERS` 中最早出现者。
     找不到 header 返回 None。
+
+    `start` 是**搜索起点**：同一前缀可能有多个块（每个块一条 system 消息），
+    调用方处理完一块后必须把游标推到块尾继续找，否则永远只拿到第一块
+    （2026-11-29 修复：原实现无游标，截完第一块后 `kept == body` 直接 break，
+    后面所有同前缀块一个都没处理 —— 正是本模块声称已修好的"裁 0 tok"沉默空转）。
     """
-    start = text.find(header)
+    start = text.find(header, max(0, int(start)))
     if start < 0:
         return None
     body_start = start + len(header)
@@ -186,9 +191,11 @@ def cut_history_main_path_blocks(system_prompt: str, truncate_fn,
     try:
         cut = 0
         for prefix in (HIST_TOPIC_PREFIX, HIST_FRAGMENT_PREFIX, ARTIFACT_HEADER):
-            # 反复处理：同一前缀可能出现多次（每块一条消息）
-            while True:
-                span = _block_span(system_prompt, prefix)
+            # 反复处理：同一前缀可能出现多次（每块一条消息）—— 必须用游标前进，
+            # 否则每次 find 都拿回第一块，第二块起永远处理不到。
+            cursor = 0
+            for _ in range(64):          # 兜底上限：防异常 truncate_fn 造成无限循环
+                span = _block_span(system_prompt, prefix, cursor)
                 if not span:
                     break
                 start, end = span
@@ -197,14 +204,18 @@ def cut_history_main_path_blocks(system_prompt: str, truncate_fn,
                 header_end = (nl + 1) if (0 <= nl < end) else end
                 body = system_prompt[header_end:end]
                 if not body.strip():
-                    # 空块（只有块头）：把块头本身摘掉，避免 while 死循环
+                    # 空块（只有块头）：把块头本身摘掉，游标保持在原位继续找下一块
                     system_prompt = system_prompt[:start] + system_prompt[end:]
+                    cursor = start
                     continue
                 kept = truncate_fn(body, keep_tokens, keep_head=True)
+                if kept == body:
+                    # 已在预算内：不计数，跳到块尾继续处理同前缀的下一块
+                    cursor = end
+                    continue
                 system_prompt = system_prompt[:header_end] + kept + system_prompt[end:]
                 cut += 1
-                if kept == body:
-                    break          # 已在预算内，换下一块
+                cursor = header_end + len(kept)
         return system_prompt, cut
     except Exception:
         return system_prompt, 0

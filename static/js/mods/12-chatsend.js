@@ -1231,7 +1231,12 @@ async function commitPartialStream(box){
     //   正常完成后再发一次固化请求本身就是多余的往返 + 无谓的 200ms+ 写事务。
     if(el.dataset.finalizedId) return el.dataset.finalizedId;   // 本轮已正常落库 → 不重复固化
     const bodyEl = el.querySelector('.body');
-    const content = bodyEl ? (bodyEl.textContent || '').trim() : '';
+    // 正文是渲染后的 HTML，textContent 会丢换行与 #/** 标记 ⇒ 必须取流式原文
+    let _raw = '';
+    if (bodyEl) {
+      _raw = (typeof _streamRawText === 'function') ? _streamRawText(bodyEl) : (bodyEl.textContent || '');
+    }
+    const content = _raw.trim();
     // 极短内容（只有 typing 占位/一两个字）没有固化价值，避免制造噪声消息
     if(content.length < 4) return null;
     const r = await api(`/api/conversations/${_cid}/messages/partial`,
@@ -1258,7 +1263,8 @@ function _finalizeStoppedRender(aiBox){
   if(bodyEl){
     const t = bodyEl.querySelector('.typing'); if(t) t.remove();
     bodyEl.classList.remove('streaming');
-    content = bodyEl.textContent || '';
+    // 同上：取原文，避免把渲染后的 HTML 再当 Markdown 渲染一次（换行/标记全丢）
+    content = (typeof _streamRawText === 'function') ? _streamRawText(bodyEl) : (bodyEl.textContent || '');
   }
   // 执行过程块统一收起，随消息保留
   const pb = document.getElementById('proc-box');

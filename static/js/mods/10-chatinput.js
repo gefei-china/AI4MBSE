@@ -478,6 +478,11 @@ function _currentModelId(){
   const p = currentChatProvider();
   return p && p.id ? Number(p.id) : 0;
 }
+function invalidateUploadCapabilities(){
+  // 模型配置保存后必须失效：能力缓存只按 model_id 分键，
+  // 改了「支持图片理解 / 模型类型」而 id 不变时，旧结论会一直生效。
+  _uploadCapsCache = {key:'', data:null};
+}
 async function fetchUploadCapabilities(force){
   const mid = _currentModelId();
   const key = mid ? String(mid) : 'default';
@@ -497,24 +502,43 @@ function _visionCapableChatProvider(){
   const arr = _chatProvidersCache || [];
   return arr.find(p => {
     if(!p || !Number(p.id)) return false;
+    if(String(p.status || '') === 'disabled') return false;   // 停用模型不在下拉里，切了也白切
     const mt = String(p.model_type || '');
     if(mt && mt !== 'chat' && mt !== 'multimodal') return false;
+    // 与后端 llm.provider_supports_vision 同一口径：**model_type 为 multimodal 即算**，
+    // 或 tags 命中 vision/image/multimodal/多模态/图片。
+    // ⚠️ 只认字面量 'vision' 会漏掉「类型设成多模态但没勾图片理解」的模型（qwen-vl-max / gpt-4o）。
+    if(mt === 'multimodal') return true;
+    if(typeof hasVisionTag === 'function') return hasVisionTag(p);
     let tags = p.tags;
     if(!Array.isArray(tags)){ try{ tags = JSON.parse(String(tags || '[]')); }catch(e){ tags = []; } }
-    return Array.isArray(tags) && tags.indexOf('vision') !== -1;
+    return Array.isArray(tags) && tags.some(t => /vision|image|multimodal|多模态|图片/i.test(String(t)));
   }) || null;
 }
 async function _ensureVisionModel(){
-  const caps = await fetchUploadCapabilities(true);
+  // 先读缓存（不强制刷新）：uploadFileObjects 里文件已经选完，这里晚几十毫秒不影响体验；
+  // 缓存按 model_id 分键，切模型后天然失效。真正的权威校验仍是服务端 capabilities。
+  const caps = await fetchUploadCapabilities();
   if(caps && caps.image_upload_allowed) return caps;
   const vp = _visionCapableChatProvider();
   const sel = document.getElementById('llm-providers');
-  if(vp && sel && String(sel.value) !== String(vp.id)){
-    sel.value = String(vp.id);
-    try{ sel.dispatchEvent(new Event('change', {bubbles:true})); }catch(e){}
+  const hasOption = !!(sel && sel.querySelector('option[value="' + vp?.id + '"]'));
+  // 假成功切换的两道前提：全局视觉通道开着；目标模型在下拉里真实存在。
+  if(vp && sel && caps && caps.vision_enabled && !caps.provider_vision && hasOption
+     && String(sel.value) !== String(vp.id)){
+    if(typeof pickLLMModel === 'function'){
+      pickLLMModel(vp.id);          // 走既有入口：刷新标签 + 重拉该模型的会话设置
+    }else{
+      sel.value = String(vp.id);
+      try{ if(typeof syncLLMPickerLabel === 'function') syncLLMPickerLabel(); }catch(e){}
+      try{ sel.dispatchEvent(new Event('change', {bubbles:true})); }catch(e){}
+    }
+    if(String(sel.value) !== String(vp.id)) return caps;   // 赋值没生效 ⇒ 不谎报成功
     const next = await fetchUploadCapabilities(true);
     try{ refreshUploadCapabilityHint(); }catch(e){}
-    toast('已切换到支持图片的模型：' + (vp.name || vp.model_name || vp.id), 4000);
+    if(next && next.image_upload_allowed){
+      toast('已切换到支持图片的模型：' + (vp.name || vp.model_name || vp.id), 4000);
+    }
     return next;
   }
   return caps;
@@ -541,13 +565,22 @@ function refreshUploadCapabilityHint(){
     el.style.color = 'var(--amb,#b7791f)';
   });
 }
-async function pickImageFile(){
-  // 2026-11-28：先按当前模型取能力；若开关已开但模型不支持，自动切到 vision 模型再开选择器。
-  let c = null;
-  try{ c = await _ensureVisionModel(); }catch(e){ c = null; }
-  if(!c || !c.image_upload_allowed){ toast('⛔ '+((c && c.image_reason) || '当前模型不支持图片'), 6000); return; }
-  document.getElementById('img-input').click();
+function pickImageFile(){
+  // ⚠️ 文件选择器必须在用户点击的同一拍弹出：先 await 网络会让 WebKit/iOS 的
+  //    transient activation 过期，`click()` 被静默忽略（表现为「点了没反应」）。
+  // 这里只用**同步可得**的缓存拦住「明确不可用」，权威校验交给 change → uploadFileObjects。
+  const inp = document.getElementById('img-input');
+  if(!inp){ toast('⛔ 页面未就绪，请刷新后重试', 4000); return; }
+  const _mid = _currentModelId();
+  const _key = _mid ? String(_mid) : 'default';
+  const c = (_uploadCapsCache && _uploadCapsCache.key === _key) ? _uploadCapsCache.data : null;
+  if(c && !c.image_upload_allowed && !_visionCapableChatProvider()){
+    toast('⛔ ' + (c.image_reason || '当前模型不支持图片'), 6000);
+    return;
+  }
+  inp.click();
   closeAttachMenu();
+  try{ refreshUploadCapabilityHint(); }catch(e){}   // 非阻塞：只刷新提示文案
 }
 function attachFormatFeedback(f, r){
   if(r && r.mode === 'image_ocr'){ toast('🖼 '+f.name+' 已上传；发送时复用文档库 OCR 转成文本提供（当前模型不直接看图）', 5000); return; }

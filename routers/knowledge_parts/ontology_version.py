@@ -856,11 +856,15 @@ def ontology_export(fmt: str = "owl", type_id: Optional[int] = None, conn=Depend
 
 
 @router.post("/api/knowledge/ontology/import")
-def ontology_import(body: dict, conn=Depends(db_session), user=Depends(current_user)):
+def ontology_import(body: dict, conn=Depends(db_session),
+                    user=Depends(require_any_permission(WRITE_PERMS))):
     """O-2：导入本体（OWL/RDF-XML 或 Turtle），幂等：同名类型跳过。
 
     body.fmt: owl (默认) | ttl
     body.owl / body.content / body.ttl: 导入文本
+
+    ⚠️ 2026-11-29 修复：本端点会 INSERT/改写 ontology_types，此前只要求登录，
+    只读角色也能注入本体类型；与 publish/release 统一到 WRITE_PERMS。
     """
     from core.domain.ontology_owl import from_owl, from_turtle
     fmt = (body.get("fmt") or "owl").lower()

@@ -49,8 +49,8 @@ def list_memories(agent_id: str = "", tier: str = "", mem_type: str = "", q: str
     过滤在 `MemoryAdminRepo._viewer_clause` 内按**已认证身份**强制执行，
     **不接受前端传参**（改 URL 也拿不到别人的）。
     """
-    if scope_type == "__global__":   # 前端「全局（无作用域）」筛选项
-        scope_type = ""
+    # 「全局（无作用域）」哨兵原样下传，由仓库层翻译成 `COALESCE(scope_type,'')=''`。
+    # ⚠️ 不要在这里改写成 ""：空值会被 `if scope_type` 跳过 ⇒ 变成「全部」。
     return MemoryAdminRepo(conn).list(
         agent_id=agent_id or None, tier=tier or None, mem_type=mem_type or None,
         q=q or None, scope_type=scope_type or None, verify_state=verify_state or None,
@@ -70,18 +70,6 @@ def export_memories(agent_id: str = "", conn=Depends(db_session),
     return {"count": len(items), "items": items}
 
 
-@router.get("/api/memory/{mid}")
-def memory_detail(mid: int, conn=Depends(db_session), user=Depends(current_user)):
-    """单条记忆详情（列表字段的子集不够用时，前端详情面板消费）。"""
-    repo = MemoryAdminRepo(conn)
-    row = repo.get(mid)
-    if not row:
-        return JSONResponse({"error": "记忆不存在"}, 404)
-    if not repo._can_touch(row, user):
-        return JSONResponse({"error": "无权查看该记忆（仅可查看自己的 user 记忆）"}, 403)
-    return row
-
-
 @router.put("/api/memory/batch")
 def batch_update_memory(body: dict, conn=Depends(db_session), user=Depends(current_user),
                         _u=Depends(require_permission("memory", "manage"))):
@@ -98,6 +86,8 @@ def batch_update_memory(body: dict, conn=Depends(db_session), user=Depends(curre
         ids = [int(x) for x in ids]
     except (TypeError, ValueError):
         return JSONResponse({"error": "ids 必须是整数数组"}, 400)
+    if len(ids) > 1000:      # 与列表页上限一致；防止一次 IN (...) 撑爆 SQLite 变量上限
+        return JSONResponse({"error": "单次最多编辑 1000 条"}, 400)
     if not isinstance(updates, dict) or not updates:
         return JSONResponse({"error": "updates 必须是非空对象"}, 400)
     repo = MemoryAdminRepo(conn)
@@ -107,6 +97,30 @@ def batch_update_memory(body: dict, conn=Depends(db_session), user=Depends(curre
     audit(audit_user(user), "memory_batch_update",
           "批量编辑 %d 条记忆 ids=%s fields=%s" % (res.get("updated", 0), ids[:20], list(updates)),
           conn=conn)
+    return {"ok": True, **res}
+
+
+@router.post("/api/memory/batch/delete")
+def batch_delete_memory(body: dict, conn=Depends(db_session), user=Depends(current_user),
+                        _u=Depends(require_permission("memory", "manage"))):
+    """批量**真删**记忆；一次请求删完，避免前端逐条发 N 次 DELETE。
+
+    body: {"ids":[1,2,3]}
+    权限口径与单条删除一致：逐条 `_can_touch`，无权/不存在的进 skipped。
+    ⚠️ 用 POST 而非 DELETE：`DELETE /api/memory/{mid}` 已注册，`batch` 会被当成 mid 解析成 422。
+    """
+    ids = (body or {}).get("ids") or []
+    if not isinstance(ids, list) or not ids:
+        return JSONResponse({"error": "ids 必须是非空数组"}, 400)
+    try:
+        ids = [int(x) for x in ids]
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "ids 必须是整数数组"}, 400)
+    if len(ids) > 1000:
+        return JSONResponse({"error": "单次最多删除 1000 条"}, 400)
+    res = MemoryAdminRepo(conn).batch_hard_delete(ids, viewer=user)
+    audit(audit_user(user), "memory_batch_delete",
+          "批量删除 %d 条记忆 ids=%s" % (res.get("deleted", 0), ids[:20]), conn=conn)
     return {"ok": True, **res}
 
 
@@ -329,6 +343,22 @@ def memory_notes(kind: str = "", status: str = "", q: str = "", limit: int = 100
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"error": "视图不可用：%s" % exc}, 503)
     return {"count": len(rows), "items": rows}
+
+
+# ⚠️ 注册顺序纪律：`/api/memory/{mid}` 必须排在所有**单段静态** GET 路由之后。
+# Starlette 按注册顺序匹配，`{mid}` 编译成 `[^/]+`；若排在前面，
+# `/api/memory/notes` 会先命中它、再因 mid 转 int 失败返回 422（笔记接口不可达）。
+# 新增单段静态 GET（如 /api/memory/xxx）时，请放在本函数之后。
+@router.get("/api/memory/{mid}")
+def memory_detail(mid: int, conn=Depends(db_session), user=Depends(current_user)):
+    """单条记忆详情（列表字段的子集不够用时，前端详情面板消费）。"""
+    repo = MemoryAdminRepo(conn)
+    row = repo.get(mid)
+    if not row:
+        return JSONResponse({"error": "记忆不存在"}, 404)
+    if not repo._can_touch(row, user):
+        return JSONResponse({"error": "无权查看该记忆（仅可查看自己的 user 记忆）"}, 403)
+    return row
 
 
 @router.get("/api/memory/transcript/search")

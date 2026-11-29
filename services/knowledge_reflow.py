@@ -180,7 +180,18 @@ def reflow_from_text(conn, text: str, source: str = "conversation", batch_id: st
         #        ② note 为占位串（如"规则提炼"）或过短 → 无信息量，不沉淀。
         _EXP_TYPES = ("经验", "决策", "风险")
         _note_clean = note.strip()
-        _placeholder = _note_clean in ("规则提炼", "评审/变更结论沉淀", "") or len(_note_clean) < 8
+        # ⚠️ 2026-11-29 审查修复：**不能再只靠 note 文本判"占位"**。
+        #   降级候选的 note 在 2026-10-23 被加长成
+        #   「规则提炼（LLM 不可用时的降级抽取，非模型输出）」—— 既不在下面的字面量里，
+        #   长度也 > 8，于是 `_placeholder` 对**规则降级路恒为 False**，
+        #   2026-09-29 那次"规则提炼不沉淀"的修复被整个绕过（污染照样进 agent_memory）。
+        #   判据改用数据层的显式标记 `extractor == "rule"`（2026-10-23 特意加的，
+        #   就是为了不让人靠文本猜），文本前缀只作兜底（老数据没有该字段）。
+        _is_rule = (str(c.get("extractor") or "") == "rule"
+                    or _note_clean.startswith("规则提炼"))
+        _placeholder = (_is_rule
+                        or _note_clean in ("规则提炼", "评审/变更结论沉淀", "")
+                        or len(_note_clean) < 8)
         if _has_ms and et in _EXP_TYPES and not _placeholder:
             try:
                 MemoryService.deposit(conn, agent_id, content, mem_type="experience",
