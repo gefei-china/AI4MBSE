@@ -1011,9 +1011,19 @@ class OpenAICompatProvider(BaseLLM):
                         _hi_budget = int(_THINK_LEVELS.get("高", 8192) or 8192)
                         _need_hi = _hi_budget + 1024      # 8192 + 1024 = 9216
                         if mt < _need_hi:
-                            mt = _need_hi
-                            payload["max_tokens"] = mt
-                            _think_meta["mt_expanded_to"] = mt
+                            # 2026-11-29 OCR 审查（high）：扩张后必须重新受上方同一套
+                            # ceiling 约束，否则 context_window=8192 时 mt 被抬到 9216，
+                            # 正是 clamp 块要防的 `400: max_tokens exceeds ...`。
+                            # clamp 档以 _ceil / cw 为硬上限；warn/off 档尊重用户放开。
+                            _guard_now = _ctx_guard()
+                            _hard_cap = (_ceil or cw) if _guard_now == "clamp" else 0
+                            _new_mt = min(_need_hi, _hard_cap) if _hard_cap else _need_hi
+                            if _new_mt > mt:
+                                mt = _new_mt
+                                payload["max_tokens"] = mt
+                                _think_meta["mt_expanded_to"] = mt
+                            else:
+                                _think_meta["mt_expansion_capped"] = _hard_cap
                     elif _level == "低":
                         # ⚠️ 实测：提示词**压不下去**（72.7 vs 基线 65）。仍下发简短提示
                         #   （对长任务通常能减少无用展开），但**不承诺**效果，如实标注。

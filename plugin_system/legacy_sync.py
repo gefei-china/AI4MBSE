@@ -230,9 +230,18 @@ def _resolve_author(conn, row):
     return int(r[0]), str(r[1] or who)
 
 
-def find_plugin_by_legacy(conn, table, row_id):
-    """按 runtime.legacy_table / legacy_id 反查 plugins.plugin_id。"""
-    cur = conn.execute("SELECT plugin_id, manifest_json FROM plugins WHERE status!='removed'")
+def find_plugin_by_legacy(conn, table, row_id, include_removed=False):
+    """按 runtime.legacy_table / legacy_id 反查 plugins.plugin_id。
+
+    2026-11-29 OCR 审查（high）：默认仍跳过 removed（保持既有调用语义），
+    但 upsert 重建路径须 include_removed=True 才能复活旧行；否则 _unique_name
+    也跳过 removed ⇒ 生成相同 plugin_id ⇒ INSERT 撞 UNIQUE，被 safe 包装吞掉，
+    该能力永久无法在能力中心重新出现。
+    """
+    sql = "SELECT plugin_id, manifest_json FROM plugins"
+    if not include_removed:
+        sql += " WHERE status!='removed'"
+    cur = conn.execute(sql)
     for r in cur.fetchall():
         try:
             rt = (json.loads(r["manifest_json"] or "{}").get("runtime") or {})
@@ -300,7 +309,7 @@ def sync_from_legacy(conn, table, row_id):
     if not kind:
         return False, "不支持的表: %s" % table
     row = conn.execute("SELECT * FROM %s WHERE id=?" % table, (row_id,)).fetchone()
-    pid = find_plugin_by_legacy(conn, table, row_id)
+    pid = find_plugin_by_legacy(conn, table, row_id, include_removed=True)
 
     # 旧表行已删除 → plugins 侧软删，保持两侧一致
     if row is None:

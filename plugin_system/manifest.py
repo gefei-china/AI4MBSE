@@ -119,8 +119,15 @@ def validate_manifest(manifest):
 
     # ── type：skill | mcp | bundle（默认 bundle）──
     ptype = manifest.get("type", "bundle")
-    if ptype not in PLUGIN_TYPES:
+    # 2026-11-29 OCR 审查（high）：ptype 为 list/dict 时，
+    # 下方 `_TYPE_REQUIRED_SLOT.get(ptype)` 抛 unhashable TypeError ⇒
+    # 本应返回可读校验错误的入口直接 500。先做类型收口。
+    if not isinstance(ptype, str):
+        errors.append("type 必须是字符串")
+        ptype = "bundle"
+    elif ptype not in PLUGIN_TYPES:
         errors.append(f"type 必须是 {'/'.join(PLUGIN_TYPES)} 之一")
+        ptype = "bundle"
 
     # ── capabilities：五个槽位至少一项非空；各槽位元素按类型校验 ──
     caps = manifest.get("capabilities")

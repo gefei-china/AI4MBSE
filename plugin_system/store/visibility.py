@@ -96,7 +96,11 @@ def consumable_plugin_ids(conn, user=None, any_user=False) -> set:
             if uid and int(author_id) == int(uid):
                 out.add(pid)                    # ② 自建自持：无需"安装"这一步
     except sqlite3.OperationalError:
-        return set()          # 未跑迁移的老库：降级为空集（调用方按"无判定"处理）
+        # 2026-11-29 OCR 审查（high）：原返回空集，与「真的没有可消费能力」
+        # 同形；consumable_filter 却把它当"全部不可消费"⇒ 老库/部分迁移库
+        # 一次性丢掉所有插件支撑的 legacy 能力（tools/skills/agents/prompts）。
+        # None = 无判定，由调用方 fail-open（只放行有映射的项），与注释承诺一致。
+        return None
     return out
 
 
@@ -136,6 +140,8 @@ def consumable_filter(conn, user=None, any_user=False):
     def _keep(table: str, lid) -> bool:
         pid = mapping.get((table, lid))
         if not pid:
-            return True
+            return True                  # 旧体系原生能力，不归能力中心管
+        if ok is None:
+            return True                  # 2026-11-29：无判定 ⇒ 不误杀（DB 缺列/未迁移）
         return pid in ok
     return _keep

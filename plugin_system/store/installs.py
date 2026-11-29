@@ -154,9 +154,14 @@ def uninstall(conn, plugin_id, user):
         # 2026-09-17 P2-2：重算而非 -1 —— 此前删的是「派生记录」却让计数掉档。
         _sync_install_count(conn, plugin_id)
         conn.commit()
-        # 同步桥：个人卸载不全局切断旧表（其他人/系统级安装仍在用），仅当系统级行也已不存在时收口
-        _sys_left = conn.execute("SELECT 1 FROM plugin_installs WHERE user_id=0 AND plugin_id=?", (plugin_id,)).fetchone()
-        if not _sys_left:
+        # 2026-11-29 OCR 审查（high）：原判据只看 user_id=0 系统行，
+        # 与紧邻注释「其他人/系统级安装仍在用」自相矛盾 —— 公共插件还有别人
+        # 安装+启用时，一个用户卸载就把共享旧表可用性置 off ⇒ 所有人能力消失。
+        # 改为：只要还有任意启用中的安装行（含系统级）就不收口。
+        _any_left = conn.execute(
+            "SELECT 1 FROM plugin_installs WHERE plugin_id=? AND enabled=1 LIMIT 1",
+            (plugin_id,)).fetchone()
+        if not _any_left:
             _sync_legacy_safe(conn, plugin_id, False)
             conn.commit()
         return True, _bind_note(conn, plugin_id)

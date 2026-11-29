@@ -349,9 +349,22 @@ class ToolExecutor:
                 from database import get_db
                 conn = get_db()
                 try:
-                    row = conn.execute(
-                        "SELECT * FROM mcp_servers WHERE status='online' AND tools LIKE ?",
-                        (f"%{name}%",)).fetchone()
+                    # 2026-11-29 OCR 审查（high）：原 `tools LIKE '%name%'` 在原始 JSON
+                    # 文本上做子串匹配 —— `search` 命中 `web_search`、`_` 与 `%` 是
+                    # LIKE 通配符、fetchone 在多命中时任意挑一台服务器。
+                    # 改为解析 JSON 精确比对工具名，并确定性选第一台（按 id 排序）。
+                    import json as _json
+                    _cand = conn.execute(
+                        "SELECT * FROM mcp_servers WHERE status='online' ORDER BY id").fetchall()
+                    row = None
+                    for _r in _cand:
+                        try:
+                            _tools = _json.loads(_r["tools"] or "[]")
+                        except Exception:
+                            continue
+                        if isinstance(_tools, list) and name in _tools:
+                            row = _r
+                            break
                 finally:
                     conn.close()
                 if row:

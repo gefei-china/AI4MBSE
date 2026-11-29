@@ -3316,6 +3316,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（models/llm/workflows/plugin_system 批）3 条确证缺陷的修复门禁（2026-11-29）：本批 118 条意见逐条核实后先闭环 3 条真缺陷，其余保留证据不假装全绿。A plugin_system/store/installs.py 的 critical SQL 注入 —— manifest.runtime.legacy_table 用户可控且 validate_manifest 原样透传 runtime，表名拼进 SELECT 可构造 UNION 子查询绕过『未上架不可安装』闸门，改为白名单只认 legacy_sync.TABLE_KIND 真正支持的 5 张表，并验证合法 legacy 恢复路径不误杀；B services/alert_evaluator.py 的 high SSRF —— notify_url 用户建规则时原样入库、直接 httpx.post，可打环回/私网/169.254.169.254 元数据端点，改为复用 adapters.web_tools.is_allowed_url 纯函数判据（与 web_fetch 同源避免口径漂移），行为化断言环回 URL 在 post 之前就返回 False；C models/studio.py + repositories/agent_repo.py 的 high 字段静默覆盖 —— kb_required 默认 False 会让任何未感知该字段的 PUT 把既有 true 写成 0、静默关掉知识库检索（与 hil_level/intent_keywords 同类事故），改为模型默认 None=不更新、仓储层 None 不进 diff、新建路由归一 False。判据 21 条全部行为化（内存库直调 + monkeypatch 拦截 + 真模型实例化），含 4 条变异自证证明旧写法确实判红；修正过程中 3 条 FAIL 均为夹具自身错误（executescript 两参 / 审计表列不全 / 源文件变量被覆盖致变异打空），非产品缺陷。实测 21/21。"
+  },
+  {
+   "script": "verify_scan_next_batch_high_fixes.py",
+   "tier": "pr",
+   "timeout": 300,
+   "reason": "ocr scan（models/llm/workflows/plugin_system 批）第二批 14 条 high 的修复门禁（2026-11-29）：llm 组 9 条 —— registry 的 except TypeError 包住整个构造吞掉构造体内部真错误（改按 inspect.signature 判签名，含 object.__init__ 特判）；last=None 首轮墙钟 break ⇒ raise None（改真实异常初值）；流式失败只记 used_mock 不记 call_failed ⇒ 已计费 token 被 usage_of 过滤掉（改与流式对称）；fallback 探针槽 allow 后流式不结算 ⇒ 永久『探针在飞』拒绝（去 not stream 守卫）；熔断探针无超时一次未结算永久锁死（加 probe_at + probe_timeout_sec）；迟到 completion 改 OPEN 状态（加 probe_gen 代次校验，代次经 status() 暴露，reason 保持原值以兼容既有精确相等断言）；thinking 高档扩张绕过 max_tokens ceiling ⇒ 400 错误（扩张后重新受 _ceil/cw 约束）；probe 的 required=False fail 被当致命 ⇒ 纯 chat 模型误报不可用（required 参与聚合，optional fail 降 warn）；probe 解析异常冒泡 500（宽异常兜底）。plugin_system/workflows 组 5 条 —— allowed_tools 键名/类型错致白名单恒空；JSON-RPC error 误报成功；manifest 的 ptype 为 list/dict 时 unhashable TypeError；依赖 DELETE+N INSERT 无事务（加 SAVEPOINT）；update_plugin 不校验 name 冲突可 rename 撞名；软删能力无法复活（find_plugin_by_legacy 加 include_removed）；一个用户卸载切断共享旧表影响所有人（改判任意启用安装行）；visibility 无判定与空集同形误杀全部插件能力（改 None=fail-open）；MCP 工具名 LIKE 子串匹配串错服务器（改 JSON 精确匹配）；planner 的 .format 二次解析用户文本抛 KeyError（改直接内联，还原 JSON 示例单花括号）。判据 38 条行为化（真函数直调 + 假时钟 + 内存库），含 5 条变异自证；修正中 4 次 FAIL 逐个证伪：2 条产品回归（registry 签名判定漏无默认值形态、record_* 改 .get 致 CLOSED 态永不熔断）已修，2 条夹具过时已修。实测 38/38。"
   }
  ]
 }

@@ -350,6 +350,12 @@ def probe(cfg: dict, deep: bool = True) -> dict:
     except UnicodeEncodeError:
         return {"ok": False, "level": "fail", "checks": [],
                 "error": "配置含非 ASCII 字符（中文等）：请检查 Base URL / API Key / 模型名"}
+    # 2026-11-29 OCR 审查（high）：原只捕 UnicodeEncodeError，
+    # 任一检查点的 r.json()/float() 无保护解析异常（非 JSON 响应、嵌入维度非数字）
+    # 会冒泡成 500，用户看到的是「探测接口崩了」而非结构化的 fail 检查项。
+    except Exception as e:
+        return {"ok": False, "level": "fail", "checks": [],
+                "error": "探测过程异常：%s: %s" % (type(e).__name__, str(e)[:200])}
 
 
 def _run(client, cfg: dict, model: str, mtype: str, deep: bool) -> dict:
@@ -378,8 +384,13 @@ def _run(client, cfg: dict, model: str, mtype: str, deep: bool) -> dict:
             checks.append(_check_model_name(checks[0]["level"] == "pass",
                                             checks[0].get("returned_model") or "", model))
 
-    fails = [c for c in checks if c["level"] == "fail"]
-    warns = [c for c in checks if c["level"] == "warn"]
+    # 2026-11-29 OCR 审查（high）：原判据把任何 fail 都当致命，
+    # 完全无视 _mk(required=False) 的声明 —— 纯 chat 模型不支持 vision、
+    # optional tool-calling 会被误报「不可用」，与模块契约相反。
+    # 语义：required 项 fail ⇒ 整体 fail；optional 项 fail ⇒ 降为 warn。
+    fails = [c for c in checks if c["level"] == "fail" and c.get("required", True)]
+    warns = [c for c in checks if c["level"] == "warn" or
+             (c["level"] == "fail" and not c.get("required", True))]
     ok = not fails
     level = "fail" if fails else ("warn" if warns else "pass")
     return {

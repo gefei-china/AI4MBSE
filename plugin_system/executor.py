@@ -102,7 +102,15 @@ def run_skill(plugin, args=None):
         "plugin_id": plugin_id,
         "name": parsed.get("frontmatter", {}).get("name") or plugin.get("name"),
         "description": parsed.get("frontmatter", {}).get("description", ""),
-        "allowed_tools": (parsed.get("frontmatter", {}).get("allowed-tools") or "").split(),
+        # 2026-11-29 OCR 审查（high）：skills.parser.parse_frontmatter 把
+        # `allowed-tools`/`allowed_tools` 统一归一为 `allowed_tools`，且值是 list。
+        # 原代码读连字符键得到 None ⇒ 恒空列表（若键对了 .split() 还会 AttributeError），
+        # 工具白名单限制被静默关掉。
+        "allowed_tools": (lambda v: (
+            [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list)
+            else str(v or "").split()
+        ))(parsed.get("frontmatter", {}).get("allowed_tools") or
+           parsed.get("frontmatter", {}).get("allowed-tools") or ""),
         "instructions": parsed.get("body", "")[:6000],
         "args_received": args,
         "latency_ms": r["latency_ms"],
@@ -165,7 +173,15 @@ def run_mcp(plugin, tool, params=None):
         "    if tools and tool not in tools:\n"
         "        fail('工具 %s 不在 MCP 服务器工具列表: %s' % (tool, tools), tools=tools)\n"
         "    call = post({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': tool, 'arguments': params}}, to=15)\n"
+        "    # 2026-11-29 OCR 审查（high）：JSON-RPC 错误响应（有 error、无 result）\n"
+        "    # 此前被 `call.get('result', call)` 包装成 ok=True 上报，MCP 工具失败\n"
+        "    # 在调用方与审计里都显示为成功。error / result.isError 一律走 fail。\n"
+        "    if not isinstance(call, dict) or 'error' in call:\n"
+        "        fail('MCP JSON-RPC error: %s' % json.dumps(call.get('error') if isinstance(call, dict) else call,\n"
+        "                                                   ensure_ascii=False)[:500], tools=tools)\n"
         "    res = call.get('result', call)\n"
+        "    if isinstance(res, dict) and res.get('isError'):\n"
+        "        fail('MCP 工具返回 isError: %s' % json.dumps(res, ensure_ascii=False)[:500], tools=tools)\n"
         "    print(json.dumps({'ok': True, 'result': res, 'tools': tools, 'latency_ms': int((time.time()-t0)*1000), 'degraded': False}, ensure_ascii=False)); sys.exit(0)\n"
         "except urllib.error.HTTPError as e:\n"
         "    fail('HTTP %s: %s' % (e.code, e.read().decode('utf-8','replace')[:500]))\n"

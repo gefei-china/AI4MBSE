@@ -34,12 +34,14 @@ __all__ = ["CircuitBreaker", "get_breaker", "breaker_status", "reset_all"]
 class _State:
     """单个 provider 的熔断状态（实例内持有，不跨进程共享）。"""
 
-    __slots__ = ("fail_count", "opened_at", "probe_inflight")
+    __slots__ = ("fail_count", "opened_at", "probe_inflight", "probe_at", "probe_gen")
 
     def __init__(self):
         self.fail_count = 0
         self.opened_at = 0.0
         self.probe_inflight = False
+        self.probe_at = 0.0          # 探针发出时刻（超时自动解锁，防永久锁死）
+        self.probe_gen = 0           # 探针代次（迟到的 completion 不得改当前 OPEN 状态）
 
 
 class CircuitBreaker:
@@ -59,11 +61,15 @@ class CircuitBreaker:
     """
 
     def __init__(self, name: str, fail_threshold: int = 5, reset_sec: float = 60.0,
-                 min_reset_sec: float = 1.0):
+                 min_reset_sec: float = 1.0, probe_timeout_sec: float = 120.0):
         self.name = name
         self.fail_threshold = max(1, int(fail_threshold or 1))
         self.reset_sec = max(float(min_reset_sec), float(reset_sec or 1.0))
         self._min_reset_sec = float(min_reset_sec)
+        # 2026-11-29 OCR 审查（high）：探针槽此前无超时，probe_inflight 只由
+        # record_* 清理；调用方在 allow() 与 record_* 之间抛异常/进程被杀 ⇒ 永久拒绝。
+        # 超时后自动解锁并重开一个探针代次。
+        self.probe_timeout_sec = max(float(min_reset_sec), float(probe_timeout_sec or 120.0))
         self._lock = threading.Lock()
         self._states = {}          # provider_key -> _State
         self._tripped = {}         # provider_key -> 最近一次熔断原因（供 UI/日志）
@@ -109,6 +115,9 @@ class CircuitBreaker:
                     "remaining_sec": max(0.0, round(self.reset_sec - (now - st.opened_at), 1))
                     if st.opened_at else 0.0,
                     "last_reason": self._tripped.get(k, ""),
+                    # 2026-11-29：探针代次（供调用方结算时回传，防迟到 completion 改状态）
+                    "probe_gen": st.probe_gen,
+                    "probe_inflight": st.probe_inflight,
                 }
             return out
 
@@ -129,9 +138,16 @@ class CircuitBreaker:
             if st is None or not st.opened_at:
                 return True, ""
             if (now - st.opened_at) >= self.reset_sec:
-                #封锁期已过 → HALF_OPEN，放**一个**探针
+                # 封锁期已过 → HALF_OPEN，放**一个**探针。
+                # 2026-11-29：探针超时自动解锁（原实现无超时 ⇒ 一次未结算永久锁死）。
+                if st.probe_inflight and (now - st.probe_at) >= self.probe_timeout_sec:
+                    st.probe_inflight = False
                 if not st.probe_inflight:
                     st.probe_inflight = True
+                    st.probe_at = now
+                    st.probe_gen += 1
+                    # reason 保持 "half_open_probe" 原值 —— 既有门禁与调用方按精确相等断言，
+                    # 代次改从 status()["probe_gen"] 读取，不塞进字符串造成隐式契约。
                     return True, "half_open_probe"
                 return False, ("熔断半开试探中（已有探针在飞），本次请求不再打下游"
                                f"（provider={key}）")
@@ -139,10 +155,20 @@ class CircuitBreaker:
             return False, (f"LLM 熔断中：provider={key} 连续失败已被熔断，"
                            f"约 {remain:.0f}s 后试探恢复（本次调用未打下游）")
 
-    def record_success(self, key: str) -> None:
-        """成功 ⇒ 清零失败计数；若刚从 HALF_OPEN 恢复则关闭熔断。"""
+    def record_success(self, key: str, probe_gen: int = 0) -> None:
+        """成功 ⇒ 清零失败计数；若刚从 HALF_OPEN 恢复则关闭熔断。
+
+        `probe_gen` 由 status()["probe_gen"] 提供（不在 allow() 的 reason 里塞，
+        避免破坏既有精确相等断言）：传入时只有与当前代次一致才结算，
+        避免熔断前的在途请求迟到成功后立即闭合新熔断。
+        """
         with self._lock:
+            # 注意：这里必须用 _state()（会建条目）—— CLOSED 态失败要累积计数，
+            # 用 .get() 会让连续失败恒不触发 OPEN（曾踩过此回归）。
             st = self._state(key)
+            # 2026-11-29 OCR 审查（high）：迟到的 completion 不得改当前状态。
+            if probe_gen and probe_gen != st.probe_gen:
+                return
             was_open = bool(st.opened_at)
             st.fail_count = 0
             st.probe_inflight = False
@@ -150,10 +176,16 @@ class CircuitBreaker:
                 st.opened_at = 0.0
                 self._tripped.pop(key, None)
 
-    def record_failure(self, key: str, reason: str = "") -> None:
-        """失败 ⇒ 累加计数；达阈值则 OPEN。"""
+    def record_failure(self, key: str, reason: str = "", probe_gen: int = 0) -> None:
+        """失败 ⇒ 累加计数；达阈值则 OPEN。
+
+        `probe_gen` 语义同 record_success：不匹配则忽略（迟到的旧请求失败
+        不得重新计时、延长别人的封锁）。
+        """
         with self._lock:
-            st = self._state(key)
+            st = self._state(key)  # 必须建条目：CLOSED 态失败要累积（同上）
+            if probe_gen and probe_gen != st.probe_gen:
+                return
             st.probe_inflight = False
             st.fail_count += 1
             if st.opened_at:

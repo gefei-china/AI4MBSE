@@ -957,30 +957,35 @@ class FlowPlannerMixin:
 
         # 1) LLM 计划生成
         plan = []
-        # 注意：JSON 示例花括号须转义（{{ }}），否则被下方 .format(n=...) 当作占位符 → KeyError
+        # 2026-11-29：下方不再调用 .format(n=...)，JSON 示例花括号改回单花括号
+        # （此前为 format 二次解析转义成 {{ }}，去掉 format 后若保留会输出双花括号）。
         # ★ P4 replanning（2026-10-21）：每个任务标注 `config.required` —— 该任务
         #   产出是否为**达成目标所必需**。这是 early_stop（提前收敛）的唯一判据来源：
         #   required 全 done 且零 failed ⇒ 可放弃剩余非必需任务提前收尾。
         #   ⚠️ 不标注就没有判据 —— early_stop 对无标注图恒不动作（保守：不猜目标边界）。
         prompt = (
             "你是任务规划器。把目标分解为可并行/串行执行的子任务清单，只输出 JSON：\n"
-            '{{"tasks": [{{"key": "t1", "title": "子任务描述", "agent": "Agent 名",'
+            '{"tasks": [{"key": "t1", "title": "子任务描述", "agent": "Agent 名",'
             ' "deps": ["前置任务key列表，无则[]"], "task_type": "agent",'
             ' "context": "子任务必需上下文(精简事实，不复制用户全文，可空)",'
             ' "expected_output": "完成标准/期望输出格式(必填：写清**可核查**的验收判据，如「validate 返回 n_hard=0」或「输出包含 5 个用例视图」)",'
-            ' "config": {{"required": true}},'
+            ' "config": {"required": true},'
             ' "tools": ["允许的工具白名单(可空，空=继承该 Agent 默认绑定)"],'
-            ' "skills": ["指定技能(可空)"]}}]}}\n'
+            ' "skills": ["指定技能(可空)"]}]}\n'
             f"可用 Agent 池：{pool_txt}\n"
             "task_type 可选 agent（走 Agent 完整管线）或 react（多步思考-工具求解）或 llm（纯生成）。\n"
             f"{skill_pool_txt}"
-            "要求：任务数 1~{n} 个；每个任务只交付一个明确成果；有依赖关系的用 deps 表达；"
+            # 2026-11-29 OCR 审查（high）：原在此处拼 f-string 后对整个串调用
+            # `.format(n=max_tasks)`，而 goal/pool_txt/skill_pool_txt 含用户文本和
+            # `{placeholder}`（本模块正是优化提示词模板的）⇒ 二次解析抛 KeyError，
+            # 且不在 try 内 ⇒ 整个规划调用崩溃。改为直接内联 n，不再二次解析。
+            f"要求：任务数 1~{max_tasks} 个；每个任务只交付一个明确成果；有依赖关系的用 deps 表达；"
             "context 只写该任务必需的事实与输入引用（上下文隔离，避免膨胀）；"
             "**每个任务都要写 expected_output**（下游据此把完成标准注入子任务，缺失即失去验收依据）；"
             "config.required 标注该任务产出是否为达成目标所必需（true=必需，false=可选/增强）；"
             "不要输出其他文字。\n"
             f"目标：{goal}"
-        ).format(n=max_tasks)
+        )
         # ★ 2026-11-19：把「本轮要不要写入平台」明说给规划器（判定见 core/write_scope）。
         #   为什么仍要说一遍（既然池里已剔除）：模型可能凭常识补一个写类 Agent 名字，
         #   而任务标题里的「增量验证/写入」措辞会一路透传到子任务提示词。

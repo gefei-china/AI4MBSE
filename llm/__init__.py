@@ -876,7 +876,10 @@ class LLMClient:
         _per_try = float(_cfg.get("llm", "http_timeout_s", 180) or 180)
         if stream:
             times = 0
-        last = None
+        # 2026-11-29 OCR 审查（high）：原 `last = None`，若首轮就在墙钟/预算闸 break，
+        # 循环体从未赋值 ⇒ `raise None` 抛 TypeError，掩盖真实的中止原因。
+        # 用一个真实异常兜底，保留"墙钟不足"的语义。
+        last = LLMUnavailableError("LLM 调用在首次尝试前被中止（墙钟/预算不足）")
         for attempt in range(times + 1):
             # ★★ 2026-10-30（P0 缺口②·重试放大）：**每轮重试前先看墙钟还剩多少**。
             #   为什么必须有这一条（本机实测 conv 9774）：
@@ -1051,11 +1054,15 @@ class LLMClient:
             resp, n = self._chat_with_retry(
                 fimpl, messages, impl_kw, stream, tools, thinking,
                 fb.get("name", "-"), fb.get("model_name", "-"))
-            if _fbr and not stream:
+            # 2026-11-29 OCR 审查（high）：原 `not stream` 守卫让流式路径的探针槽
+            # 只预留不结算 —— HALF_OPEN 下 allow() 置 probe_inflight=True 后，
+            # record_* 从不调用 ⇒ fallback provider 永久「探针在飞」被拒。
+            # allow() 对 CLOSED 态无副作用，此处无条件结算在两种态下都正确。
+            if _fbr:
                 _fbr.record_success(_fkey)
             return resp, n, fb
         except Exception:
-            if _fbr and not stream:
+            if _fbr:
                 try:
                     _fbr.record_failure(_fkey, "fallback provider 调用失败")
                 except Exception:
@@ -1200,11 +1207,16 @@ class LLMClient:
             #
             # ⚠️ 此处在生成器内：raise 会终止迭代，
             #    所以必须先落库 usage（P0-a：已累积的 token 是**真实计费**的）。
+            # 2026-11-29 OCR 审查（high）：流式失败此前只记 used_mock=True，
+            # 与非流式路径不对称 —— 用户什么都没拿到却被标成「Mock 产出」，
+            # 且 usage_of 过滤 used_mock=0 会把已计费的部分 token 排除在预算外。
+            # 改为 call_failed=True + failure=e，used_mock 保持 False。
             self.stats["mock"] += 1
             self.stats["last_used_mock"] = True
             try:
-                self._record_usage(provider, self._stream_resp(_usage, _finish, _chars), True, intent,
-                                   int((time.time() - t0) * 1000))
+                self._record_usage(provider, self._stream_resp(_usage, _finish, _chars), False, intent,
+                                   int((time.time() - t0) * 1000),
+                                   call_failed=True, failure=e)
             except Exception:
                 pass
             try:

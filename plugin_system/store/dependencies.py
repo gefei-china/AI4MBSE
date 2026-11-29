@@ -37,19 +37,33 @@ def _sync_legacy_safe(conn, plugin_id: str, available: bool):
 def sync_dependencies(conn, plugin_id: str, manifest: dict) -> int:
     """按 manifest 重建该插件的依赖边（先删后插，幂等）。返回写入行数。"""
     rows = parse_dependencies(manifest)
-    conn.execute("DELETE FROM plugin_dependencies WHERE consumer_id=?", (plugin_id,))
-    for r in rows:
-        resolved = 0
-        if r["provider_id"]:
-            hit = conn.execute(
-                "SELECT 1 FROM plugins WHERE plugin_id=? AND status!='removed'",
-                (r["provider_id"],)).fetchone()
-            resolved = 1 if hit else 0
-        conn.execute(
-            """INSERT OR REPLACE INTO plugin_dependencies
-               (consumer_id, provider_id, provider_ref, kind, required, resolved)
-               VALUES (?,?,?,?,?,?)""",
-            (plugin_id, r["provider_id"], r["provider_ref"], r["kind"], r["required"], resolved))
+    # 2026-11-29 OCR 审查（high）：DELETE + N INSERT 原无事务，中途异常留下
+    # 半重建状态，后续任意写操作 commit 时会把半状态固化。改为整段原子 +
+    # 失败回滚。用保存点而非直接 BEGIN，兼容调用方已开事务的场景。
+    _sp = "ocr_dep_sync_%d" % id(conn)
+    conn.execute("SAVEPOINT " + _sp)
+    try:
+        conn.execute("DELETE FROM plugin_dependencies WHERE consumer_id=?", (plugin_id,))
+        for r in rows:
+            resolved = 0
+            if r["provider_id"]:
+                hit = conn.execute(
+                    "SELECT 1 FROM plugins WHERE plugin_id=? AND status!='removed'",
+                    (r["provider_id"],)).fetchone()
+                resolved = 1 if hit else 0
+            conn.execute(
+                """INSERT OR REPLACE INTO plugin_dependencies
+                   (consumer_id, provider_id, provider_ref, kind, required, resolved)
+                   VALUES (?,?,?,?,?,?)""",
+                (plugin_id, r["provider_id"], r["provider_ref"], r["kind"], r["required"], resolved))
+        conn.execute("RELEASE SAVEPOINT " + _sp)
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT " + _sp)
+            conn.execute("RELEASE SAVEPOINT " + _sp)
+        except Exception:
+            pass
+        raise
     conn.commit()
     return len(rows)
 

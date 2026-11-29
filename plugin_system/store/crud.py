@@ -28,11 +28,14 @@ def create_plugin(conn, normalized, user, scope="personal", status="draft"):
     plugin_id = normalized["id"]
     if get_plugin(conn, plugin_id, include_removed=True):
         return False, None, f"插件 id 已存在: {plugin_id}"
-    # 同一作者下 name 唯一（个人空间隔离，不得覆盖公共插件同名）
+    # 2026-11-29 OCR 审查（high）：原注释称「同一作者下 name 唯一（个人空间隔离）」，
+    # 但实现一直是**全局唯一** —— get_plugin_by_name() 亦按 name 取首行、DB 无 UNIQUE。
+    # 判据与注释打架时应以既有实现为准：改成按作者唯一会让按名查找产生歧义，
+    # 属真回归。故修正注释与错误文案，使其与真实口径一致（全局唯一）。
     exist = conn.execute(
         "SELECT id FROM plugins WHERE name=? AND status!='removed'", (normalized["name"],)).fetchone()
     if exist:
-        return False, None, f"插件 name 已被占用: {normalized['name']}（个人空间内唯一）"
+        return False, None, f"插件 name 已被占用: {normalized['name']}（全平台唯一）"
     author_name = (user or {}).get("display_name") or (user or {}).get("username") or "未登录"
     author_id = (user or {}).get("id") or 0
     _ensure_plugin_dir(plugin_id)
@@ -89,6 +92,17 @@ def update_plugin(conn, plugin_id, normalized, user):
     if p["scope"] == "public" and not is_market_admin(user):
         return False, ("已上架市场的能力内容修改需市场管理员操作（避免绕过审核向全市场推新版）；"
                        "请联系管理员撤回上架后修改，再重新申请上架审核")
+    # 2026-11-29 OCR 审查（high）：create_plugin 有 name 唯一校验，update 却无 ——
+    # 用户可建临时插件再改名撞上既有（含公共市场）插件，plugins.name 无 DB UNIQUE，
+    # get_plugin_by_name() 取首行 ⇒ 永久歧义。用与 create 相同的全局口径补齐，
+    # 但排除自身（否则自己改名成自己的当前名会被误判冲突）。
+    new_name = normalized.get("name")
+    if new_name and new_name != p["name"]:
+        clash = conn.execute(
+            "SELECT plugin_id FROM plugins WHERE name=? AND status!='removed' AND plugin_id<>?",
+            (new_name, plugin_id)).fetchone()
+        if clash:
+            return False, f"插件 name 已被占用: {new_name}"
     old_v = p["current_version"]
     new_v = normalized["version"]
     # 版本只能增（同版本原地更新不产生新版本记录；版本号变更需 semver 更大或全新）
