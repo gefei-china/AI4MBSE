@@ -317,8 +317,16 @@ class SessionMixin:
         字典序仅兜底 —— 与意图确认卡同口径（此前是字典序前 5，换输入不换清单）。
         """
         known = [k for k in self.router._db_intents.keys() if k != "chat"]
-        _ranking = [(_r.get("intent", "") if isinstance(_r, dict) else str(_r[0]))
-                    for _r in (getattr(self.router, "_last_sem_ranking", None) or [])]
+        # 2026-11-29 OCR 审查（medium）：ranking 元素形态有三（dict/ tuple/ str），
+        # 非 dict 时 str(_r[0]) 对字符串取首字符 ⇒ 排序候选变单字母垃圾。统一归一。
+        _ranking = []
+        for _r in (getattr(self.router, "_last_sem_ranking", None) or []):
+            if isinstance(_r, dict):
+                _ranking.append(str(_r.get("intent") or ""))
+            elif isinstance(_r, (tuple, list)) and _r:
+                _ranking.append(str(_r[0]))
+            else:
+                _ranking.append(str(_r))
         _out, _seen = [], set()
         for _n in list(_ranking) + known:
             if _n and _n != current and _n != "chat" and _n not in _seen:
@@ -805,6 +813,9 @@ class SessionMixin:
             _card = {"questions": questions}
             if isinstance(card_data, dict):
                 _card.update(card_data)
+            # 2026-11-29 OCR 审查（medium）：update 在权威键之后，调用方 card_data
+            # 若携带同名键会覆盖权威值。update 后重新钉住权威键。
+            _card["questions"] = questions
             _content = str(content or "").strip() or "需要您确认建模信息后继续"
             with db_conn() as _cc:
                 _cc.execute(

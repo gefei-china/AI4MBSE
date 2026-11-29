@@ -117,8 +117,24 @@ def save(conn, run_id: int, *, conversation_id: int = 0, phase: str = PHASE_PLAN
     if not run_id:
         return False
     try:
-        _pj = json.dumps(plan or [], ensure_ascii=False)[:60000]
-        _prj = json.dumps(params or {}, ensure_ascii=False)[:20000]
+        # 2026-11-29 OCR 审查（medium）：原在 json.dumps 之后按字符切片，
+        # 超限产物是半截 JSON ⇒ resume 解析直接失败。改为按预算截断输入条目，
+        # 保证序列化产物始终是合法 JSON。
+        def _budget_cut(obj, budget, item_key="items"):
+            _s = json.dumps(obj or [], ensure_ascii=False)
+            if len(_s) <= budget:
+                return _s
+            if isinstance(obj, list):
+                _kept = []
+                for it in obj:
+                    _cand = obj[:len(_kept) + 1]
+                    if len(json.dumps(_cand, ensure_ascii=False)) > budget:
+                        break
+                    _kept = _cand
+                return json.dumps(_kept, ensure_ascii=False)
+            return json.dumps(obj or {}, ensure_ascii=False)[:budget]
+        _pj = _budget_cut(plan or [], 60000)
+        _prj = _budget_cut(params or {}, 20000)
         conn.execute(
             "INSERT INTO orch_checkpoints (run_id, conversation_id, phase, user_input, intent, "
             "  branch, provider_id, skill_name, team, plan_json, params_json) "
@@ -190,9 +206,11 @@ def mark_interrupted(conn, run_ids) -> int:
     try:
         q = ("UPDATE orch_checkpoints SET phase=? "
              "WHERE run_id IN (%s) AND phase NOT IN ('done','failed')" % ",".join("?" * len(ids)))
-        conn.execute(q, tuple([PHASE_INTERRUPTED]) + tuple(ids))
+        cur = conn.execute(q, tuple([PHASE_INTERRUPTED]) + tuple(ids))
         conn.commit()
-        return len(ids)
+        # 2026-11-29 OCR 审查（medium）：返回实际更新行数（原返回 len(ids)，
+        # 把"尝试数"当"成功数"，上游误以为全部打断成功）。
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     except Exception:
         return 0
 
@@ -561,6 +579,13 @@ def resumable(conn, conversation_id: int = 0, limit: int = 10,
             args.append(int(conversation_id))
         q += " ORDER BY updated_at DESC LIMIT ?"
         args.append(int(limit or 10))
+        # 2026-11-29 OCR 审查（medium）：用户中断的批次被 SQL LIMIT 占满名额时，
+        # 自动重投守护在 Python 侧过滤后什么都看不到 ⇒ 真正可自愈的批次被饿死。
+        # 在 SQL 侧同步排除（include_interrupted=True 时不受影响）。
+        if not include_interrupted:
+            q = q.replace(" ORDER BY updated_at DESC LIMIT ?",
+                          " AND phase<>? ORDER BY updated_at DESC LIMIT ?")
+            args.insert(-1, PHASE_INTERRUPTED)
         rows = [dict(r) for r in conn.execute(q, tuple(args)).fetchall()]
     except Exception:
         return []

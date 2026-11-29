@@ -87,6 +87,12 @@ class AgentPipeline(SessionMixin, AutoPilotMixin, SkillMixin, OrchestrMixin, Mem
                         kws = json.loads(r["intent_keywords"] or "[]")
                     except Exception:
                         kws = []
+                    # 2026-11-29 OCR 审查（medium）：历史库曾把 intent_keywords
+                    # 落成字符串 "null"/JSON 对象 ⇒ join(str) 产字符、register
+                    # 收到非 list。类型归一后再用。
+                    if not isinstance(kws, list):
+                        kws = []
+                    kws = [str(k) for k in kws if str(k).strip()]
                     self.router.register_keywords(r["name"], kws)
                     # 缺口-1：语义索引文本 = 展示名 + 描述 + 关键词（语义兜底路由用）
                     sem_idx.append({
@@ -109,5 +115,10 @@ class AgentPipeline(SessionMixin, AutoPilotMixin, SkillMixin, OrchestrMixin, Mem
                 self.router.set_semantic_index(sem_idx)
             finally:
                 conn.close()
-        except Exception:
-            pass  # DB 不可用时降级内置 DEFINITIONS
+        except Exception as e:
+            # 2026-11-29 OCR 审查（medium）：整块加载失败静默降级无可观测，
+            # 症状是"路由全走内置兜底"却无人知道 DB 侧断了。降级保留，加留痕。
+            import logging as _lg
+            _lg.getLogger("mbse.pipeline").warning(
+                "意图路由 DB 加载失败，降级内置 DEFINITIONS：%s: %s",
+                type(e).__name__, str(e)[:150])

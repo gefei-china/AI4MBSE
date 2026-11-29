@@ -92,7 +92,10 @@ HARD_CAP_PER_TOOL = 30
 #: 完全相同的判定阈值（用于抓"抄同一份结果"的真重复，属补充判据）
 DUP_SIM = 0.95
 
-_NOISE_TS = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?")
+# 2026-11-29 OCR 审查（medium）：原把**所有** YYYY-MM-DD 都当噪声剥掉，
+# 连业务数据里的截止日期/文件日期也一并吞掉 ⇒ 两个只差日期的不同结果被判成
+# 相同指纹、短路回喂旧结果。只剥"带时间成分"的完整时间戳（这才是易变噪声）。
+_NOISE_TS = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?")
 _NOISE_WS = re.compile(r"\s+")
 
 
@@ -136,7 +139,12 @@ def result_text_of(tool_result) -> str:
             v = tool_result.get("content")
     else:
         v = tool_result
-    return str(v or "")
+    # 2026-11-29 OCR 审查（medium）：原 `str(v or "")` 把合法 falsy 载荷
+    # （result=0 / False / 空列表）与"没有正文"混为一谈 ⇒ 两个不同结果
+    # 被指纹判成相同、触发短路回喂旧结果。只对 None 降级为空串。
+    if v is None:
+        v = ""
+    return str(v)
 
 
 class ProgressTracker:

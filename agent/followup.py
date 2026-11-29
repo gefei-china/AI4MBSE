@@ -77,7 +77,9 @@ def push(conv_id: int, text: str) -> bool:
                 victim = min(_QUEUES, key=lambda k: _QUEUES[k][-1][0] if _QUEUES[k] else 0)
                 _QUEUES.pop(victim, None)
             except Exception:
-                _QUEUES.clear()
+                # 2026-11-29 OCR 审查（medium）：原兜底 _QUEUES.clear() 把**所有**
+                # 会话的待续问题一起丢掉。兜底只弹当前会话一个键，其余保留。
+                _QUEUES.pop(cid, None)
         q = _QUEUES.setdefault(cid, [])
         q.append((t, s))
         while len(q) > MAX_QUEUE_LEN:

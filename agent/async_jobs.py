@@ -339,7 +339,10 @@ def resume_jobs(pipe, conversation_id: int, max_reads: int = 40,
                 _why = str(_d.get("code") or _d.get("error") or "")[:80]
             except Exception:
                 _why = ""
-            _why = _why or _raw[:80]
+            # 2026-11-29 OCR 审查（medium）：原 `_why = _why or _raw[:80]` 让
+            # 任何非 JSON 正常正文也满足 `_why` 非空 ⇒ 无 status 的任务恒判
+            # EXPIRED（可能仍在跑）。_why 只认结构化错误码；正文为空且 not ok
+            # 才走终态（保留保守兜底）。
             if (not st.get("ok")) or _why:
                 _with_conn(lambda c2: update_status(
                     c2, tid, EXPIRED, poll=False,

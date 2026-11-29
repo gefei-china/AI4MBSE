@@ -280,7 +280,9 @@ from core.domain.text_normalize import close_open_fences  # noqa: F401  (P1 收�
 
 #: 「结论型」二级标题（一份正常回复只会有一个）
 _CONCL_HEAD_RE = re.compile(
-    r"^##[ \t]*(?:结论|总体结论|总结|小结|综上|结论先行|最终结论)", re.M)
+    # 2026-11-29 OCR 审查（medium）：交替项必须按长度降序 —— "结论先行"排在
+    # "结论"之后会被前缀抢先命中，剥离后残留 "先行"。三处同改保持一致。
+    r"^##[ \t]*(?:总体结论|结论先行|最终结论|结论|总结|小结|综上)", re.M)
 #: `##` 级标题行（切段边界；不含 `#` / `###`）
 _H2_RE = re.compile(r"^##[ \t]", re.M)
 
@@ -313,7 +315,7 @@ def collapse_restated_sections(text: str):
         best = max(range(len(secs)), key=lambda i: len(secs[i]["text"]))
 
         def _lead(t):
-            return re.sub(r"^##[ \t]*(?:结论|总体结论|总结|小结|综上|结论先行|最终结论)"
+            return re.sub(r"^##[ \t]*(?:总体结论|结论先行|最终结论|结论|总结|小结|综上)"
                           r"[：: \t]*", "", t).strip()
 
         drop = set()

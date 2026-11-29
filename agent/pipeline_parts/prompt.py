@@ -325,7 +325,13 @@ class PromptMixin:
         except Exception:
             return ""
         if len(body) > 4000:                      # 防御：异常大 schema 会挤掉语法权威段
-            body = body[:4000] + "\n…（schema 过长已截断）"
+            # 2026-11-29 OCR 审查（medium）：按字节硬切会产生半截 JSON（截断在
+            # 对象/字符串中间）⇒ 模型读到坏契约。回退到最后一个完整行再截。
+            _cut = body[:4000]
+            _nl = _cut.rfind("\n")
+            if _nl > 2000:
+                _cut = _cut[:_nl]
+            body = _cut + "\n…（schema 过长已截断）"
         return (
             "## 输出契约（OUTPUT CONTRACT · 必须遵守）\n"
             "最终答复由**两部分**组成，顺序不可颠倒：\n"

@@ -821,12 +821,21 @@ class HistoryMixin:
                     text = "\n".join(p.text for p in d.paragraphs[:300])
                 elif ext == ".xlsx":
                     import openpyxl
+                    # 2026-11-29 OCR 审查（medium）：read_only 模式的 workbook
+                    # 持有底层文件句柄，异常时不 wb.close() 会泄漏句柄
+                    #（Windows 上后续删除/覆盖该附件会报占用）。
                     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-                    rows = []
-                    for ws in wb.worksheets[:3]:
-                        for row in ws.iter_rows(max_row=50, values_only=True):
-                            rows.append(" | ".join(str(c) for c in row if c is not None))
-                    text = "\n".join(rows)
+                    try:
+                        rows = []
+                        for ws in wb.worksheets[:3]:
+                            for row in ws.iter_rows(max_row=50, values_only=True):
+                                rows.append(" | ".join(str(c) for c in row if c is not None))
+                        text = "\n".join(rows)
+                    finally:
+                        try:
+                            wb.close()
+                        except Exception:
+                            pass
             except Exception:
                 skipped.append(fname)
                 continue

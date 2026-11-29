@@ -117,6 +117,11 @@ def validate_transition(item: TodoItem, to_status: str) -> str:
         # 未知状态 ⇒ 静默忽略会变成"我写错了但系统没反应"，必须响。
         raise TransitionError(f"未知待办状态：{to_status!r}（合法：{', '.join(TODO_STATUSES)}）")
     if item.status == to_status:
+        # 2026-11-29 OCR 审查（medium）：幂等返回前仍需守住 completed 的前置条件
+        # —— 已在 completed 但 verify_result 为空的 item 再迁移到 completed
+        # 会跳过下方"验收回执必须非空"的闸门（脏数据被幂等放行）。
+        if to_status == "completed" and not (item.verify_result or "").strip():
+            return "completed 状态要求验收回执非空（幂等迁移同闸）"
         return ""                                   # 幂等：同态迁移不算错
     if to_status not in _TRANSITIONS.get(item.status, set()):
         return f"不允许的状态迁移：{item.status} → {to_status}"

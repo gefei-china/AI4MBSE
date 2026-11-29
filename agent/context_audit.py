@@ -58,8 +58,12 @@ import json
 import threading
 
 # 进程内聚合缓冲：一次装配可能产出 22 行，直接逐行 INSERT 太碎 ⇒ 先聚合再落库。
+# 2026-11-29 OCR 审查（medium）：原无上限——flush 长期不被调用（或写库一直失败）
+# 时缓冲只增不减。加软上限：超出后丢弃最旧条目并计数留痕（观测数据宁缺勿撑爆进程）。
 _BUF: dict = {}
 _BUF_LOCK = threading.Lock()
+_BUF_MAX = 4096
+_BUF_DROPPED = 0
 
 #: 单次请求内累计的块级 token（供调用方读取"这轮拼了多少"而不必查库）
 _LAST: dict = {}
@@ -127,11 +131,14 @@ def _audit_block_vocab(blocks: dict) -> list:
 
 
 def _enabled() -> bool:
+    # 2026-11-29 OCR 审查（medium）：原异常分支返回 False 与配置缺省 True
+    # 方向相反 —— 读配置失败 ⇒ 观测静默关闭，且无人知晓。统一默认 True
+    # （观测不阻断主流程，缺它才让人瞎），失败同样按开启处理。
     try:
         from core import config as _cfg
         return bool(_cfg.get("context_audit", "enabled", True))
     except Exception:
-        return False
+        return True
 
 
 def _layer_of(block_name: str) -> str:
@@ -210,6 +217,11 @@ def record_blocks(blocks: dict, phase: str = "system", extra: dict | None = None
             key = (trace_id, conv_id, run_id, phase)
             cur = _BUF.get(key)
             if cur is None:
+                # 2026-11-29 OCR 审查（medium）：缓冲软上限——超过 _BUF_MAX 时
+                # 丢弃最旧条目（观测数据宁缺勿撑爆进程），并留痕计数。
+                while len(_BUF) >= _BUF_MAX:
+                    _BUF.pop(next(iter(_BUF)))
+                    globals()["_BUF_DROPPED"] = globals().get("_BUF_DROPPED", 0) + 1
                 cur = {"blocks": {}, "extra": {}, "total": 0, "chars": 0,
                        "sub_task_key": sub_task_key}
                 _BUF[key] = cur

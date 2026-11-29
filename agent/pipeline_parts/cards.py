@@ -701,10 +701,14 @@ class CardMixin:
     def _card_candidates(self, retrieval, branch):
         """FR-MG-2/FR-HIL-1: Candidate requirement entries for human confirmation."""
         conn = get_db()
-        candidates = conn.execute(
-            "SELECT id, name, entity_type, properties, confidence FROM entities "
-            "WHERE entity_type='需求' AND status='candidate' AND branch=? LIMIT 10", (branch,)
-        ).fetchall()
+        try:
+            candidates = conn.execute(
+                "SELECT id, name, entity_type, properties, confidence FROM entities "
+                "WHERE entity_type='需求' AND status='candidate' AND branch=? LIMIT 10", (branch,)
+            ).fetchall()
+        finally:
+            # 2026-11-29 OCR 审查（medium）：查询抛异常时连接不回收（连接泄漏）。
+            conn.close()
         conflicts = []
         rels = conn.execute(
             # 2026-11-29 OCR 审查（high）：候选需求按 branch 过滤，但 CONFLICTS
@@ -823,20 +827,23 @@ class CardMixin:
         """
         import re as _re
         conn = get_db()
-        # 消费侧：影响分析只基于已发布(release)分支图谱（不混入开发中 dev 数据）
-        kb_branches = GraphRAG._release_branches(conn)
-        in_sql = ",".join("?" * len(kb_branches))
-        entities = [dict(e) for e in conn.execute(
-            f"SELECT id, name, entity_type, status FROM entities WHERE status!='deprecated' AND branch IN ({in_sql})",
-            kb_branches
-        ).fetchall()]
-        relations = [dict(r) for r in conn.execute(
-            f"SELECT r.*, e1.name as src_name, e2.name as tgt_name FROM relations r "
-            f"JOIN entities e1 ON r.source_id=e1.id JOIN entities e2 ON r.target_id=e2.id "
-            f"WHERE r.status!='deprecated' AND r.branch IN ({in_sql})",
-            kb_branches
-        ).fetchall()]
-        conn.close()
+        try:
+            # 消费侧：影响分析只基于已发布(release)分支图谱（不混入开发中 dev 数据）
+            kb_branches = GraphRAG._release_branches(conn)
+            in_sql = ",".join("?" * len(kb_branches))
+            entities = [dict(e) for e in conn.execute(
+                f"SELECT id, name, entity_type, status FROM entities WHERE status!='deprecated' AND branch IN ({in_sql})",
+                kb_branches
+            ).fetchall()]
+            relations = [dict(r) for r in conn.execute(
+                f"SELECT r.*, e1.name as src_name, e2.name as tgt_name FROM relations r "
+                f"JOIN entities e1 ON r.source_id=e1.id JOIN entities e2 ON r.target_id=e2.id "
+                f"WHERE r.status!='deprecated' AND r.branch IN ({in_sql})",
+                kb_branches
+            ).fetchall()]
+        finally:
+            # 2026-11-29 OCR 审查（medium）：任一查询抛异常时连接不回收（连接泄漏）。
+            conn.close()
 
         # ── 参数解析（自然语言 → 深度/方向）──
         depth = 3

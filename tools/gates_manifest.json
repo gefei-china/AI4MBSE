@@ -3340,6 +3340,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（agent 编排层批）剩余 27 条 high 第二轮修复门禁（2026-11-29）：逐条核实后闭环 12 条真缺陷，其余判假阳性/设计权衡不改（_MCP_GATED_GROUPS 不含 remove 是有意设计、_mem_deposit_count 进程级由门禁明确定义、conv_anchors 的 _KEY_RANK 已防 name 错位、manual verify 不阻断是 D2 拍板）。A transition 先写字段后 validate ⇒ 非法迁移污染 item；B _is_image 只认 dict ⇒ 字符串附件 AttributeError；C cap<120 退化直切围栏 ⇒ 破坏 fence-safe；D _CTRL_RE 的 / 前缀剥掉 URL 路径段；E final_content 共享 pos 跨 level 组 ⇒ 交错标题吞/重复文本；F loop_guard 无超时分支无 try/except ⇒ 异常冒泡破坏统一 {ok,result} 契约；G orch_interrupt 只挡 done/failed 漏 cancelled 终态；H/I output_contracts 的 exec/sysml_views 为 truthy 非 dict 时 .get 崩；J partial_policy 的 transient 覆盖 ⓪ 已判 BLOCKED 硬证据 ⇒ 下一轮继续等永不恢复的外部输入；K mcp_tool_sync 空 derived 早返回让 prune_missing 永不可达 ⇒ 已删工具恒 active；L context 的 properties 直接索引+json.loads 无保护；M history 查询异常跳过 conn.close ⇒ 连接泄漏；N session 的 clarify 落库失败被 except pass 完全吞掉。判据 25 条行为化（真函数调用 + 内存库 + 静态代码序），含 5 条变异自证。实测 25/25。"
+  },
+  {
+   "script": "verify_scan_agent_medlow_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent 批）medium/low 批 22 条确证缺陷的修复门禁（2026-11-29）：140 条逐条核实后修 22 条真缺陷，其余为设计权衡/假阳性/死代码类建议（完整判定见工作日志）。核心修复：auto_continue 的 done 接受任意真值 ⇒ 误判完成（改严格 is True）与 options 的 None 变字面量 'None' 假选项；orch_checkpoint 的 JSON 序列化后切片产生半截截断（改按预算截断输入）、用户中断批次占满 SQL LIMIT 饿死自动重投（SQL 侧同步排除）、mark_interrupted 返回尝试数冒充成功数（改 rowcount）；loop_progress 指纹把 result=0 与空串混同、剥掉所有 YYYY-MM-DD 连业务截止日期一起吞（只剥带时间成分的完整时间戳）；pipeline 的 intent_keywords 落库成字符串时 join 崩（类型归一）与整块加载失败静默无留痕；followup LRU 驱逐异常兜底 _QUEUES.clear() 清掉所有会话待续问题（只弹当前）；agent_todo 幂等迁移跳过 completed 回执前置；context_audit 配置读取异常与缺省方向相反静默关观测、聚合缓冲无上限（软上限+丢弃计数）；orch_interrupt SELECT→UPDATE 非原子重复消费指令（原子 UPDATE+rowcount）；final_content 结论交替项前缀抢先命中残留 '先行'（按长度降序）；session ranking 字符串取首字符、card_data 可覆盖权威 questions；prompt schema 硬切产生半截 JSON（回退完整行）；history 的 read_only workbook 不 close 泄漏句柄；cards 两处连接泄漏；async_jobs 的 _why 回落正文使无 status 任务恒判 EXPIRED。判据 26 条行为化，含 5 条变异自证。实测 26/26。"
   }
  ]
 }

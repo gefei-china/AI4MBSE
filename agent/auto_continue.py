@@ -194,7 +194,10 @@ def parse_verdict(text) -> dict | None:
         return None
     if not isinstance(obj, dict) or "done" not in obj:
         return None
-    if bool(obj.get("done")):
+    # 2026-11-29 OCR 审查（medium）：`bool(obj.get("done"))` 会把非布尔真值
+    # （如 done:"no"、"false"、非空字符串）误判成完成。按提示词契约 done
+    # 只认布尔 True；畸形值按"结论不完整"处理（不续跑）。
+    if obj.get("done") is True:
         return {"done": True}
     # ★ 2026-10-27：`needs_user` —— "必须由用户拍板才能继续"。
     #   这条判定存在的意义：把"模型在正文里问用户"变成**真正的澄清卡片**。
@@ -205,7 +208,9 @@ def parse_verdict(text) -> dict | None:
         if not q:
             return None          # 要拍板却说不清问什么 ⇒ 结论不完整，按不续跑处理
         opts = obj.get("options")
-        opts = ([str(x).strip()[:60] for x in opts if str(x).strip()]
+        # 2026-11-29 OCR 审查（medium）：`str(x)` 对 None 产出字面量 "None"
+        # 并通过 strip 过滤 ⇒ 澄清卡出现一个叫 "None" 的假选项。
+        opts = ([str(x).strip()[:60] for x in opts if x is not None and str(x).strip()]
                 if isinstance(opts, list) else [])
         # ★ P1-2（2026-10-28）needs_user 二分：区分「只有用户有」与「有默认值可推进」。
         #   背景（实测）：6/89 次评估落在 needs_user ⇒ 全转澄清卡 ⇒ 用户感知"停"。

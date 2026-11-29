@@ -231,9 +231,15 @@ def consume_instruction(conn, run_id: int) -> str:
             return ""
         _id = int(row[0] if not hasattr(row, "keys") else row["id"])
         txt = str((row[1] if not hasattr(row, "keys") else row["instruction"]) or "")
-        conn.execute("UPDATE orch_interrupts SET consumed_at=CURRENT_TIMESTAMP WHERE id=?",
-                     (_id,))
+        # 2026-11-29 OCR 审查（medium）：SELECT→UPDATE 非原子，两个 worker 可同时
+        # 读到同一行并重复消费同一指令。改为带未消费条件的原子 UPDATE，抢不到
+        # （rowcount=0）说明已被并发方消费 ⇒ 不再回读。
+        cur = conn.execute(
+            "UPDATE orch_interrupts SET consumed_at=CURRENT_TIMESTAMP "
+            "WHERE id=? AND COALESCE(consumed_at,'')=''", (_id,))
         conn.commit()
+        if not cur.rowcount:
+            return ""
         return txt
     except Exception:
         return ""
