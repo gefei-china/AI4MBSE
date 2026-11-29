@@ -68,7 +68,9 @@ def request_interrupt(conn, run_id: int, *, instruction: str = "", reason: str =
         out["error"] = "批次不存在（可能产生于检查点功能上线之前）"
         return out
     phase0 = str(ck.get("phase") or "")
-    if phase0 in ("done", "failed"):
+    # 2026-11-29 OCR 审查（high）：原只挡 done/failed，漏了 cancelled ——
+    # 按本模块状态表，cancelled 也是终态，再中断会重复写台账/二次取消任务。
+    if phase0 in ("done", "failed", "cancelled", "canceled"):
         out["error"] = "批次已结束（phase=%s），无需中断" % phase0
         out["phase"] = phase0
         return out

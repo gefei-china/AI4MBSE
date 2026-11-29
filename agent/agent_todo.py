@@ -144,15 +144,18 @@ def transition(item: TodoItem, to_status: str, *, verify_result=None,
     :returns: 同一个 item（就地修改，便于链式）
     :raises TransitionError: 非法迁移 / 违反 completed 前置条件
     """
+    # 2026-11-29 OCR 审查（high）：原先把 verify_result/blocked_by/note 写到
+    # item 上再 validate_transition，非法迁移被拒时 item 已被污染（调用方常
+    # 复用同一 item 继续流程）⇒ "拒绝"却留下了验收回执。改为先校验后写。
+    reason = validate_transition(item, to_status)
+    if reason:
+        raise TransitionError(reason)
     if verify_result is not None:
         item.verify_result = verify_result
     if blocked_by is not None:
         item.blocked_by = blocked_by
     if note is not None:
         item.note = note
-    reason = validate_transition(item, to_status)
-    if reason:
-        raise TransitionError(reason)
     item.status = to_status
     return item
 

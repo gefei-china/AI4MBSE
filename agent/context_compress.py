@@ -109,7 +109,16 @@ def smart_excerpt(text: str, cap: int, tail_ratio: float = 0.35) -> tuple:
     if cap < 120:
         cut = _safe_cut(s, cap, spans)
         if cut <= 0:
+            # 2026-11-29 OCR 审查（high）：原退化 `cut = min(cap, len(s))`
+            # 会切在围栏内部（_safe_cut 返回 0 正是因为 0 落在围栏里），
+            # 违反本函数"宁短勿裂"的不变量。改为找围栏之前的最后一个安全点，
+            # 连围栏起点都不取，保证截断处不在代码块内。
             cut = min(cap, len(s))
+            for a, b in spans:
+                if a < cut < b:
+                    cut = a
+                    break
+            cut = max(0, cut)
         return s[:cut] + MARK_TAIL.format(n=len(s) - cut), len(s) - cut
 
     tail_len = max(0, int(cap * max(0.0, min(0.6, tail_ratio))))
@@ -145,7 +154,14 @@ AUTO_MAX_IMAGES = 4
 _IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 
 
-def _is_image(a: dict) -> bool:
+def _is_image(a) -> bool:
+    # 2026-11-29 OCR 审查（high）：原签名 a: dict 且直接 .get()，
+    # 但同模块 _att_name/_att_keys 明确支持字符串附件（plan_subtask_attachments
+    # 亦会传字符串路径）⇒ 字符串进来直接 AttributeError 打断上下文装配。
+    if isinstance(a, str):
+        return a.lower().endswith(_IMG_EXT)
+    if not isinstance(a, dict):
+        return False
     if a.get("is_image"):
         return True
     fn = str(a.get("filename") or a.get("url") or "").lower()

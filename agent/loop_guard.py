@@ -167,7 +167,13 @@ def call_tool_guarded(exec_fn, name: str, args: dict, *,
     否则模型会把超时当成工具的真实结论继续推理。
     """
     if not timeout_s or float(timeout_s) <= 0:
-        r = exec_fn(name, args)
+        # 2026-11-29 OCR 审查（high）：无超时分支原无 try/except，工具抛异常时
+        # 直接冒泡，与超时分支统一返回 {ok,result} 的契约不一致，调用方的一处
+        # 错误处理只覆盖了一半路径。
+        try:
+            r = exec_fn(name, args)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "result": "%s: %s" % (type(e).__name__, str(e)[:150])}
         return r if isinstance(r, dict) else {"ok": True, "result": str(r)}
 
     box: dict = {}

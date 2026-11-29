@@ -816,6 +816,13 @@ class SessionMixin:
                     (conversation_id, "assistant", _content,
                      "clarify", json.dumps(_card, ensure_ascii=False)))
                 _msg_id = cur.lastrowid or 0
-        except Exception:
-            pass
+        except Exception as e:
+            # 2026-11-29 OCR 审查（high）：原 except: pass 把澄清卡落库失败
+            # （pending_clarify UPDATE + messages INSERT 同一事务）完全吞掉，
+            # 返回 0 时调用方无从区分「没落库」与「正常无 id」。保留返回 0 契约，
+            # 但必须留痕，否则前端"确认后没后续"再也查不到根因。
+            import logging as _lg
+            _lg.getLogger("mbse.clarify").warning(
+                "澄清卡落库失败（conversation=%s）：%s: %s",
+                conversation_id, type(e).__name__, str(e)[:200])
         return _msg_id

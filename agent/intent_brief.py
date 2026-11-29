@@ -43,7 +43,11 @@ from __future__ import annotations
 import re
 
 # 剥掉「@某人」「#标签」「/技能」这类控制前缀 —— 它们是给系统的指令，不是用户想表达的内容
-_CTRL_RE = re.compile(r"(?<![\w])[@#/][\w\u4e00-\u9fa5\-:.]+")
+# 2026-11-29 OCR 审查（high）：原字符类含 `/`，且负向后顾 `(?<![\w])`
+# 让 URL 里 `https://host/path` 的每段斜杠都被当控制符剥掉，路径语义被破坏
+# ⇒ 意图判定文本失真。控制符只需 @ / # 两种（用户 @Agent、#标签），
+# `/` 不是本模块的控制符，移除。
+_CTRL_RE = re.compile(r"(?<![\w])[@#][\w\u4e00-\u9fa5\-:.]+")
 _WS_RE = re.compile(r"\s+")
 # 句子边界：中英文句末标点 + 换行
 _SENT_END = re.compile(r"[。！？!?\n；;]")

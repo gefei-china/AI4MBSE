@@ -206,8 +206,13 @@ def validate_card_data(card_data) -> list:
             probs.append("缺必填键 %s（前端无法显示意图/来源）" % k)
 
     # 子任务列表（两条来源：plan 与 exec.subtasks）
+    # 2026-11-29 OCR 审查（high）：exec 若为 truthy 非 dict（畸形消息里传了
+    # 字符串/列表），`or {}` 不会兜住 ⇒ .get("subtasks") 抛 AttributeError，
+    # 本应用于"报出畸形"的校验函数自己先崩。
+    _exec = obj.get("exec")
+    _exec = _exec if isinstance(_exec, dict) else {}
     for holder, where in ((obj.get("plan") or [], "plan"),
-                          (((obj.get("exec") or {}).get("subtasks")) or [], "exec.subtasks")):
+                          (_exec.get("subtasks") or [], "exec.subtasks")):
         if not isinstance(holder, list):
             continue
         for i, it in enumerate(holder[:50]):
@@ -258,7 +263,10 @@ def validate_artifact(art) -> list:
             meta = json.loads(meta)
         except Exception:
             meta = None
-    has_views = isinstance(meta, dict) and bool((meta.get("sysml_views") or {}).get("views"))
+    # 2026-11-29 OCR 审查（high）：sysml_views 为 truthy 非 dict 时
+    # `or {}` 不兜底 ⇒ .get 抛 AttributeError。同时收口 meta 类型。
+    _views = meta.get("sysml_views") if isinstance(meta, dict) else None
+    has_views = isinstance(_views, dict) and bool(_views.get("views"))
     if not fp and not pc and not has_views:
         probs.append("不可打开：file_path / preview_content / meta.sysml_views 三者皆空")
 

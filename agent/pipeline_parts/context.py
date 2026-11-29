@@ -75,7 +75,17 @@ class ContextMixin:
                 tag = "语义" if h.get("mode") == "semantic" else (",".join(h.get("matched", [])[:3]) or "语义")
                 parts.append(f"[上传资料·命中 {tag}] {h.get('content', '')}")
         for e in retrieval["entities"][:5]:
-            props = json.loads(e["properties"]) if e["properties"] else {}
+            # 2026-11-29 OCR 审查（high）：原直接索引 e["properties"] 且
+            # json.loads 无保护 —— 上游 _entity_link（agent/rag.py）构造的
+            # properties 可能是非 dict 或非 JSON 字符串，一项脏数据就让整条
+            # 上下文装配崩（而不是跳过该实体）。按本仓纪律：降级跳过+不留空。
+            try:
+                _raw_props = e.get("properties")
+                props = json.loads(_raw_props) if isinstance(_raw_props, str) and _raw_props else {}
+                if not isinstance(props, dict):
+                    props = {}
+            except (ValueError, TypeError):
+                props = {}
             cat = e.get("knowledge_category") or ""
             tag = f"[图谱·{cat}]" if cat else "[图谱]"
             parts.append(f"{tag} {e['name']}({e['entity_type']}): {json.dumps(props, ensure_ascii=False)}")

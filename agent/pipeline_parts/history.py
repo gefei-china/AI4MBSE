@@ -1525,14 +1525,22 @@ class HistoryMixin:
         mid_turns = int(_cfg.get("context", "history_mid_turns", 20))
         msg_max = int(_cfg.get("context", "history_msg_max_chars", 0))
         summary_chars = int(_cfg.get("context", "history_summary_chars", 800))
+        # 2026-11-29 OCR 审查（high）：原 conn.close() 在 fetchall() 之后，
+        # 查询抛异常时跳过关闭 ⇒ 连接泄漏（长驻进程会耗尽连接池）。
+        conn = None
         try:
             conn = get_db()
             rows = conn.execute(
                 "SELECT id, role, content FROM messages WHERE conversation_id=? AND role IN ('user','assistant') "
                 "ORDER BY id", (conversation_id,)).fetchall()
-            conn.close()
         except Exception:
             return []
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
         if not rows:
             return []
         msgs = []

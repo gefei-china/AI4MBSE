@@ -3334,6 +3334,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（agent 编排层批）确证缺陷的修复门禁（2026-11-29）：64 文件 / 175 条意见，逐条核实后先闭环 8 条高危真缺陷。A import_target_guard 两处（resolve_name_from_receipts 与 judge）都用双向子串匹配包名 ⇒ 用户点名子包 SD_通信子系统时序图、id 真名父包 通信子系统 时放行覆盖（复刻 conv 9740 不可逆事故），统一收紧为 _norm_name 完全相等；B 附件 URL 路径穿越（文本 OCR 与多模态两通道共用 os.path.join），加 _static_path 纯函数守卫（realpath + commonpath + URL 解码）；C loop_guard 的 (seen or {})[k]=n 在空 dict 时写进临时对象 ⇒ 去重完全失效，改 None 判定；D clarify_dedup 多题卡只答 1/3 题却把全部题记指纹 ⇒ 未答题永不再弹，改按 answers_detail 逐题记；E async_jobs 的 OR file_name='' 把同会话所有空名行串档，改精确匹配；F context_audit 在写库前 clear 缓冲 ⇒ INSERT 失败整批观测永久丢失，改为写成功后按键清理；G cards 的 CONFLICTS 查询无 branch 过滤 ⇒ 跨分支同名实体冲突关系混入候选。判据 26 条行为化（真 judge/路径守卫/指纹/内存库），含 5 条变异自证；修正过程中发现 A 处第二处漏改（门禁抓出），非夹具问题。实测 26/26。"
+  },
+  {
+   "script": "verify_scan_agent_high2_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent 编排层批）剩余 27 条 high 第二轮修复门禁（2026-11-29）：逐条核实后闭环 12 条真缺陷，其余判假阳性/设计权衡不改（_MCP_GATED_GROUPS 不含 remove 是有意设计、_mem_deposit_count 进程级由门禁明确定义、conv_anchors 的 _KEY_RANK 已防 name 错位、manual verify 不阻断是 D2 拍板）。A transition 先写字段后 validate ⇒ 非法迁移污染 item；B _is_image 只认 dict ⇒ 字符串附件 AttributeError；C cap<120 退化直切围栏 ⇒ 破坏 fence-safe；D _CTRL_RE 的 / 前缀剥掉 URL 路径段；E final_content 共享 pos 跨 level 组 ⇒ 交错标题吞/重复文本；F loop_guard 无超时分支无 try/except ⇒ 异常冒泡破坏统一 {ok,result} 契约；G orch_interrupt 只挡 done/failed 漏 cancelled 终态；H/I output_contracts 的 exec/sysml_views 为 truthy 非 dict 时 .get 崩；J partial_policy 的 transient 覆盖 ⓪ 已判 BLOCKED 硬证据 ⇒ 下一轮继续等永不恢复的外部输入；K mcp_tool_sync 空 derived 早返回让 prune_missing 永不可达 ⇒ 已删工具恒 active；L context 的 properties 直接索引+json.loads 无保护；M history 查询异常跳过 conn.close ⇒ 连接泄漏；N session 的 clarify 落库失败被 except pass 完全吞掉。判据 25 条行为化（真函数调用 + 内存库 + 静态代码序），含 5 条变异自证。实测 25/25。"
   }
  ]
 }

@@ -55,7 +55,12 @@ def sync_mcp_tools(conn, server_id: int, tool_meta, *, prune_missing: bool = Tru
              "deprecated": 0, "unchanged": 0,
              "rules": {}, "counts": {"read": 0, "write": 0, "destructive": 0},
              "rule_version": _tse.RULE_VERSION}
-    if not derived:
+    # 2026-11-29 OCR 审查（high）：原 `if not derived: return stats` 让
+    # prune_missing 在服务端合法返回空工具列表（全部工具已删）时永不可达 ——
+    # 旧工具永远停留在 active，模型继续看到已不存在的工具。
+    # 只在 tool_meta is None（未取到元数据/解析失败）时早返回；
+    # 显式空列表 ⇒ 继续走下方 prune 把旧工具标 deprecated。
+    if tool_meta is None:
         return stats
 
     cols = _cols(conn, "tools")

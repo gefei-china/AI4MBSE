@@ -227,24 +227,30 @@ def normalize_ordinal_headings(text: str):
     for m in hits:
         groups.setdefault(m.group(1), []).append(m)
     out, pos, changed = [], 0, 0
+    # 2026-11-29 OCR 审查（high）：原按 groups（层级插入序）遍历且共享 pos，
+    # 标题层级交错时（如 一、→(一)→二、→(二)）后一组的 m.start() 可能小于
+    # 当前 pos ⇒ s[pos:m.start(2)] 是空/负切片，前文被吞或重复输出。
+    # 先收集所有待改 match，再按原文位置排序，保证 pos 单调前进。
+    edits = []
     for level, ms in groups.items():
         if len(ms) < 2:
             continue
         nums = [_cn_to_int(m.group(2)) for m in ms]
         if any(n <= 0 for n in nums):
             continue
-        # 严格单调递增 ⇒ 正常文档，不动
         if all(nums[i] > nums[i - 1] for i in range(1, len(nums))):
             continue
-        # 回退/重复 ⇒ 重排
         for i, m in enumerate(ms, start=1):
             new = _int_to_cn(i)
-            if new == m.group(2):
-                continue
-            out.append(s[pos:m.start(2)])
-            out.append(new)
-            pos = m.end(2)
-            changed += 1
+            if new != m.group(2):
+                edits.append((m.start(2), m.end(2), new, m.start(2)))
+    for start, end, new, sort_key in sorted(edits, key=lambda x: x[3]):
+        if start < pos:
+            continue                      # 防御：重叠匹配跳过，不吞前文
+        out.append(s[pos:start])
+        out.append(new)
+        pos = end
+        changed += 1
     if not out:
         return s, 0
     out.append(s[pos:])

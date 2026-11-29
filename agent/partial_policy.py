@@ -282,19 +282,24 @@ def classify_partial(item: dict) -> dict:
                         "不要重做已有的分析与正文。" % (len(_ms), _mtxt[:120]))
 
     # ── ① transient：错误码优先（硬证据），其次文本 ──
+    # 2026-11-29 OCR 审查（high）：原无条件覆盖 evidence/hint，会把 ⓪ 已判出的
+    # BLOCKED（缺外部输入，硬证据）冲成"临时故障" ⇒ 下一轮继续等一个永远不会
+    # 自己恢复的外部输入。改为：已有更硬的 cause 时只追加命中、不覆盖证据。
     ek = str(item.get("error_kind") or "").strip().lower()
-    if ek in ("timeout", "rate_limit", "rate-limit", "connection", "network",
-              "transient", "overloaded", "internal", "502", "503", "504"):
+    _transient_ek = ek in ("timeout", "rate_limit", "rate-limit", "connection", "network",
+                           "transient", "overloaded", "internal", "502", "503", "504")
+    m = None if _transient_ek else _RE_TRANSIENT.search(text)
+    if _transient_ek or m:
+        _had_harder_cause = bool(hits)   # ⓪ 已判 BLOCKED/GAP ⇒ 不覆盖其证据
         hits.append(CAUSE_TRANSIENT)
-        evidence = f"工具层错误类型 {ek}"
-        hint = "上一轮因临时性故障中断，请从断点继续完成剩余步骤，不要重复已完成的内容。"
-    else:
-        m = _RE_TRANSIENT.search(text)
-        if m:
-            hits.append(CAUSE_TRANSIENT)
-            evidence = _snip(_ctx(text, m))
-            hint = ("上一轮因临时性中断未走完，请从断点继续：先补跑未完成的"
-                    "校验/生成步骤，再给出结论。")
+        if not _had_harder_cause:
+            if _transient_ek:
+                evidence = f"工具层错误类型 {ek}"
+                hint = "上一轮因临时性故障中断，请从断点继续完成剩余步骤，不要重复已完成的内容。"
+            else:
+                evidence = _snip(_ctx(text, m))
+                hint = ("上一轮因临时性中断未走完，请从断点继续：先补跑未完成的"
+                        "校验/生成步骤，再给出结论。")
 
     # ── ② gap：有靶子的缺口 ──
     mg = _RE_GAP.search(text)
