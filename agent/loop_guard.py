@@ -143,8 +143,13 @@ def dedup_hit(seen: dict, key: str, threshold: int = DEFAULT_DUP_THRESHOLD) -> i
     ⚠️ 只有**结果非弱**的调用才计入（弱结果另有一道收敛逻辑，见调用方_weak_n），
     否则"工具本来就查不到东西"会被误判成重复调用而掩盖问题。
     """
-    n = int((seen or {}).get(key, 0)) + 1
-    (seen or {})[key] = n
+    # 2026-11-29 OCR 审查（high）：空 dict 是 falsy，`(seen or {})` 在 seen={} 时
+    # 每次都新建一个临时字典 ⇒ 计数写进临时对象、调用方传入的 seen 永远为空，
+    # 去重完全失效（同一工具可被无限重复调用）。改为直接判 None。
+    if seen is None:
+        seen = {}
+    n = int(seen.get(key, 0)) + 1
+    seen[key] = n
     return n if n >= max(2, int(threshold or DEFAULT_DUP_THRESHOLD)) else 0
 
 

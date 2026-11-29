@@ -264,8 +264,11 @@ def link_archived(conn, conversation_id: int, docs) -> int:
                 continue
             aid = row["id"] if not isinstance(row, tuple) else row[0]
             cur = conn.execute(
+                # 2026-11-29 OCR 审查（high）：原 `OR file_name=''` 把同会话里
+                # 所有 file_name 为空的未关联行都挂到当前 artifact —— 串档污染。
+                # 只对标题精确匹配的行回填；无标题的历史行保持未关联，交由人工。
                 "UPDATE %s SET artifact_id=?, updated_at=CURRENT_TIMESTAMP "
-                "WHERE conversation_id=? AND artifact_id=0 AND (file_name=? OR file_name='')"
+                "WHERE conversation_id=? AND artifact_id=0 AND file_name=?"
                 % TABLE, (aid, conversation_id, title))
             n += cur.rowcount or 0
     except Exception:

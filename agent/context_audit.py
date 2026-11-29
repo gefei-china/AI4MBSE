@@ -255,8 +255,10 @@ def flush(force: bool = False) -> int:
     with _BUF_LOCK:
         if not _BUF:
             return 0
+        # 2026-11-29 OCR 审查（high）：原在写库前就 _BUF.clear()，
+        # 任一 INSERT 失败（临时 DB 错误/表缺列）⇒ 整批观测永久丢失且被 except 吞掉。
+        # 改为写成功后才清理；失败时把未写出的项放回缓冲，等待下一次 flush 重试。
         items = list(_BUF.items())
-        _BUF.clear()
     if not items:
         return 0
     try:
@@ -321,8 +323,13 @@ def flush(force: bool = False) -> int:
                          json.dumps(data.get("extra") or {}, ensure_ascii=False)),
                     )
             conn.commit()
+            # 写库成功 ⇒ 只清理本次实际写出的键（并发期间新进来的项不误删）
+            with _BUF_LOCK:
+                for k in items:
+                    if k in _BUF:
+                        del _BUF[k]
             return n
         finally:
             conn.close()
     except Exception:
-        return 0
+        return 0  # 缓冲保留：下一次 flush 会重试，不再静默丢观测

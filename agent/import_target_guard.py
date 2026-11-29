@@ -46,6 +46,11 @@ _QUOTED = re.compile(r"[「『\"“']([^」』\"”'\n]{2,60})[」』\"”']")
 _ALNUM_CN = re.compile(r"\b([A-Za-z]{1,6}[_\-][\u4e00-\u9fa5A-Za-z0-9_\-]{1,40})")
 
 
+def _norm_name(s) -> str:
+    """包名归一化（空白/全角括号/大小写）——单一真理源，反查与判定共用。"""
+    return str(s or "").strip().replace("（", "(").replace("）", ")").lower()
+
+
 def _has_cjk_run(x: str) -> bool:
     return bool(re.search(r"[\u4e00-\u9fa5]{2,}", x))
 
@@ -123,8 +128,11 @@ def is_parent_of_target(connections, conversation_id: int, data_id, user_input: 
                 nm = str(it.get("name") or "")
                 if not nm:
                     continue
+                # 2026-11-29 OCR 审查（critical）：与 judge() 同口径收紧为完全相等。
+                # 这里是把 data_id 反查成真名的唯一入口，若用子串会把父包名
+                # 「通信子系统」错配给子包 id，下游 judge 再宽松就会放行覆盖。
                 for c in cands:
-                    if nm == c or c in nm or nm in c:
+                    if _norm_name(nm) == _norm_name(c):
                         return True, nm
         return False, ""
     except Exception:
@@ -199,8 +207,12 @@ def judge(user_input: str, data_id, known_name):
     cands = extract_package_names(user_input)
     if not cands:
         return "unknown", "用户原话里没有可识别的包名候选 ⇒ 不阻断，交由人工确认"
+    # 2026-11-29 OCR 审查（critical）：原 `c in nm or nm in c` 双向子串匹配，
+    # 会让「用户点名 SD_通信子系统时序图、目标 id 真名 通信子系统（父包）」也放行 ——
+    # 这正是模块开头记载的 conv 9740 不可逆覆盖事故形态。
+    # 收紧为完全相等（含首尾空白/全角括号归一后相等），不再做子串推断。
     for c in cands:
-        if c == nm or c in nm or nm in c:
+        if _norm_name(c) == _norm_name(nm):
             return "allow", "目标包名与用户点名一致：%s ↔ %s" % (nm, c)
     return "block", ("目标包 id %s 的真实名字是「%s」，与用户点名的任何一个都对不上（%s）"
                      "——覆盖导入会破坏该包既有内容，已拒绝执行"

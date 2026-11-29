@@ -9,6 +9,31 @@ import time as _time
 # P2 视觉通道（2026-09-21）：图片附件扩展名（与 routers/conversations.py 的 IMAGE_EXTS 保持同一集合）
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
+
+def _static_path(url):
+    """把客户端给的 /static/... URL 解析为落盘路径；越界返回 None（2026-11-29 OCR critical）。
+
+    原实现只有 `startswith("/static/")` + `os.path.join`，`/static/../../etc/passwd`
+    可穿越到 STATIC_DIR 之外读取任意文件。两处附件通道（文本 OCR / 多模态图片）
+    共用本守卫，避免两处口径漂移。
+    """
+    if not isinstance(url, str) or not url.startswith("/static/"):
+        return None
+    # 先做一次 URL 解码，避免 %2e%2e%2f 这类编码绕过（虽文件系统不解码，
+    # 但下游若有任何解码/转发就会变穿越，统一在这里收口）。
+    import urllib.parse as _up
+    rel = _up.unquote(url[len("/static/"):])
+    if not rel or "\x00" in rel:
+        return None
+    try:
+        base = os.path.realpath(STATIC_DIR)
+        path = os.path.realpath(os.path.join(base, rel))
+        if os.path.commonpath([base, path]) != base:
+            return None
+        return path
+    except (OSError, ValueError):
+        return None
+
 # ★ 2026-11-13（米爸反馈「上传附件做需求分析，仍未完整读取」）：**章节标题识别**。
 #   用于分层注入的「提纲层」——注入侧只取正文前 4 块/4000 字符，模型看不到后续章节，
 #   于是会误以为文档到第 4 章就结束（截图实证：只读到 4.1，说「第 5/6/7 章未读到」）。
@@ -754,12 +779,11 @@ class HistoryMixin:
                 # 无 url 又没取到 doc_id 文本 ⇒ 明确告知"未消费"，而不是无声消失
                 skipped.append(fname + "(无可用来源)")
                 continue
-            if not url.startswith("/static/"):
+            path = _static_path(url)
+            if path is None:
                 # ★ B5-9②：不认的 URL **进 skipped**，前端会显示"未消费"
                 skipped.append(fname + "(不支持的地址)")
                 continue
-            rel = url.replace("/static/", "")
-            path = os.path.join(STATIC_DIR, rel)
             if not os.path.exists(path):
                 skipped.append(fname)
                 continue
@@ -860,10 +884,10 @@ class HistoryMixin:
                 continue  # 非图片附件归文本通道处理，不算「被跳过」
             if isinstance(a, dict) and a.get("mode") == "image_ocr":
                 continue  # OCR 文本通道已消费，避免同一张图既进正文又进多模态（双份注入）
-            if not url.startswith("/static/"):
-                skipped.append(f"{fname}（附件地址非 /static/ 前缀，无法定位落盘副本）")
+            path = _static_path(url)
+            if path is None:
+                skipped.append(f"{fname}（附件地址非 /static/ 或越界，无法定位落盘副本）")
                 continue
-            path = os.path.join(STATIC_DIR, url.replace("/static/", ""))
             if not os.path.exists(path):
                 skipped.append(f"{fname}（落盘副本不存在）")
                 continue

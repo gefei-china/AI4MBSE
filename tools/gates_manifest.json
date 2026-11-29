@@ -3328,6 +3328,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（models/llm/workflows/plugin_system 批）medium/low 批 10 条确证缺陷的修复门禁（2026-11-29）：94 条 medium/low 逐条核实后只修真缺陷，纯建议与设计权衡（如 ConvProjectIn.project_id 默认空串=刻意解绑语义）不改。A routers/reports 归档作者可由客户端 created_by 伪造 ⇒ 审计链失真，改服务端登录态定；B soft_delete 删安装行不重算 install_count ⇒ 计数虚高永不回落；C INSERT OR IGNORE 掩盖禁用态 ⇒ 重装后仍不可用，改 UPSERT 显式写回启用；D server.json/SKILL.md 非原子写 + 非字符串 content 抛 TypeError，改临时文件+os.replace+类型收口；E legacy_sync 推进 current_version 不插 plugin_versions ⇒ 版本历史断链，补幂等插入；F 未知 task_type 返回 ok=True ⇒ 未执行任务被标完成，改 False；G 评审 JSON 贪婪正则跨多块匹配失败 ⇒ 字段全丢，改逐点 raw_decode 取首个合法 dict；H update_plugin 不校验 manifest id 与 URL id 一致 ⇒ 事实源分裂；I 版本号可倒退（2.0.0→1.0.0）⇒ 违反只增不减。判据 22 条行为化（真文件写入 + JSON 解析对照 + semver 元组），含 4 条变异自证。实测 22/22。"
+  },
+  {
+   "script": "verify_scan_agent_batch_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent 编排层批）确证缺陷的修复门禁（2026-11-29）：64 文件 / 175 条意见，逐条核实后先闭环 8 条高危真缺陷。A import_target_guard 两处（resolve_name_from_receipts 与 judge）都用双向子串匹配包名 ⇒ 用户点名子包 SD_通信子系统时序图、id 真名父包 通信子系统 时放行覆盖（复刻 conv 9740 不可逆事故），统一收紧为 _norm_name 完全相等；B 附件 URL 路径穿越（文本 OCR 与多模态两通道共用 os.path.join），加 _static_path 纯函数守卫（realpath + commonpath + URL 解码）；C loop_guard 的 (seen or {})[k]=n 在空 dict 时写进临时对象 ⇒ 去重完全失效，改 None 判定；D clarify_dedup 多题卡只答 1/3 题却把全部题记指纹 ⇒ 未答题永不再弹，改按 answers_detail 逐题记；E async_jobs 的 OR file_name='' 把同会话所有空名行串档，改精确匹配；F context_audit 在写库前 clear 缓冲 ⇒ INSERT 失败整批观测永久丢失，改为写成功后按键清理；G cards 的 CONFLICTS 查询无 branch 过滤 ⇒ 跨分支同名实体冲突关系混入候选。判据 26 条行为化（真 judge/路径守卫/指纹/内存库），含 5 条变异自证；修正过程中发现 A 处第二处漏改（门禁抓出），非夹具问题。实测 26/26。"
   }
  ]
 }

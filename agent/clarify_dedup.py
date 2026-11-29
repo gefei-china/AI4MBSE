@@ -95,6 +95,25 @@ def answered_fingerprints(conn, conversation_id: int) -> set:
         ans = cd.get("answered")
         if not isinstance(ans, dict):
             continue                      # 未处理（或仅挂起）⇒ 不算已答
+        # 2026-11-29 OCR 审查（high）：原只要 answered 是 dict 就把卡里**所有**
+        # question 记成已答 —— 多题卡只答了 1/3 题时，另 2 题永不再弹卡。
+        # 新形态 answers_detail 逐题记录 {question_id, question, value}：
+        # 只用实际作答的题指纹；旧形态（扁平 answers，无逐题信息）保留原行为。
+        detail = ans.get("answers_detail")
+        if isinstance(detail, list) and detail:
+            for d in detail:
+                if not isinstance(d, dict):
+                    continue
+                qt = str(d.get("question") or "").strip()
+                if not qt and d.get("question_id"):
+                    # 回退：用 question_id 在卡内的问题列表里找题面
+                    for q in (cd.get("questions") or []):
+                        if isinstance(q, dict) and str(q.get("id") or "") == str(d["question_id"]):
+                            qt = str(q.get("question") or "")
+                            break
+                if qt:
+                    out.add(question_fingerprint(qt))
+            continue
         for q in (cd.get("questions") or []):
             if isinstance(q, dict):
                 out.add(question_fingerprint(q.get("question")))

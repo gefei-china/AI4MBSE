@@ -707,9 +707,13 @@ class CardMixin:
         ).fetchall()
         conflicts = []
         rels = conn.execute(
+            # 2026-11-29 OCR 审查（high）：候选需求按 branch 过滤，但 CONFLICTS
+            # 关系查询无 branch 约束 ⇒ dev 分支的卡片会混入 personal/release
+            # 同名实体的冲突关系（entities 主键是 (id, branch)）。
             "SELECT r.*, e1.name as src_name, e2.name as tgt_name FROM relations r "
             "JOIN entities e1 ON r.source_id=e1.id JOIN entities e2 ON r.target_id=e2.id "
-            "WHERE r.relation_type='CONFLICTS' AND r.status='candidate'"
+            "WHERE r.relation_type='CONFLICTS' AND r.status='candidate' "
+            "AND e1.branch=? AND e2.branch=?", (branch, branch)
         ).fetchall()
         conn.close()
         items = []
