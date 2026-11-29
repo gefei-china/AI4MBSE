@@ -24,11 +24,24 @@ class OrchestrMixin:
     def _orchestrable_from_rows(self, rows) -> set:
         """纯函数：从 agent 行列表推导可编排意图集合（空则回退旧白名单）。
 
-        与 DB 读取解耦，便于单测/变异自证。语义：rows 里 role=sub 的 name 集合，排除黑名单；
-        结果为空（查询失败 / 表空）→ 回退旧固定白名单，保证编排触发行为不塌方。
+        与 DB 读取解耦，便于单测/变异自证。语义：rows 里 role=sub 的 name 集合，排除黑名单。
+
+        2026-11-29 OCR 审查（medium）：原 `_intents or set(FALLBACK)` 把两种情况混成一种 ——
+          ① **表里没有任何 sub Agent**（旧库/未初始化/查询失败）⇒ 回退旧白名单是对的，
+             否则升级后编排能力整体消失；
+          ② **表里配了 sub Agent 但全被黑名单排除**（例如只配了 chat / system_mgmt）
+             ⇒ 绝不能回退：那会把用户明确排除的意图重新塞回编排触发集合，
+             等于用户的配置被静默推翻。
+        判据因此改为「看原始行数，而不是看过滤后的结果」。
         """
-        _intents = {r["name"] for r in rows} - set(self._ORCH_EXCLUDE_INTENTS)
-        return _intents or set(self._ORCH_WHITELIST_FALLBACK)
+        _names = {r["name"] for r in rows}
+        _intents = _names - set(self._ORCH_EXCLUDE_INTENTS)
+        if _intents:
+            return _intents
+        if _names:
+            # 有配置但全被排除：尊重配置，返回空集（编排不触发）
+            return set()
+        return set(self._ORCH_WHITELIST_FALLBACK)
 
     def _orchestrable_intents(self) -> set:
         """可编排意图 = enabled 且 role=sub 的 Agent 意图名，排除入口/系统/单交付物类。

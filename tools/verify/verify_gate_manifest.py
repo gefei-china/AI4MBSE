@@ -95,6 +95,12 @@ EXT_DEP_EXEMPT = {
         "真机两项（L1/L2）在 `--live` 之后，默认不执行 —— 未加 --live 时打印 SKIP 并"
         "明示「不计入通过」，CI 无服务不会红。默认路径只做：源码静态断言 + 真 node"
         " 执行渲染 + 5 组内存变异；本机无 node 时同样 SKIP 明示。",
+    "verify_scan_next_batch_fixes.py":
+        "反面测试：B2 把 http://127.0.0.1:8080/x、169.254.169.254、file:// 等**危险 URL "
+        "当输入**喂给 is_allowed_url，断言它是 False（SSRF 白名单必须拦住）；B4 用"
+        "http://127.0.0.1:9/x 作 notify_url，并把 ae.httpx 换成会 AssertionError 的假对象，"
+        "断言请求在 httpx.post 之前就被拦下 ⇒ 真跑不连网、不监听端口，"
+        "恰恰需要一个**危险地址**才能测「拦得住」。",
 }
 
 

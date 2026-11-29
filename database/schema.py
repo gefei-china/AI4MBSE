@@ -744,10 +744,18 @@ def init_db():
         embed_version TEXT DEFAULT '',
         answer TEXT DEFAULT '',
         hit_count INTEGER DEFAULT 0,
+        -- 2026-11-29 OCR 审查（medium/安全）：作用域。原表无任何用户/会话维度 ⇒
+        -- 用户 B 问同一句话会命中用户 A 的答案（含 A 的项目数据）。空串 = 匿名域，
+        -- 只有匿名之间可互相命中；老库由 _migrate_columns 补列，存量行落在 '' 域。
+        scope TEXT DEFAULT '',
         created_at TEXT DEFAULT CURRENT_TIMESTAMP,
         last_hit_at TEXT DEFAULT ''
     )""")
     c.execute("CREATE INDEX IF NOT EXISTS ix_sc_query ON semantic_cache(query)")
+    # ⚠️ `ix_sc_scope` **不能**建在这里：scope 列对老库是 `_migrate_columns` 才补的，
+    #   而 `CREATE TABLE IF NOT EXISTS` 不会加列 ⇒ 索引建在迁移前 = 老库启动
+    #   `no such column: scope`、init_db 整体失败（与 idx_hc_idem / ux_lus_* 同型）。
+    #   已挪到列迁移调用**之后**，见文件末尾「依赖迁移后才有列的索引」段。
 
     # ── 意图识别增强（P0-3）：意图级缓存——L1 命中直接返回（省重复规则/语义/LLM 全链路）──
     # index_fp：路由索引指纹（DB Agent 关键词 + 语义索引），指纹变化自动失效
@@ -1895,6 +1903,14 @@ def init_db():
     # CREATE TABLE IF NOT EXISTS 不加列 ⇒ 索引必须等columns.py 的 _add补完 user_name 才建。
     # （与上方 ux_lus_conv/run/trace 同一约束，此处踩过一次 no such column。）
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tool_logs_user ON tool_call_logs(user_name)")
+    # ── 2026-11-29 OCR 审查（medium/安全）：语义缓存作用域索引 ──
+    # **必须紧跟 _migrate_columns 之后**：scope 是给老库补的列，索引若建在建表段
+    # 会让老库在 init_db 里 `no such column: scope` 直接起不来
+    # （本仓已踩过三次同型坑：idx_hc_idem、ux_lus_*、idx_tool_logs_user）。
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_cache'")\
+            .fetchone():
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_sc_scope ON semantic_cache(scope)")
+
     # ── P0-2 分支保护规则：branches.protection_rules 内置分支默认值回填（幂等，仅填空）──
     _migrate_branch_protection(conn)
     # ── 2026-10-29：技能修订自检拒绝台账（SkillImprover 的 self-verification）──

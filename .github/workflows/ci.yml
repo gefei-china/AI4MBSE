@@ -455,6 +455,50 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_services_high_fixes.py
 
+      # ★ 2026-11-29 补接线：以下 8 个门禁**早已登记在 gates_manifest 的 pr 层，
+      #   却从来没写进 ci.yml** —— verify_gate_manifest 的 G6a 因此长期红着，
+      #   而"登记了就算接上了"的错觉让这 8 批修复实际上一次都没在 CI 跑过。
+      #   实测本机全绿（21/38/22/26/25/26/45/54），此处按执行顺序补齐。
+      # ocr scan（下一批）—— 白名单绕过 / OCR 探测顺序 / 列表字段口径。
+      - name: Guard 扫描修复（下一批 21 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_next_batch_fixes.py
+
+      # ocr scan（下一批 high）—— 跨分支改写 / 缓存不失效 / 丢连接名。
+      - name: Guard 扫描修复（下一批 high 38 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_next_batch_high_fixes.py
+
+      # ocr scan（下一批 medium）
+      - name: Guard 扫描修复（下一批 medium 22 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_next_batch_med_fixes.py
+
+      # ocr scan（agent 批 critical/high）—— 越权、静默兜底、伪造计数。
+      - name: Guard agent 扫描修复（critical/high 26 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_batch_fixes.py
+
+      # ocr scan（agent 批 high）—— 非法迁移污染 / 围栏破损 / 证据覆盖。
+      - name: Guard agent 扫描修复（high 25 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_high2_fixes.py
+
+      # ocr scan（agent 批 medium/low）—— 连接泄漏 / 截断破损 / 计数无上限。
+      - name: Guard agent 扫描修复（medium/low 26 项）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_medlow_fixes.py
+
+      # ocr scan（agent 批 low）—— review 卡伪造发现 / 顶层泄漏漏检 / 空围栏漏判。
+      - name: Guard agent 扫描修复（low 45 项 + 5 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_low_fixes.py
+
+      # ocr scan（agent 批 确认真缺陷·待办）—— 语义缓存跨用户泄漏 / 编排三态回退 / 单事务注入。
+      - name: Guard agent 扫描修复（待办闭环 54 项 + 6 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_agent_todo_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

@@ -6411,11 +6411,13 @@ class StreamMixin:
                         and not att_blocks and not _clarify_req
                         and not dry_run and not resume_run_id and not resume_of_user_msg_id):
                     try:
-                        from adapters.semantic_cache import SemanticCache
+                        from adapters.semantic_cache import SemanticCache, cache_scope
                         from database import get_db
                         _cc = get_db()
                         try:
-                            _cache_answer = SemanticCache.get(_cc, user_input)
+                            # 2026-11-29 OCR 审查（medium/安全）：按用户作用域读
+                            _cache_answer = SemanticCache.get(_cc, user_input,
+                                                              scope=cache_scope(user))
                         finally:
                             _cc.close()
                     except Exception:
@@ -7709,11 +7711,13 @@ class StreamMixin:
                     try:
                         from core import config as _cfg_scw
                         if _cfg_scw.as_bool("semantic_cache", "enabled", False):
-                            from adapters.semantic_cache import SemanticCache
+                            from adapters.semantic_cache import SemanticCache, cache_scope
                             from database import get_db
                             _ccw = get_db()
                             try:
-                                SemanticCache.put(_ccw, user_input, llm_content)
+                                # 2026-11-29 OCR 审查（medium/安全）：写入带用户作用域
+                                SemanticCache.put(_ccw, user_input, llm_content,
+                                                  scope=cache_scope(user))
                             finally:
                                 _ccw.close()
                     except Exception:

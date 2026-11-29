@@ -152,6 +152,11 @@ def _migrate_columns(conn):
     _add("conversations", "project_id", "TEXT DEFAULT ''")
     _add("entities", "project_id", "TEXT DEFAULT ''")
     _add("relations", "project_id", "TEXT DEFAULT ''")
+    # ── 2026-11-29 OCR 审查（medium/安全）：语义缓存作用域 ──
+    # 为什么必须加（跨用户泄漏）：原表只有 query/answer，`get` 全表比余弦相似度 ⇒
+    #   用户 B 问"我的项目有哪些需求"会命中用户 A 的答案。加 scope 后 get 只在同域内比较。
+    # 存量行落在 '' 域（匿名），不影响既有命中，也不会被已登录用户读到。
+    _add("semantic_cache", "scope", "TEXT DEFAULT ''")
     # ── P0-2 批次 2（2026-10-04）：编排检查点补列 ──
     # summary_written：与 assistant 消息同事务置 1。它是"能否只重做汇总"的唯一判据 ——
     #   崩在汇总阶段时子任务已全 done（重跑就是白烧 LLM），但若消息已落库又不能重做（会出重复消息）。

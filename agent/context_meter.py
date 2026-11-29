@@ -35,8 +35,15 @@ def measure(conn, trace_id=None, conversation_id=None, phase=None) -> dict:
     sql += " GROUP BY block_name"
     by_block, total_tokens, total_chars, total_rows = {}, 0, 0, 0
     for name, tk, ch, n in conn.execute(sql, args):
-        vocab.validate_event({"block_name": name})     # 词表外类型在此即被拒
-        by_block[name] = {"tokens": int(tk or 0), "chars": int(ch or 0), "rows": int(n or 0)}
+        # 2026-11-29 OCR 审查（medium）：`context_audit.block_name` 是
+        # `TEXT DEFAULT ''`（可空）。历史行/异常写入可能是 '' 或 NULL，而
+        # `vocab.validate_event` 对空名**直接抛** UnknownEventError ——
+        # 不是"多一个空分组"，而是整个 measure() 崩掉、上下文统计全挂。
+        # 空名归到显式标签并跳过词表校验（它是脏数据，不是新事件类型）。
+        _nm = name if (name is not None and str(name).strip()) else "(未命名)"
+        if _nm != "(未命名)":
+            vocab.validate_event({"block_name": _nm})     # 词表外类型在此即被拒
+        by_block[_nm] = {"tokens": int(tk or 0), "chars": int(ch or 0), "rows": int(n or 0)}
         total_tokens += int(tk or 0); total_chars += int(ch or 0); total_rows += int(n or 0)
     payload = json.dumps(by_block, sort_keys=True, ensure_ascii=False,
                          separators=(",", ":"), default=str)

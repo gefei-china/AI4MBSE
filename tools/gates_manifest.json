@@ -3352,6 +3352,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（agent 批）剩余 low 级 15 条确证缺陷的修复门禁（2026-11-29 第六批续）：140 条 medium/low 逐条核实后，除上批 22 条外再闭环 15 条 low（完整 140 条判定台账见 .workbuddy/memory/2026-11-29.md）。核心修复：agent_todo 的 'cannot ' 过分宽泛且排在 transient 之前 ⇒ 'cannot connect to host' 类网络错误被判成能力不支持（不可自愈、不再重试），移除该短语；cards 的 review 卡无条件 append 两条硬编码『发现』（部分模块未应用构造型 / 吞吐指标高于近3年均值）⇒ 不论实际数据如何都报，等于伪造质量问题，删除并改由真实统计驱动，同时 logic_issues 的 conflicts+2、info_hints 恒 1、spec_deviations 借用 candidates 三处伪造计数改为真实值，score 补下限 0；context_compress 的空围栏 ```\\n``` 因要求两个换行而匹配不到（fence-safe 漏判）⇒ 内容段改为可选，且只保留尾部时用 MARK_TAIL（『以下内容已省略』）与随后的保留内容语序相反 ⇒ 新增 MARK_HEAD（『前面已省略』）；output_contracts 的泄漏判据带 `and path`，而顶层 path 是空串 ⇒ 顶层 schema_version 泄漏永远检不出；memory_recall 的项目记忆 SQL 未取 created_at ⇒ 下游 meta 恒空，且问候前缀正则无边界 ⇒ 'history 表结构'/'okr 怎么建' 被误判纯问候而跳过记忆召回；partial_policy 的 summarize_causes 对 truthy 非 dict 直接 .get 崩；autopilot 台账用 len(rows)（含已完成）冒充 pending；prompt 三元反转（超长不加省略号、短了反而加）；followup 截断总长超出声明 cap；loop_progress 的 HARD_CAP 注释声称『不能设太低』却取 30<65 自相矛盾（改注释不擅改行为）；import_target_guard 的 _ALNUM_CN 用 \\b 作左边界，中文紧邻处不成立。判据 45 条行为化（真函数调用 + 正则实跑 + 剥注释后的代码序），含 5 条变异自证。实测 45/45。"
+  },
+  {
+   "script": "verify_scan_agent_todo_fixes.py",
+   "tier": "pr",
+   "timeout": 240,
+   "reason": "ocr scan（agent 批）『确认真缺陷·待办』29 条的闭环门禁（2026-11-29 第七批）：台账 docs/agent_medlow_triage_2026-11-29.md 里挂账的 29 条按价值排序处理，本批闭环 10 条、留 19 条带理由挂账（逐条理由见台账文末）。最高价值项是语义缓存跨用户泄漏（[131]）：semantic_cache 只有 (query, answer) 两列，get 按向量相似度全表取最近邻 ⇒ 用户 B 问出与用户 A 同义的问题会**直接拿到 A 的答案**（同域多租户/多会话下即数据泄漏）⇒ 加 scope 列（schema + migrations/columns 缺列兼容，老库历史行进 '' 匿名域）+ cache_scope(user) 纯函数（只认 id/user_id/uid/username/email，刻意不认 display_name —— 改名会换域、把缓存清空）+ get/put 全按 scope 过滤、淘汰也按域统计；同时补上 execute 侧缺失的工具闸（stream 侧早有 not exec_tools，execute 侧没有 ⇒ 本轮调过工具的回答仍会被写进缓存以『知识问答』名义复用）。其余：memory『最近变更』原为全表 ORDER BY id DESC LIMIT 3 ⇒ 读到别人的变更，改为按 conversation_id / created_by 分叉；编排可编排意图原为『表非空就用表、全被黑名单排除也不回退』的单向判据，改为三态（空表回退白名单 / 全黑名单返回空集尊重配置 / 否则用交集）；超时取消与 stop 探针的 except 裸吞改为留痕 + 短 busy_timeout 连接（避免与主连接写锁纠缠 30s）；apply_resume 的指令注入不再单独 commit（与 requeue 合并成单事务，否则 requeue 失败后指令已落库、下次 resume 会重复追加同一约束）；partial_policy 三处 (s.get('risks') or [])[:8] 对 dict 崩、对 str 逐字符 => 抽 _risks_list 类型守卫；mcp_tool_meta 的 _STOP 是 set('一串随机字'.split()) 只得到 1 个元素、对 2-3 字滑窗永远不命中 ⇒ 换成 32 条显式短语表；context_meter 的空/NULL block_name 让 vocab.validate_event 抛 UnknownEventError、把整个 measure() 打死 ⇒ 先归一成显式标签再校验。判据 57 条（真函数调用 + 内存库真读 + 剥注释后的代码序），含 6 组变异自证，实测 57/57；并补 3 条「老库缺 scope 列必须降级+告警、绝不退回全表比对」的判据。"
   }
  ]
 }

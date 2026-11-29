@@ -123,6 +123,22 @@ _SCAN_CAP = 4000
 _EVID_CAP = 110
 
 
+def _risks_list(item: dict) -> list:
+    """取 `summary.risks` 且**保证是 list**。
+
+    2026-11-29 OCR 审查（medium）：原三处都写 `(s.get("risks") or [])[:8]`。
+      · risks 是 dict 时 `[:8]` 直接 KeyError ⇒ 整个 verdict 判定崩；
+      · risks 是字符串时切片成字符、逐字符 isinstance 判 False ⇒ 静默零结果
+        （看起来"没有风险"，实际是没读到）。
+    统一收口到一个纯函数，三处共用，口径不再各自漂移。
+    """
+    s = (item or {}).get("summary") if isinstance(item, dict) else None
+    if not isinstance(s, dict):
+        return []
+    r = s.get("risks")
+    return r[:8] if isinstance(r, list) else []
+
+
 def _text_of(item: dict) -> str:
     """把子任务的可判读文本拼起来（摘要正文 + risks 的标题/说明/建议 + 原结果）。
 
@@ -136,7 +152,7 @@ def _text_of(item: dict) -> str:
     s = item.get("summary")
     if isinstance(s, dict):
         parts.append(str(s.get("summary") or ""))
-        for r in (s.get("risks") or [])[:8]:
+        for r in _risks_list(item):
             if isinstance(r, dict):
                 parts.append(str(r.get("title") or ""))
                 parts.append(str(r.get("desc") or ""))
@@ -149,11 +165,8 @@ def _text_of(item: dict) -> str:
 
 def _advice_of(item: dict) -> str:
     """只取 risks[].advice —— blocked 判据的主战场（祈使句集中在这里）。"""
-    s = (item or {}).get("summary")
-    if not isinstance(s, dict):
-        return ""
     out = []
-    for r in (s.get("risks") or [])[:8]:
+    for r in _risks_list(item):
         if isinstance(r, dict):
             out.append(str(r.get("advice") or ""))
     return "\n".join(out)[:_SCAN_CAP]
@@ -217,10 +230,7 @@ def _has_high_blocked_risk(item: dict) -> bool:
     用途：同样是可补（transient/gap），**带外部门槛的排后面补**——
     先补那些不依赖别人拍板的，一轮预算才不会被门槛项吃掉。
     """
-    s = (item or {}).get("summary")
-    if not isinstance(s, dict):
-        return False
-    for r in (s.get("risks") or [])[:8]:
+    for r in _risks_list(item):
         if not isinstance(r, dict):
             continue
         if str(r.get("level") or "").lower() != "high":

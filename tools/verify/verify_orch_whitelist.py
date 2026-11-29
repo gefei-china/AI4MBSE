@@ -102,7 +102,11 @@ check("M1 去掉黑名单排除 → chat 混入可编排（被抓住）",
       "chat" in _out1, "out=%s" % sorted(_out1))
 
 # 变异 2：去掉兜底 → 空 rows 返回空集（而非旧白名单）
-_fn2 = _twin(lambda s: s.replace(" or set(self._ORCH_WHITELIST_FALLBACK)", ""), "2")
+# ⚠️ 2026-11-29 锚点更新：原锚点是 `" or set(self._ORCH_WHITELIST_FALLBACK)"`（三元的 or 分支）。
+#   本轮把判据改成三态显式 return（表空回退 / 有配置但全黑名单→空集 / 否则交集），
+#   `or` 表达式不复存在 ⇒ 旧锚点空转、M2 报"变异未命中"。新锚点直接替换整句 return，
+#   语义**更贴**「去掉兜底」：去掉后空 rows 必须返回空集。
+_fn2 = _twin(lambda s: s.replace("return set(self._ORCH_WHITELIST_FALLBACK)", "return set()"), "2")
 _out2 = _fn2(_m, [])
 check("M2 去掉兜底 → 空 rows 返回空集（被抓住）", _out2 == set(), "out=%s" % sorted(_out2))
 

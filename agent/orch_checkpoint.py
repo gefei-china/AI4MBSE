@@ -524,7 +524,11 @@ def apply_resume(conn, decision: dict, instruction: str = "") -> int:
                  "THEN ? ELSE context || char(10) || ? END WHERE id IN (%s)"
                  % ",".join("?" * len(ids)))
             conn.execute(q, tuple([_tag, _tag] + [int(i) for i in ids]))
-            conn.commit()
+            # 2026-11-29 OCR 审查（medium）：**不在这里 commit**。
+            # 原来此处独立提交，而下面的 requeue 是第二个事务 —— 若 requeue 失败，
+            # 指令已落库但任务没排队；下次 resume 会把同一条指令**再追加一遍**，
+            # 任务 context 里出现两条完全相同的约束。合并到末尾那次 commit：
+            # 注入与重排队要么一起生效，要么都不生效。
         except Exception:
             pass          # 注入失败不阻断重排队（任务仍会跑，只是少一条约束）
     try:

@@ -6,13 +6,59 @@
 
 | 处置 | 条数 | 含义 |
 |---|---|---|
-| 已修复 | 38 | 读了实现、确证为真缺陷、已改并进门禁 |
+| 已修复 | 48 | 读了实现、确证为真缺陷、已改并进门禁（38 + 本轮 10） |
 | 核实后不修 | 22 | 读了实现，判为假阳性 / 设计权衡 / 既有降级 |
-| 确认真缺陷·待办 | 29 | 读了实现、确证为真缺陷，但需跨文件 / schema / 设计变更，本批不动 |
+| 确认真缺陷·待办 | 19 | 读了实现、确证为真缺陷，但需跨文件 / schema / 设计变更，本轮仍未动（逐条理由见文末） |
 | 类别判定不修 | 51 | 纯可维护性建议，未逐条读实现（按类别判定不产生运行期缺陷） |
 
 > 诚实性说明：**「类别判定不修」这一类我没有逐条读实现**，只按 `maintainability` 类别批量判定。
 > 它们不产生运行期缺陷，但如果要求逐条读到实现，这一批仍需再过一遍。
+
+## 本轮（第七批，2026-11-29 晚）闭环的 10 条
+
+按「运行期后果排序」挑的，不是按行号顺序：
+
+| 序 | # | 后果 | 改了什么 |
+|---|---|---|---|
+| 1 | 131 | **跨用户数据泄漏**：用户 B 问到与 A 同义的问题会直接拿到 A 的答案（原表只有 query/answer，get 全表取最近邻） | `semantic_cache` 加 `scope` 列（schema + `_migrate_columns` 缺列兼容 + `ix_sc_scope`）；`cache_scope(user)` 纯函数只认 id/user_id/uid/username/email，**刻意不认 display_name**（改名会换域）；get / put / 淘汰全按域；execute 侧补上缺失的工具闸 `int(_ac_tool_n or 0) == 0`；缺列时降级为「缓存不可用」+ 一次告警，**不退回全表比对** |
+| 2 | 129 | 别人的变更标题被注入本轮 prompt | `impact_analyses` 按 `conversation_id` / `created_by` 分叉，不再全表 `ORDER BY id DESC LIMIT 3` |
+| 3 | 134 | 用户只配了 `chat` 时，编排仍对 design/review 放行 | 单向判据改三态：表空⇒白名单 / 有配置但全被黑名单⇒空集 / 否则交集 |
+| 4 | 110 | 撞写锁时编排线程硬等 30s | 取消意图改用短连接（`PRAGMA busy_timeout=2000`） |
+| 5 | 111 | 真被取消的任务会被 `fail()` 覆写状态且无痕 | 异常路径 `logger.warning` 留痕 |
+| 6 | 115 | DB 抖动 = 「用户没喊停」，批次继续烧 | 同上，明确写进日志语义 |
+| 7 | 108 | 中断后补充指令被重复追加两遍 | 注入不再单独 commit，与 requeue 合并单事务 |
+| 8 | 112 | `risks` 为 dict 时 `KeyError` 打崩 | 抽 `_risks_list()`；str 也不再逐字符迭代 |
+| 9 | 102 | 停用词表 1 个元素，从未生效 | 换成 32 条显式短语集合 |
+| 10 | 77 | 空 `block_name` 让 `measure()` 整体抛错（不止错分类） | 占位名归一 + 跳过校验 |
+
+对应门禁：`tools/verify/verify_scan_agent_todo_fixes.py`（57 项 / 6 组变异自证），已登记进
+`tools/gates_manifest.json` 的 pr 层**并补进 `ci.yml`** —— 顺带发现此前 7 个 `verify_scan_*`
+门禁只登记了清单却从未接进 CI（`verify_gate_manifest` 的 G6a 因此长期红着），本轮一并补上。
+
+## 仍未动的 19 条：逐条理由
+
+| # | 文件:行 | 为什么不在这轮动 |
+|---|---|---|
+| 7 | `auto_continue.py:756` | 注释称剥「含未闭合」围栏但正则要求闭合。改成闭合容错会**改动压缩边界**（截断位置整体位移），需真机样本验证压缩率不退化，不是低风险改动 |
+| 11 | `followup.py:49` | TTL 用墙钟，时钟回拨会误失效。改单调时钟需统一全仓时间源（另有多处 `time.time()` 做 TTL），单点改造会造成两套时钟并存 |
+| 27 | `mcp_tool_meta.py:697` | `semantic_names` 的过滤集仍含被 schema 裁剪掉的工具。要改跨函数契约（裁剪结果须回传过滤阶段），收益是候选清单更干净、不影响正确性 |
+| 66 | `agent_todo.py:247` | `user_only` 声明成 kind 并映射到 `ask_user`，但没有任何分类规则能产出它 ⇒ 该 kind 实际不可达。补齐需先定「哪些障碍归用户」，属产品语义决策 |
+| 78 | `context_meter.py:54` | 判据单向（只比对 expected 里列出的块），docstring 却承诺「两侧条数相等」。补齐会让现有 5 处调用的「未登记块」全部变成失败，需同步调整上游，牵动面大 |
+| 80 | `context_compress.py:130` | 有多处散文缺口时省略计数不准（只算片段字符、算不出拼接后的量）。计数只用于提示文案，不影响截断结果 |
+| 86 | `conv_anchors.py:247` | element 锚点丢来源角色（parentId/ownerId 派生的锚点也写成 `dataId=`）。需给锚点加 `role` 字段并落库 —— `anchor["key"]` 目前**根本没存**，属 schema 变更 |
+| 89 | `import_target_guard.py:199` | `judge` 的 fail-open 与 docstring 的 `block` 条件矛盾。改成 fail-close 会让格式异常时**误拦**正常建模请求，需先有误拦率数据 |
+| 91 | `final_content.py:195` | 序数标题正则不避围栏，代码块里的 `## 一、` 会被当章节。要改需抽统一的「围栏内位置」索引，本文件已有 3 处同族问题（91/92），应一起改 |
+| 92 | `final_content.py:276` | 同上（`_CONCL_HEAD_RE` / `_H2_RE` 均不避围栏） |
+| 94 | `final_content.py:439` | 去重时只与本族「最后一个块」和「紧邻下一块」比对，交错血缘会漏。需改算法（按族维护窗口），并有误删风险 |
+| 99 | `loop_guard.py:461` | `validation_pass_sigs` 从不清空 ⇒ 跨轮次残留可让校验被永久硬拦。清空点是契约变更，牵动 47 项既有门禁断言 |
+| 103 | `mcp_tool_meta.py:144` | 字段名以 `'id'` 结尾即当地址坐标，`valid` / `isValid` 会被误判。改判据要枚举真实 schema 字段，需采样 |
+| 107 | `orch_checkpoint.py:207` | `bump_attempt` 吞异常返回 0，与「成功但从未尝试」同形。唯一消费方是测试，改返回值会破坏该测试的语义 |
+| 130 | `execute.py:1150` | 修复工具的 `tool_calls` 未回灌执行。这是**功能缺口**不是缺陷（repair 路径目前只取 content），补齐需要设计 repair 的多轮契约 |
+| 135 | `orchestration.py:43` | `_orchestrable_intents()` 每轮都新开 `get_db()` 查 agents 表，且在最前面（纯内存短路之前）。属性能问题，需加进程内缓存 + 失效策略，本轮不动 |
+| 137 | `orchestration.py:359` | 大 `except Exception` 只写 `self._orch_error`（全仓无读取点）。改成分层捕获要先定「哪些错误该上抛」，否则会把现有降级变成 500 |
+| 138 | `orchestration.py:141` | 团队辅助方法全部 `except: return []/""/None`，瞬时 DB 异常等于「没有团队」。同上，需先定降级语义 |
+| 139 | `session.py:774` | 静默吞异常会丢 HIL 确认的时间线消息。需与 137/138 一起改成统一留痕，单点改会不一致 |
+
 
 ## 逐条清单
 
@@ -95,7 +141,7 @@
 | 74 | medium | `agent/auto_continue.py:368` | bug | 核实后不修 | 比例非数值时退化为 0 是保守方向（不放行超预算续跑） | When any of `degrade_ratio`/`hard_stop_ratio`/`budget_ratio` is non-numeric, unpacking raises and the handler silently sets all three to `0.0`. That d |
 | 75 | medium | `agent/definition.py:8` | maintainability | 类别判定不修 | 纯可维护性建议（死代码/未使用变量/注释措辞/文档与实现差异），不产生运行期缺陷；逐条删除会扩大 diff 面、与本次缺陷修复无关 | All top-level imports in this module are unused dead code: this file only defines `AgentDefinition`, and none of `os/re/json/time/uuid`, `get_db/db_co |
 | 76 | medium | `agent/definition.py:30` | bug | 类别判定不修 | 纯可维护性建议（死代码/未使用变量/注释措辞/文档与实现差异），不产生运行期缺陷；逐条删除会扩大 diff 面、与本次缺陷修复无关 | `hil_level` is stored verbatim with no normalization or enum validation. It is loaded from the DB unvalidated (`agent/registry.py:303` uses `a.get("hi |
-| 77 | medium | `agent/context_meter.py:27` | bug | 确认真缺陷·待办 | context_audit.block_name 可空，聚合键可能撞空串；需 schema 层定 NOT NULL | `context_audit.block_name` is nullable and defaults to `''` (database/schema.py:1137), and the write path deliberately does not block such names (`_au |
+| 77 | medium | `agent/context_meter.py:27` | bug | 已修复 | context_meter：空/NULL block_name 先归一成「(未命名)」再校验，且**跳过**对占位名的校验；原来 vocab.validate_event 直接抛 UnknownEventError，整个 measure() 全灭（不止错分类） | `context_audit.block_name` is nullable and defaults to `''` (database/schema.py:1137), and the write path deliberately does not block such names (`_au |
 | 78 | medium | `agent/context_meter.py:54` | bug | 确认真缺陷·待办 | context_meter 断言单向，与 docstring『两侧条数相等』不符；需补反向断言（会暴露现存数据不一致） | The assertion is one-directional while the docstring promises "两侧条数相等": only blocks listed in `expected` are compared against the measurement. Blocks  |
 | 79 | medium | `agent/context_compress.py:123` | bug | 已修复 | context_compress：只保留尾部时用 MARK_HEAD『前面已省略』（原 MARK_TAIL 与内容语序相反） | Marker is placed *before* the retained tail, so `MARK_TAIL` ("以下内容已省略 …") reads as if the following text were the omitted part, while in fact the foll |
 | 80 | medium | `agent/context_compress.py:130` | bug | 确认真缺陷·待办 | 多 prose gap 时 omitted 是近似值；需 _tail_slice 返回区间而非字符串（重构） | Omitted count is wrong whenever the excerpt has more than one prose gap: `_tail_slice` counts only original segment chars against `budget` but joins s |
@@ -120,20 +166,20 @@
 | 99 | medium | `agent/loop_guard.py:461` | bug | 确认真缺陷·待办 | validation_pass_sigs 从不重置，跨会话可能误拦；需定义重置时机（会话/分支/run） | `validation_pass_sigs` is never reset anywhere in this file. Because callers hard-block validation before execution when `pass_confirmed_n() >= 1` (e. |
 | 100 | medium | `agent/loop_progress.py:137` | bug | 已修复 | loop_progress：结果文本不再用 str(v or '')（原 result=0 与空串混同） | `str(v or "")` conflates legitimate falsy payloads with "empty". A tool returning `{"result": 0}` (e.g. a count/found-count query answering 0), `{"res |
 | 101 | medium | `agent/loop_progress.py:95` | bug | 已修复 | loop_progress：只剥带时间成分的完整时间戳（原把业务截止日期一并吞掉） | This regex strips **every** `YYYY-MM-DD` substring from the result body, not just volatile ingestion timestamps. Retrieval results here are legal/stan |
-| 102 | medium | `agent/mcp_tool_meta.py:824` | bug | 确认真缺陷·待办 | _STOP 折叠成单元素，停用词表实际失效；需核实词表来源 | `.split()` is applied to a string that contains no whitespace, so `_STOP` collapses to a single-element set holding the entire concatenated string. In |
+| 102 | medium | `agent/mcp_tool_meta.py:824` | bug | 已修复 | mcp_tool_meta：_STOP 原来是 set("一串中文字".split()) —— 中间无空白 ⇒ 只得 1 个元素，2~3 字滑窗永远不命中；改成 32 条显式短语集合（含「如何/这个/帮我」等） | `.split()` is applied to a string that contains no whitespace, so `_STOP` collapses to a single-element set holding the entire concatenated string. In |
 | 103 | medium | `agent/mcp_tool_meta.py:144` | bug | 确认真缺陷·待办 | 任意以 'id' 结尾的字段被当地址坐标，会误收；需白名单化 | Any field whose lowercased name merely ends with `'id'` is treated as an address coordinate. Booleans/fields such as `valid`, `isValid`, or `void` pas |
 | 104 | medium | `agent/memory_recall.py:149` | bug | 已修复 | memory_recall：问候前缀正则补 \b（原 'history 表结构'/'okr 怎么建' 被误判纯问候而跳过召回） | `_GREETING_PREFIX_RE` 直接对 ASCII 问候词做无边界前缀匹配（`re.I`），只要 query 以这些字母开头且长度 ≤10 就会被判成"纯问候"而跳过召回。生产调用方还会把 intent 拼进 query（pipeline_parts/memory.py: `query  |
 | 105 | medium | `agent/orch_checkpoint.py:567` | bug | 已修复 | orch_checkpoint：SQL 侧同步排除 interrupted（原 LIMIT 先于 Python 过滤，中断行饿死自动重投） | `LIMIT` is applied in SQL before the `include_interrupted=False` filter runs in Python. The supervisor path (`include_interrupted=False`) therefore dr |
 | 106 | medium | `agent/orch_checkpoint.py:193` | bug | 已修复 | orch_checkpoint：mark_interrupted 返回 rowcount（原返回尝试数冒充成功数） | `mark_interrupted` returns `len(ids)` (the number of ids *attempted*) rather than the number of rows actually updated. The UPDATE excludes terminal ph |
 | 107 | medium | `agent/orch_checkpoint.py:207` | bug | 确认真缺陷·待办 | bump_attempt 吞异常返回 0 与『未尝试』不可区分；需引入显式布尔 | `bump_attempt` swallows any exception from the increment/commit and returns `0`, indistinguishable from a successful bump of a never-attempted run. If |
-| 108 | medium | `agent/orch_checkpoint.py:508` | bug | 确认真缺陷·待办 | apply_resume 的 context 写入与状态提交分事务，中途失败会不一致；需合并事务 | In `apply_resume` the `context` instruction is written and `commit()`ed in a separate transaction from the later `status='ready'` requeue UPDATE. If t |
+| 108 | medium | `agent/orch_checkpoint.py:508` | bug | 已修复 | orch_checkpoint：apply_resume 的指令注入不再单独 commit，与 requeue 合并成单个事务 —— 否则 requeue 失败后指令已落库、下次 resume 会把同一约束再追加一遍 | In `apply_resume` the `context` instruction is written and `commit()`ed in a separate transaction from the later `status='ready'` requeue UPDATE. If t |
 | 109 | medium | `agent/output_contracts.py:181` | bug | 已修复 | output_contracts：泄漏判据去掉 `and path`（顶层 path 是空串 ⇒ 顶层 schema_version 永远检不出） | `path` is falsy at the dict root (empty string), so a top-level `schema_version` protocol key is never flagged even though the docstring defines only  |
-| 110 | medium | `agent/orch_timeout.py:19` | bug | 确认真缺陷·待办 | request_timeout_cancel 跨线程调用，需确认线程安全性；涉及并发契约 | `request_timeout_cancel` is called from the orchestration thread (stream.py:2010) while the caller's main `conn` may still hold an uncommitted write t |
-| 111 | medium | `agent/orch_timeout.py:31` | bug | 确认真缺陷·待办 | 探针异常路径返回『未取消』且无日志；需补日志并定义异常语义 | The probe's exception path returns the "not cancelled" fallback with no logging. When it triggers, the caller at stream.py:3239 calls `TaskQueue.fail( |
-| 112 | medium | `agent/partial_policy.py:139` | bug | 确认真缺陷·待办 | _text_of/_advice_of 直接 slice risks，非 list 时崩；与 [35] 同族但结构更深 | `_text_of` / `_advice_of` / `_has_high_blocked_risk` slice `summary.risks` directly (`(s.get("risks") or [])[:8]`), unlike `_artifacts_of` / `_missing |
+| 110 | medium | `agent/orch_timeout.py:19` | bug | 已修复 | orch_timeout：取消意图改用短连接（PRAGMA busy_timeout=2000），不再沿用全局 30s，避免与主连接未提交的写锁硬等 | `request_timeout_cancel` is called from the orchestration thread (stream.py:2010) while the caller's main `conn` may still hold an uncommitted write t |
+| 111 | medium | `agent/orch_timeout.py:31` | bug | 已修复 | orch_timeout：was_timeout_cancelled 的异常路径改为 logger.warning 留痕，不再静默返回「未取消」（那会让被取消任务被 fail() 覆写状态） | The probe's exception path returns the "not cancelled" fallback with no logging. When it triggers, the caller at stream.py:3239 calls `TaskQueue.fail( |
+| 112 | medium | `agent/partial_policy.py:139` | bug | 已修复 | partial_policy：三处 (s.get("risks") or [])[:8] 收敛到 _risks_list() —— dict 会 KeyError 崩、str 会逐字符迭代出假 risk | `_text_of` / `_advice_of` / `_has_high_blocked_risk` slice `summary.risks` directly (`(s.get("risks") or [])[:8]`), unlike `_artifacts_of` / `_missing |
 | 113 | medium | `agent/partial_policy.py:349` | maintainability | 类别判定不修 | 纯可维护性建议（死代码/未使用变量/注释措辞/文档与实现差异），不产生运行期缺陷；逐条删除会扩大 diff 面、与本次缺陷修复无关 | `evidence_thin` is computed as `(not _ms) and _risks_n == 0`, but the comment above it states three conditions including "且正文很短" — the text-length che |
 | 114 | medium | `agent/orch_interrupt.py:230` | bug | 已修复 | orch_interrupt：改原子 UPDATE + rowcount（原 SELECT→UPDATE 非原子，指令可重复消费） | Non-atomic consume: `SELECT ... WHERE consumed_at=''` followed by a separate `UPDATE ... WHERE id=?` that does not re-assert the unconsumed condition. |
-| 115 | medium | `agent/orch_interrupt.py:186` | bug | 确认真缺陷·待办 | stop_requested 把 DB 失败折叠成同一 False；需三态返回（是/否/未知） | `stop_requested` collapses a DB failure (e.g. `database is locked`) into the same `False` as "no stop requested", and does so silently (no log). A gen |
+| 115 | medium | `agent/orch_interrupt.py:186` | bug | 已修复 | orch_interrupt：stop_requested 的 DB 失败改为 warning 留痕，明确「按未请求停止处理，批次会继续跑」，不再与「确实没停」折叠 | `stop_requested` collapses a DB failure (e.g. `database is locked`) into the same `False` as "no stop requested", and does so silently (no log). A gen |
 | 116 | medium | `agent/pipeline.py:86` | bug | 已修复 | pipeline：intent_keywords 类型归一（原落库成字符串时 join 崩） | `json.loads` 的结果没有做类型归一化。只要某行 `intent_keywords` 落库成字符串 `"null"`（`repo.create_agent` 的注释里就点明过这个坑），或存的是 JSON 对象/含数字元素的数组，`kws` 就会是 `None`/`dict`/非 str 元 |
 | 117 | medium | `agent/pipeline.py:84` | security | 核实后不修 | 假阳性：意图定义属平台全局配置，非用户私有数据，全表读取不构成越权 | 这里的用户隔离是「间接」的：真正的用户过滤只发生在 `registry.load_from_db(conn, user)`，而本 SQL 是全表 `status='active'`，随后用 `has_intent()` 兜底。但 `AgentRegistry.has_intent`（agent/re |
 | 118 | medium | `agent/pipeline.py:90` | bug | 核实后不修 | 只注册不清理需与 registry 的卸载路径一起改，跨文件变更，记录待办 | 只注册、不清理：`IntentRouter.register_keywords`（agent/intent.py:471-474）仅在 `keywords` 非空时覆盖，且全仓没有任何地方清空 `_db_intents`（仅在 `__init__` 初始化）。因此只要同一实例多次调用 `_load_ |
@@ -147,12 +193,12 @@
 | 126 | medium | `agent/pipeline_parts/compression.py:269` | maintainability | 类别判定不修 | 纯可维护性建议（死代码/未使用变量/注释措辞/文档与实现差异），不产生运行期缺陷；逐条删除会扩大 diff 面、与本次缺陷修复无关 | `budget_fn(...)` is wrapped in `except Exception: pass` with no logging. The module's own history notes that a past signature mismatch (missing `histo |
 | 127 | medium | `agent/pipeline_parts/history.py:800` | bug | 已修复 | history：read_only workbook 用后 close（原句柄泄漏） | File-handle leak: `openpyxl.load_workbook(..., read_only=True)` keeps the underlying file open until `wb.close()` is called; it is never closed here,  |
 | 128 | medium | `agent/pipeline_parts/common.py:1030` | maintainability | 核实后不修 | load_forced_skill 的静默吞是刻意降级（技能加载失败不该中断对话） | `load_forced_skill` swallows **every** exception from `get_db()`/`StudioRepo.get_skill_by_name()` and returns `("", set())` with no logging. A transie |
-| 129 | medium | `agent/pipeline_parts/memory.py:305` | bug | 确认真缺陷·待办 | memory『最近变更』查询无作用域过滤，需 impact_analyses 补 branch/会话维度 | 「最近变更」查询**完全没有作用域过滤**（`impact_analyses` 表有 `conversation_id`/`created_by`，branch 存在 `params` JSON 里），因此会取到**其他会话/其他分支、乃至其他用户**的变更源标题并注入本轮 prompt；而本块头部 |
+| 129 | medium | `agent/pipeline_parts/memory.py:305` | bug | 已修复 | memory：impact_analyses 查询按 conversation_id / created_by 分叉；原来全表 ORDER BY id DESC LIMIT 3 会读到别人会话/分支的变更标题并注入本轮 prompt | 「最近变更」查询**完全没有作用域过滤**（`impact_analyses` 表有 `conversation_id`/`created_by`，branch 存在 `params` JSON 里），因此会取到**其他会话/其他分支、乃至其他用户**的变更源标题并注入本轮 prompt；而本块头部 |
 | 130 | medium | `agent/pipeline_parts/execute.py:1150` | bug | 确认真缺陷·待办 | execute：修复工具的 tool_calls 返回值未回填；需改修复协议 | Repair tools are passed to `llm_client.chat(...)` but the returned `tool_calls` are never executed: this call is inside the `for _round` loop's termin |
-| 131 | medium | `agent/pipeline_parts/execute.py:1167` | bug | 确认真缺陷·待办 | execute：语义缓存 key 只含 user_input（无 user/会话），跨用户可能命中他人答案；需扩 key（安全相关，优先） | The semantic-cache write (a) is keyed only on `user_input` (no user/conversation/provider), so answers can leak across users/conversations, and (b) ru |
+| 131 | medium | `agent/pipeline_parts/execute.py:1167` | bug | 已修复 | 执行面 + 存储面一起修：semantic_cache 加 scope 列（schema + migrations 缺列兼容 + 索引），cache_scope(user) 只认 id/username（不认 display_name），get/put/淘汰全按域；execute 侧补上缺失的 int(_ac_tool_n or 0) == 0 工具闸；缺列时降级为「缓存不可用」并告警，绝不退回全表比对 | The semantic-cache write (a) is keyed only on `user_input` (no user/conversation/provider), so answers can leak across users/conversations, and (b) ru |
 | 132 | medium | `agent/pipeline_parts/prompt.py:389` | bug | 已修复 | prompt：三元方向改正（原超长不加省略号、短了反而加） | The ternary is inverted. `_assemble_role_sections` is only called when `len(raw) > cap`; after folding `_ROLE_TRIMMED`, when the result *already fits* |
 | 133 | medium | `agent/pipeline_parts/prompt.py:327` | bug | 已修复 | prompt：schema 按完整行回退，不再硬切出半截 JSON | Slicing the serialized JSON at an arbitrary byte offset produces a *malformed* JSON fragment (truncated mid-object/mid-string) inside the ```json bloc |
-| 134 | medium | `agent/pipeline_parts/orchestration.py:0` | bug | 确认真缺陷·待办 | orchestration 回退条件混淆『表里无 sub Agent』与『全被黑名单排除』；需区分两态 | 回退条件把「表里没有任何 sub Agent」和「表里有配置但全被黑名单排除」当成同一种情况。后一种（例如只配了 `chat`/`system_mgmt`）会重新拿到旧硬编码白名单，于是 `_needs_orchestration` 仍会对 `design`/`review` 等意图放行编排，而实际 |
+| 134 | medium | `agent/pipeline_parts/orchestration.py:0` | bug | 已修复 | orchestration：改为三态 —— 表空 ⇒ 回退白名单；有配置但全被黑名单排除 ⇒ 返回空集（尊重配置，不回退）；否则取交集 | 回退条件把「表里没有任何 sub Agent」和「表里有配置但全被黑名单排除」当成同一种情况。后一种（例如只配了 `chat`/`system_mgmt`）会重新拿到旧硬编码白名单，于是 `_needs_orchestration` 仍会对 `design`/`review` 等意图放行编排，而实际 |
 | 135 | medium | `agent/pipeline_parts/orchestration.py:43` | performance | 确认真缺陷·待办 | _orchestrable_intents 每轮新开连接查 agents 表；需加进程内缓存（性能项） | `_orchestrable_intents()` 每轮对话都会新开一次 `get_db()` 并查询 agents 表，且 `_needs_orchestration` 把它放在**最前面**（`len(t) < 6` 短噪声 / `has_attachments` 这些纯内存短路之前），所以连「 |
 | 136 | medium | `agent/pipeline_parts/orchestration.py:414` | maintainability | 类别判定不修 | 纯可维护性建议（死代码/未使用变量/注释措辞/文档与实现差异），不产生运行期缺陷；逐条删除会扩大 diff 面、与本次缺陷修复无关 | 这段读回计划是死代码：`_plan_rows` / `_done` / `_goal` / `_plan_dict` 构造出来后没有任何消费点（`card_data` 里的 plan 用的是上面由 `orch["data"].tasks` 得到的 `plan_meta`，`saved_flow_id |
 | 137 | medium | `agent/pipeline_parts/orchestration.py:359` | maintainability | 确认真缺陷·待办 | orchestration 把 import/DB/planner 全包进一个 except 只写 _orch_error；需分阶段留痕 | `except Exception` 把 import、DB 读取、`run_planner_plan` 全包在一起，只写一个 `self._orch_error`（全仓没有任何读取点，见 common.py 仅初始化），既不落日志也不再抛出。结果是真正的编程/配置错误（如 planner 接口签名 |

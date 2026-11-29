@@ -191,7 +191,11 @@ def stop_requested(conn, run_id: int) -> bool:
             return _phase_of(c, rid) in STOP_PHASES
         finally:
             c.close()
-    except Exception:
+    except Exception as e:
+        # 2026-11-29 OCR 审查（medium）：原为裸 `return False`，DB 失败（如 database is locked）
+        # 与"没有停止请求"折叠成同一个值且无痕迹 ⇒ 用户点了停止、批次继续跑，无人知道为什么。
+        # 契约保持"永不抛"，但降级必须可观测。
+        logger.warning("stop 探针查询失败，按『未请求停止』处理（批次会继续跑）: %s", e)
         return False
 
 

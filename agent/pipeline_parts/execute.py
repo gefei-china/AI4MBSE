@@ -653,11 +653,13 @@ class ExecuteMixin:
             try:
                 from core import config as _cfg
                 if _cfg.as_bool("semantic_cache", "enabled", False):
-                    from adapters.semantic_cache import SemanticCache
+                    from adapters.semantic_cache import SemanticCache, cache_scope
                     from database import get_db
                     _cc = get_db()
                     try:
-                        _cache_hit = SemanticCache.get(_cc, user_input)
+                        # 2026-11-29 OCR 审查（medium/安全）：必须按用户作用域读，
+                        # 否则会命中别的用户同问句的答案（含其项目数据）。
+                        _cache_hit = SemanticCache.get(_cc, user_input, scope=cache_scope(user))
                     finally:
                         _cc.close()
             except Exception:
@@ -1155,16 +1157,24 @@ class ExecuteMixin:
                         # 收尾失败不得让整个请求失败（至少已有工具结果可展示）
                         llm_content = llm_content or ""
                 # P2：纯问答且无工具调用 → 写入语义缓存（供后续相似查询直返）
+                # 2026-11-29 OCR 审查（medium/安全）：原闸门 `not msg.get("tool_calls")`
+                # 是**最终那次生成**的 tool_calls，而工具早已在国内跑过 —— 这个条件恒成立，
+                # 于是"工具辅助答案"（含真实项目数据）也会入库，与注释承诺的
+                # "只有无工具的纯问答才缓存"相反。补 `_ac_tool_n == 0`：
+                # 本轮只要真跑过工具，就不进语义缓存。
                 if intent in ("chat", "knowledge_qa") and not att_blocks \
-                        and not _clarify_req and not msg.get("tool_calls") and llm_content:
+                        and not _clarify_req and not msg.get("tool_calls") and llm_content \
+                        and int(_ac_tool_n or 0) == 0:
                     try:
                         from core import config as _cfg
                         if _cfg.as_bool("semantic_cache", "enabled", False):
-                            from adapters.semantic_cache import SemanticCache
+                            from adapters.semantic_cache import SemanticCache, cache_scope
                             from database import get_db
                             _cc = get_db()
                             try:
-                                SemanticCache.put(_cc, user_input, llm_content)
+                                # 2026-11-29 OCR 审查（medium/安全）：写入带用户作用域
+                                SemanticCache.put(_cc, user_input, llm_content,
+                                                  scope=cache_scope(user))
                             finally:
                                 _cc.close()
                     except Exception:

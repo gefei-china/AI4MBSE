@@ -302,8 +302,33 @@ class MemoryMixin:
                 if views:
                     lines.append(f"视图：{'、'.join(str(r['name'])[:12] for r in views)}（{len(views)} 个）")
                 # 最近变更影响分析（快照可追溯）
-                impacts = conn.execute(
-                    "SELECT change_source, title, created_at FROM impact_analyses ORDER BY id DESC LIMIT 3").fetchall()
+                # 2026-11-29 OCR 审查（medium）：原查询是全表 `ORDER BY id DESC LIMIT 3`，
+                # 无任何作用域过滤 ⇒ A 会话（乃至别的用户）做过的变更分析会出现在
+                # 本会话的上下文里，既是跨会话串档也是跨用户泄漏。
+                # 口径：有会话上下文就按本会话取；会话为 0（新会话/无上下文）时
+                # 退回按当前用户取（created_by 为审计归属），两者都为空则不注入。
+                _imp_uid = ""
+                # 不包 try/except：`or {}` + isinstance 已把非 dict 情况挡住，`.get`/`str`
+                # 不会抛；再加一层 `except: _imp_uid = ""` 只会多一条静默兜底
+                # （本仓 verify_silent_except_ledger 只卡劣化，故新增静默路径必须避免）。
+                _ctx0 = getattr(self, "_mem_ctx", None) or {}
+                _u0 = _ctx0.get("user") if isinstance(_ctx0, dict) else None
+                if isinstance(_u0, dict):
+                    _imp_uid = str(_u0.get("id") or _u0.get("username") or _u0.get("display_name") or "")
+                elif _u0:
+                    _imp_uid = str(_u0)
+                if conversation_id:
+                    impacts = conn.execute(
+                        "SELECT change_source, title, created_at FROM impact_analyses "
+                        "WHERE conversation_id=? ORDER BY id DESC LIMIT 3",
+                        (int(conversation_id),)).fetchall()
+                elif _imp_uid:
+                    impacts = conn.execute(
+                        "SELECT change_source, title, created_at FROM impact_analyses "
+                        "WHERE created_by=? ORDER BY id DESC LIMIT 3",
+                        (_imp_uid,)).fetchall()
+                else:
+                    impacts = []
                 if impacts:
                     _il = []
                     for r in impacts:
