@@ -20,11 +20,11 @@ function cardCandidates(cd) {
   const cands = cd.candidates||[];
   const confs = cd.conflicts||[];
   let items = cands.slice(0,4).map((c,i)=>`
-    <div class="rc-item"><span class="st b">#${i+1}</span><span class="txt" title="${c.text||''}">${c.text||''}</span><span class="meta">来源：${c.source||'-'} · 分 ${c.score||0}</span></div>`).join('');
+    <div class="rc-item"><span class="st b">#${i+1}</span><span class="txt" title="${escA(c.text||'')}">${esc(c.text||'')}</span><span class="meta">来源：${esc(c.source||'-')} · 分 ${esc(c.score||0)}</span></div>`).join('');
   if(cands.length>4) items += `<div class="rc-item" style="justify-content:center;color:var(--mut);">… 其余 ${cands.length-4} 条见完整报告</div>`;
   let confHtml = '';
   if(confs.length){
-    confHtml = `<div class="rc-warn">⚠ 检测到 ${confs.length} 项冲突：${confs.slice(0,2).map(c=>`${c.new} ↔ ${c.existing}`).join('；')}${confs.length>2?' 等':''}</div>`;
+    confHtml = `<div class="rc-warn">⚠ 检测到 ${confs.length} 项冲突：${confs.slice(0,2).map(c=>`${esc(c.new)} ↔ ${esc(c.existing)}`).join('；')}${confs.length>2?' 等':''}</div>`;
   }
   return `
     <div class="rc-chip b">📋 需求分析</div>
@@ -147,7 +147,7 @@ function cardReview(cd) {
       </div>
     </div>
     <div style="margin-top:8px;">${issueList||'<div style="color:var(--mut);font-size:13.5px;">未发现问题</div>'}</div>
-    <div class="${conclusion}">${cd.conclusion==='不通过'?'✖':'✔'} 评审结论：${cd.conclusion||'-'}</div>
+    <div class="${conclusion}">${cd.conclusion==='不通过'?'✖':'✔'} 评审结论：${esc(cd.conclusion||'-')}</div>
     <button class="btn sm ghost" style="margin-top:8px;" onclick="openPreviewReport('预评审校验 · 完整报告', panelReview(${JSON.stringify(cd).replace(/"/g,'&quot;')}))">📄 查看完整报告</button>`;
 }
 

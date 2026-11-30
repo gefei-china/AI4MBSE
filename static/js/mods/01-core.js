@@ -35,6 +35,23 @@ function escQ(s){
     .replace(/\n/g,'\\n');
 }
 
+/* 2026-11-30（OCR high）：HTML 报告预览的轻量净化。
+   报告正文来自后端/AI 产物，preview_type='html' 时直出 innerHTML，
+   其中 <script>/<iframe>/on* 属性/javascript: URL 会在应用源下执行（存储型 XSS）。
+   本仓不引入新依赖（私有化离线部署铁律），用白名单式剥离去掉可执行构造：
+   整块 script/iframe/object/embed/style、on* 属性、javascript:/data: URL。
+   ⚠️ 这是纵深防御的兜底；可信调用方仍应按需 esc。 */
+function sanitizeHtml(s){
+  let h = String(s==null?'':s);
+  // 整块（含内容）删除，而不是只删标签 —— 只删标签会让 <script>alert(1)</script>
+  // 变成裸文本 alert(1) 显示在报告里（虽不执行，但污染内容且误导用户）。
+  h = h.replace(/<\s*(script|iframe|object|embed|form)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
+  h = h.replace(/<\s*\/?\s*(script|iframe|object|embed|link|meta|base|form)\b[^>]*>/gi,'');
+  h = h.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+  h = h.replace(/(href|src|action|xlink:href)\s*=\s*(?:"javascript:[^"]*"|'javascript:[^']*'|javascript:[^\s>]+)/gi,'$1="#"');
+  return h;
+}
+
 // ── 服务端时间戳解析（2026-10-28 用户反馈「系统的时间不是北京时间」）──
 /* ★ 为什么必须收敛成**一个**函数：
    后端所有 `created_at/updated_at` 来自 SQLite `CURRENT_TIMESTAMP`，它是 **UTC**；

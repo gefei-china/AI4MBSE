@@ -297,7 +297,7 @@ function ensureMermaid(cb){
   _mermaidLoading = true;
   const s = document.createElement('script');
   s.src = '/static/lib/mermaid.min.js';
-  s.onload = ()=>{ try{ window.mermaid.initialize({startOnLoad:false, securityLevel:'loose', theme:'neutral'}); }catch(e){} cb(); };
+  s.onload = ()=>{ try{ window.mermaid.initialize({startOnLoad:false, securityLevel:'strict', theme:'neutral'}); }catch(e){} cb(); };
   s.onerror = ()=>{ _mermaidLoading = false; toast('Mermaid 库加载失败（/static/lib/mermaid.min.js）'); };
   document.head.appendChild(s);
 }
@@ -403,7 +403,12 @@ function renderMessage(m) {
   if(m.role==='assistant' && m.id && cites.length) {
     (window._msgCites = window._msgCites || {})[m.id] = _cv ? _cv.list : cites;
   }
-  const contentHtml = m.role==='assistant' ? renderMarkdown(bodySrc, cites, _cv) : bodySrc;
+  // ★ 2026-11-30（OCR high）：user 消息统一在这里转义。
+  //   历史加载（03-chat renderMessagesChunked）传服务端原文，live-send（12-chatsend）
+  //   此前传 esc(msg) 预转义 —— 两条路径口径不一致，历史里的 `<img onerror=...>` 会
+  //   直接进 innerHTML。改为渲染层单点负责：原文一律 esc()，调用方不得预转义。
+  const contentHtml = m.role==='assistant' ? renderMarkdown(bodySrc, cites, _cv)
+                    : esc(bodySrc);
   let html = `<div class="msg ${cls}"${m.id?` id="msg-${m.id}" data-mid="${m.id}"`:''}><span class="who">${who}</span><div class="msg-inner">`;
 
   /* ★ 2026-10-28（用户反馈「用户输入内容较多，直接都展示出来，导致页面拉的很长，
@@ -537,8 +542,8 @@ function renderMessage(m) {
       }
       if(cd.intent) {
         const hl = (cd.hil_level||'').toLowerCase();
-        const hilBadge = cd.hil_level ? `<span class="hil ${hl.startsWith('l2')?'l2':hl.startsWith('l1')?'l1':'l0'}">HIL ${cd.hil_level}</span>` : '';
-        const kb = (cd.kb_tags||[]).length ? ` ｜ 知识库：${cd.kb_tags.map(t=>'#'+t).join(' ')}` : '';
+        const hilBadge = cd.hil_level ? `<span class="hil ${hl.startsWith('l2')?'l2':hl.startsWith('l1')?'l1':'l0'}">HIL ${esc(cd.hil_level)}</span>` : '';
+        const kb = (cd.kb_tags||[]).length ? ` ｜ 知识库：${cd.kb_tags.map(t=>'#'+esc(t)).join(' ')}` : '';
         // ★★ 2026-10-29（实测 conv 9751，排查时我自己都误读过一次）：
         //   `cd.confidence` 是**检索置信度**（retrieval.confidence），不是意图置信度；
         //   而意图置信度在 `cd.intent_confidence`。原实现把「置信度 x.xx」紧跟在
@@ -549,11 +554,11 @@ function renderMessage(m) {
         const iconf = (cd.intent_confidence != null) ? Number(cd.intent_confidence) : null;
         const rconf = (cd.confidence != null) ? Number(cd.confidence) : null;
         const intentPart = iconf != null
-          ? ` 意图：${cd.intent}（意图置信 ${iconf.toFixed(2)}）`
-          : ` 意图：${cd.intent}`;
-        const retrPart = `来源：${cd.source}（图谱${cd.graph_count||0} / 向量${cd.vector_count||0}）`
+          ? ` 意图：${esc(cd.intent)}（意图置信 ${iconf.toFixed(2)}）`
+          : ` 意图：${esc(cd.intent)}`;
+        const retrPart = `来源：${esc(cd.source)}（图谱${cd.graph_count||0} / 向量${cd.vector_count||0}）`
           + (rconf != null ? ` 检索置信 ${rconf.toFixed(2)}` : '');
-        html += `<div style="margin-top:8px;font-size:12.5px;color:var(--mut);">${cd.agent?`<b>${cd.agent}</b> `:''}${hilBadge}${intentPart} ｜ ${retrPart}${kb}</div>`;
+        html += `<div style="margin-top:8px;font-size:12.5px;color:var(--mut);">${cd.agent?`<b>${esc(cd.agent)}</b> `:''}${hilBadge}${intentPart} ｜ ${retrPart}${kb}</div>`;
       }
       // P0：结论速览面板（资料库与AI建模优化 §2）—— 默认展开，集中阅读最终结论
       const summaryHtml = renderSummaryPanel(cd);

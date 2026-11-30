@@ -3430,6 +3430,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "前端 high（rest 批 46 条 security 中约 20 条属性上下文类）修复门禁：esc() 只转义 &<>，用在 title=/value=/alt=/placeholder=/data-*= 等双引号 HTML 属性里时，值含 \" 可闭合属性注入任意 handler（存储型 XSS）；33 文件 264 处属性内 esc→escA，39-coverage 的 covEsc 别名改委托 escA。另修上一批 inline JS 收敛时引入的回归：59 处文本节点里误用 escQ（会产生 \\' 字面反斜杠，用户看到多余反斜杠），文本节点恢复 esc()；inline JS 单引号字面量的 escQ 保持不变。未转义 innerHTML 类补 esc：06-cards 的 ex.brief.goal、31-admin 角色 option 的 r.name、20-docs 的 d.version、54-ont-runtime 的 q/o.name/o.entity_type/x.pref_label/c.name 等。判据 4 项：全仓 HTML 属性内无裸 esc、文本节点内无 escQ、covEsc 委托 escA、变异自证（esc 对含 \" 值确实闭合属性而 escA 不会）。实测 4/4。"
+},
+  {
+   "script": "verify_html_xss.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "前端 high 第二批（rest 批 46 条 security 中未转义 innerHTML 类）：05-markdown 的 card_data 字段（agent/intent/source/hil_level/kb_tags）来自模型/管线，直出 innerHTML 可注入标记；用户消息体历史上从服务端原文直出（真库实测存在含 <IR-3> 的用户消息，DOM 被破坏），live-send 却传 esc(msg) 预转义 —— 两条路径口径不一致；改为渲染层单点负责 user 内容 esc()，live-send 传原文，避免双重转义。09-impact 市场描述/版本/安装数、08-sysmlview 候选文本/冲突/评审结论、06-cards 的 ex.brief.goal 均补 esc/escA。04-artifacts 的 preview_type='html' 直出后端/AI 报告 → 新增中央 sanitizeHtml() 轻量净化（整块删 script/iframe/object/embed/form，剥事件属性与 javascript: URL，保留正常标记；私有化离线部署不引入新依赖）；05-markdown 的 Mermaid securityLevel 由 loose 改 strict。判据 14 项：字段转义 5 组、sanitizeHtml 真跑 6 组（含变异自证）、Mermaid 收紧、live-send 契约、语法全过。实测 14/14。"
 }
  ]
 }

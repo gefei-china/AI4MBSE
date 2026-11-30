@@ -1033,14 +1033,14 @@ function dispDescr(it){
   // 2026-08-28：descr 为 URL 时显示为端点地址（工具卡片常见：descr 误存 URL），否则原样；空则占位
   // 2026-09-01：市场统一后新 API 返回 description（旧轨 descr），兼容双字段
   const d = ((it && (it.description ?? it.descr)) || '').trim();
-  if(/^https?:\/\//i.test(d)) return '🔗 端点：' + d;
-  return d || '暂无描述';
+  if(/^https?:\/\//i.test(d)) return '🔗 端点：' + esc(d);
+  return esc(d) || '暂无描述';
 }
 function cardMeta(it){
   const seg = [];
-  if(it.version) seg.push('v'+it.version);
+  if(it.version) seg.push('v'+esc(it.version));
   if(it.category) seg.push(esc(it.category));
-  if(it.install_count!=null) seg.push('安装 '+it.install_count);
+  if(it.install_count!=null) seg.push('安装 '+esc(it.install_count));
   return seg.length ? '<div style="font-size:12px;color:var(--mut);margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;"><span class="fpill gray">'+seg.join('</span><span class="fpill gray">')+'</span></div>' : '';
 }
 // 插件库子模块 tab 切换（Agent/技能/工具/插件市场）

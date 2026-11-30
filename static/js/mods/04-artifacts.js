@@ -490,7 +490,7 @@ function renderPreviewBody(a){
           ${fid?`<button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" onclick="artDownload(${fid})">📦 下载产物</button>`:''}
         </div>`;
     } else {
-      bodyEl.innerHTML = (content ? `<div style="font-size:13.5px;line-height:1.7;max-width:100%;overflow-wrap:break-word;">${a.preview_type === 'html' ? content : renderMarkdown(content)}</div>` : '<span style="color:var(--mut);">暂无预览内容</span>');
+      bodyEl.innerHTML = (content ? `<div style="font-size:13.5px;line-height:1.7;max-width:100%;overflow-wrap:break-word;">${a.preview_type === 'html' ? sanitizeHtml(content) : renderMarkdown(content)}</div>` : '<span style="color:var(--mut);">暂无预览内容</span>');
     }
   } else {
     const content = a.preview_content || a.content || '';

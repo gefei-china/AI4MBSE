@@ -336,7 +336,7 @@ async function drainQueuedTurns(cid){
       if(!area) break;
       const msg = body.message || '请查看我附加的材料，并据此继续。';
       const atts = body.attachments || [];
-      area.insertAdjacentHTML('beforeend', renderMessage({role:'user', content:esc(msg), attachments:atts}));
+      area.insertAdjacentHTML('beforeend', renderMessage({role:'user', content:msg, attachments:atts}));
       const aiBox = document.createElement('div');
       aiBox.className = 'msg ai';
       aiBox.id = 'stream-ai';
@@ -502,7 +502,7 @@ async function sendChat() {
   //   长会话里重解析副作用（图片重载/异步高度塌缩瞬间 scrollHeight 骤减 ⇒ scrollTop
   //   被钳到 0）正是「发送后页面跳到最上方」的根因。insertAdjacentHTML 只在末尾
   //   追加新节点，既有节点原样保留（长会话还顺带省一次全量重排）。
-  area.insertAdjacentHTML('beforeend', renderMessage({role:'user', content:esc(msg), attachments:atts}));
+  area.insertAdjacentHTML('beforeend', renderMessage({role:'user', content:msg, attachments:atts}));
   // V2.3.2 流式：AI 消息容器（streaming 态,追加 delta）；V2.4 会话内执行过程块（思考/子智能体/工具）
   const aiBox = document.createElement('div');
   aiBox.className = 'msg ai';
