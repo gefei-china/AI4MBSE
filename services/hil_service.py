@@ -17,7 +17,10 @@
 """
 import hashlib
 import json
+import logging
 from datetime import datetime, timedelta
+
+logger = logging.getLogger(__name__)
 
 # 写类工具白名单（其余默认只读）。新增写工具在此登记。
 WRITE_TOOLS = {"entity_create", "relation_create", "entity_update", "entity_delete", "relation_delete"}
@@ -115,6 +118,22 @@ def classify_action(name: str, side_effect: str = "", se_source: str = "",
         return {"match_key": MATCH_MCP_WRITE, "kind": "write",
                 "source": "mcp_verb+derived" if _bumped else "mcp_verb"}
     return {"match_key": MATCH_READ, "kind": "read", "source": "default_read"}
+
+
+def _fit_items_payload(items: list, cap: int = 8000) -> list:
+    """只保留能完整 JSON 序列化的最新若干项；绝不按字符截断产生半截 JSON。
+
+    ★ W1：旧写法 `json.dumps(items)[:8000]` 会在对象中间切断，后续
+    `json.loads(batch_items)` 失败并被吞成空列表 ⇒ 执行时回落单条 payload，
+    已批准的第 2..N 笔写操作静默不执行。这里宁愿丢最旧项并留日志，也不产出坏 JSON。
+    """
+    kept = list(items)
+    while kept:
+        if len(json.dumps(kept, ensure_ascii=False)) <= cap:
+            return kept
+        logger.warning("HIL batch_items 超长，丢弃最旧的一项（%s）", kept[0].get("tool"))
+        kept.pop(0)
+    raise ValueError("单条 HIL batch_item 超过 %d 字符，拒绝写入半截 JSON" % cap)
 
 
 def _batch_target(arguments: dict) -> str:
@@ -342,6 +361,14 @@ class HILService:
                             _items = []
                     except Exception:
                         _items = []
+                    # ★ W1：合并项自己的幂等键也要参与去重，否则重复提交第 2..N 笔
+                    #   只匹配主单 idem_key，永远不命中 ⇒ 同一写操作重复入队。
+                    if _idem and any(
+                            str(x.get("idem_key") or "") == _idem
+                            for x in _items if isinstance(x, dict)):
+                        out = HILService.get(conn, int(bd.get("id") or 0)) or {}
+                        out["idempotent_hit"] = True
+                        return out
                     # ★ 2026-10-28（真机清库实测）：**必须存完整参数**。
                     #   初版只存 {tool, preview, target} ⇒ 批准后只能执行主单那 1 笔，
                     #   合并进来的第 2..N 笔**永远不执行**，而用户以为"批准了 N 项"
@@ -354,15 +381,21 @@ class HILService:
                                    #   approve/reject=已决；result 只存短摘要（≤200），
                                    #   完整回执仍在 result_json，避免 8000 截断把 JSON 切坏。
                                    "decision": "", "decided_by": "", "decided_at": "",
-                                   "result": ""})
-                    _try_items = json.dumps(_items, ensure_ascii=False)[:8000]
+                                   "result": "", "idem_key": _idem})
+                    _items = _fit_items_payload(_items)
+                    _try_items = json.dumps(_items, ensure_ascii=False)
                     try:
                         conn.execute(
                             "UPDATE hil_confirmations SET batch_count=?, batch_items=? WHERE id=?",
                             (_n, _try_items, bd.get("id")))
                         conn.commit()
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        # ★ W1：合并写库失败必须可见；旧写法吞掉后仍返回合并成功，
+                        #   新写请求既不在库里也没回执，调用方以为已入队。
+                        logger.error("HIL 批次合并写库失败：%s", e)
+                        out = HILService.get(conn, int(bd.get("id") or 0)) or {}
+                        out["batch_merge_failed"] = True
+                        return out
                     out = HILService.get(conn, int(bd.get("id") or 0)) or {}
                     out["batch_merged"] = True
                     out["idempotent_hit"] = True
@@ -620,13 +653,13 @@ class HILService:
                 return {"status": _r2.get("status") or "pending",
                         "payload": _r2.get("payload") or {}, "row": _r2,
                         "raced": True}
-        except Exception:
-            # 旧库/异常 ⇒ 退回无条件更新（**不丢决策**）
-            conn.execute(
-                "UPDATE hil_confirmations SET status=?, decided_by=?, decided_at=? WHERE id=?",
-                (new_status, decided_by or "", datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                 conf_id))
-            conn.commit()
+        except Exception as e:
+            # ★ W1：异常时无条件 UPDATE 会覆盖并发决策。改为不写库、如实返回现状与错误。
+            logger.error("HIL decide 更新失败，未改变确认单状态：%s", e)
+            _now = HILService.get(conn, conf_id) or row
+            return {"status": _now.get("status") or row.get("status") or "pending",
+                    "payload": row["payload"], "row": _now, "raced": True,
+                    "error": str(e)}
         return {"status": new_status, "payload": row["payload"], "row": row}
 
     @staticmethod
@@ -696,11 +729,12 @@ class HILService:
                 return {"status": _r2.get("status") or "pending",
                         "payload": _r2.get("payload") or {}, "row": _r2,
                         "raced": True}
-        except Exception:
-            conn.execute(
-                "UPDATE hil_confirmations SET status=?, batch_items=? WHERE id=?",
-                (_new_status, json.dumps(items, ensure_ascii=False)[:8000], conf_id))
-            conn.commit()
+        except Exception as e:
+            logger.error("HIL decide_items 更新失败，未改变确认单状态：%s", e)
+            _now = HILService.get(conn, conf_id) or row
+            return {"status": _now.get("status") or row.get("status") or "pending",
+                    "payload": row["payload"], "row": _now, "raced": True,
+                    "error": str(e)}
         return {"status": _new_status, "payload": row["payload"],
                 "row": HILService.get(conn, conf_id) or row,
                 "applied": applied, "skipped": skipped,

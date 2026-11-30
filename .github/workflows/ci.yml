@@ -526,6 +526,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_p0_batch12.py
 
+      # W1 写入审批链：发布闸门、自动批准作用域、HIL 幂等与批次 JSON、三元组身份与事务。
+      - name: Guard W1 写入审批链修复（22 项 + 3 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_w1_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

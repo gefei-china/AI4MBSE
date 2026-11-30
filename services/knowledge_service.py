@@ -43,6 +43,10 @@ class KnowledgeService(BaseService):
                                     operator=actor, dup_action=dup_action, triple_only=triple_only)
         # P0 发布门禁：仅 AI 建模批次（sysml_version_id>0）在确认后生成发布合并请求
         result["gate"] = self._ingest_gate_for(batch_id, selected_ids, actor)
+        # ★ W1：门禁异常时显式失败，不让"已确认入库"的回执掩盖未过闸事实。
+        if result["gate"].get("status") == "error":
+            result["ok"] = False
+            result["gate_error"] = result["gate"].get("error") or ""
         from core.audit import audit
         audit(actor, "v2g_confirm",
               f"向量转图谱确认: 入库 {result['confirmed']} / 拒绝 {len(result['rejected'])}"
@@ -75,8 +79,9 @@ class KnowledgeService(BaseService):
                                        source_type="ai_generated", operator=actor,
                                        detail=f"AI 建模批次 {batch_id or '(勾选)'} 发布")
         except Exception as e:  # noqa: BLE001
-            logger.warning("入库发布门禁未触发（向后兼容）: %s", e)
-            return {"enabled": False, "status": "off", "error": str(e)}
+            # ★ 2026-11-30（W1）：门禁执行失败绝不能伪装成"未启用"——调用方据此放行发布。
+            logger.error("入库发布门禁执行失败（不再伪装成未启用）: %s", e)
+            return {"enabled": True, "status": "error", "error": str(e)}
 
     def v2g_reject(self, candidate_ids, reason: str = "", actor: str = "system") -> dict:
         """S4：批量驳回候选（人工确认不符合本体/业务要求，标记 rejected 保留审计）。
@@ -449,7 +454,9 @@ class KnowledgeService(BaseService):
                 errors.append(f"版本 {v['version_label']}: {e}")
             ver_details.append(detail)
         # 工程入库 = 用户已在向导拍板 → 本工程版本的待审三元组自动批准 → 落个人分支图库
-        vids = [v["id"] for v in versions]
+        # ★ W1：失败版本产生的半成品三元组不得随成功版本一起自动批准入图。
+        vids = [v["id"] for v, d in zip(versions, ver_details)
+                if isinstance(d, dict) and d.get("ok") is True]
         if vids:
             ph = ",".join("?" * len(vids))
             cur = self.conn.execute(
@@ -532,6 +539,10 @@ class KnowledgeService(BaseService):
                  "review_queue": 0, "triples_approved": 0, "entities_written": 0,
                  "relations_written": 0}
         ledger_err = ""
+        # ★ W1：三元组表没有 batch_id 列，用入库前 ID 水位界定"本批产生的行"，
+        #   防止并发入库时把别人的 pending 三元组一并批准。
+        _max_triple_id = self.conn.execute(
+            "SELECT COALESCE(MAX(id),0) FROM triples").fetchone()[0]
         try:
             st = sysml_to_candidates(self.conn, content, version_id=version_id,
                                      model_name=model_name, source="json")
@@ -549,7 +560,8 @@ class KnowledgeService(BaseService):
             cur = self.conn.execute(
                 "UPDATE triples SET status='approved', review_decision='approve', "
                 "reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP "
-                "WHERE status='pending' AND created_at >= ?", [actor, t0_str])
+                "WHERE status='pending' AND created_at >= ? AND id>?",
+                [actor, t0_str, _max_triple_id])
             stats["triples_approved"] = cur.rowcount
             self.conn.commit()
             from services.triple_commit import commit_approved_triples

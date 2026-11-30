@@ -103,17 +103,31 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
     from core.domain.ontology_semantics import GraphStore
     gs = GraphStore(conn)
     from services.triple_store import triple_id as _tid  # noqa: F401
+    # ★ W1：旧写法固定取最小 limit 行，不可解析的行会永久占据窗口，
+    #   后续所有可落图行饿死。改为多取一批 + 把无法解析的行显式标 blocked。
     approved = conn.execute(
-        "SELECT * FROM triples WHERE status='approved' AND graph_stored=0 ORDER BY id LIMIT ?",
-        (limit,)).fetchall()
+        "SELECT * FROM triples WHERE status='approved' AND graph_stored=0 "
+        "AND COALESCE(review_status,'')!='blocked' ORDER BY id LIMIT ?",
+        (limit * 4,)).fetchall()
     if not approved:
         return {"processed": 0, "entities": 0, "relations": 0}
     # Phase1：实体（type 三元组）→ create_node，收集 (name,type)→eid
     name_to_id = {}
     created_entities = []
     created_relations = []
-    if conn.in_transaction is False:
+    own_tx = not conn.in_transaction
+    if own_tx:
         conn.execute("BEGIN IMMEDIATE")
+
+    def _eid_for(name, etype=None):
+        if etype and (name, etype) in name_to_id:
+            return name_to_id[(name, etype)]
+        for (n, _t), eid in name_to_id.items():
+            if n == name:
+                return eid
+        return ""
+
+    unresolved = []
     try:
         for t in approved:
             if t["predicate"] != "type":
@@ -122,7 +136,8 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
             etype = t["object_value"] or "实体"   # type 三元组 object_value = 实体类型
             # 判重：同名同类型已存在 → 复用
             exist = conn.execute(
-                "SELECT id FROM entities WHERE name=? AND entity_type=? AND status!='deprecated' LIMIT 1",
+                "SELECT id FROM entities WHERE name=? AND entity_type=? "
+                "AND branch='personal' AND status!='deprecated' LIMIT 1",
                 (ename, etype)).fetchone()
             if exist:
                 eid = exist["id"]
@@ -148,7 +163,7 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
                                  (t["sysml_version_id"], nid))
                 eid = nid
                 created_entities.append(nid)
-            name_to_id.setdefault(ename, eid)
+            name_to_id.setdefault((ename, etype), eid)
             conn.execute(
                 "UPDATE triples SET subject_id=?, graph_entity_id=?, graph_stored=1 WHERE id=?",
                 (eid, eid, t["id"]))
@@ -158,12 +173,17 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
                 continue
             if t["object_type"] != "literal":
                 continue
-            eid = name_to_id.get(t["subject_name"]) or t["subject_id"] or ""
+            eid = _eid_for(t["subject_name"], t["subject_type"] or None)
             if not eid:
-                # 尝试按 subject_id（即候选id）查
+                # ★ W1：跨批次属性回退——同名实体在早前批次已落图时，
+                #   从 type 三元组的 graph_entity_id 取回（旧实现是 `if False` 死代码）。
                 row = conn.execute(
-                    "SELECT graph_stored FROM triples WHERE id=? AND predicate='type' AND subject_id=?",
-                    (t["id"], t["subject_id"])).fetchone() if False else None
+                    "SELECT graph_entity_id FROM triples WHERE predicate='type' "
+                    "AND subject_name=? AND graph_stored=1 AND graph_entity_id!='' "
+                    "ORDER BY id DESC LIMIT 1", (t["subject_name"],)).fetchone()
+                eid = row["graph_entity_id"] if row else ""
+            if not eid:
+                unresolved.append(t["id"])
                 continue
             ent = conn.execute("SELECT properties FROM entities WHERE id=? AND status!='deprecated' LIMIT 1",
                                (eid,)).fetchone()
@@ -181,8 +201,8 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
         for t in approved:
             if t["object_type"] != "entity":
                 continue
-            src_id = name_to_id.get(t["subject_name"]) or ""
-            tgt_id = name_to_id.get(t["object_value"]) or ""
+            src_id = _eid_for(t["subject_name"])
+            tgt_id = _eid_for(t["object_value"])
             # P0-5 补（2026-09-06）：跨批次解析——两端实体在**先前批次**已落图时
             # name_to_id（仅本批）查不到 → 关系被静默跳过且永远无法落图。
             # 回退按名查 personal 分支非弃用实体（取最新；同名唯一性由上游判重保障）。
@@ -197,6 +217,7 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
                     "ORDER BY id DESC LIMIT 1", (t["object_value"],)).fetchone()
                 tgt_id = row["id"] if row else ""
             if not src_id or not tgt_id:
+                unresolved.append(t["id"])
                 continue
             ok, res = gs.create_edge(src_id, tgt_id, t["predicate"], {"auto": True}, "personal",
                                      source_doc=t["source_doc"] or "", created_by=operator)
@@ -221,9 +242,17 @@ def commit_approved_triples(conn, operator: str = "知识工程师", limit: int 
                 changes, snap, actor=operator)
         except Exception as e:  # noqa: BLE001
             logger.warning("triple_commit 提交打点失败（不阻断）: %s", e)
-        conn.commit()
+        # ★ W1：不可解析行显式标 blocked 并留原因，下一次扫描不再被它们占满。
+        for _tid in unresolved:
+            conn.execute(
+                "UPDATE triples SET review_status='blocked', "
+                "review_note=COALESCE(review_note,'') || ' [triple_commit: 端点无法解析]' "
+                "WHERE id=? AND graph_stored=0", (_tid,))
+        if own_tx:
+            conn.commit()
     except Exception as e:  # noqa: BLE001
-        conn.rollback()
+        if own_tx:
+            conn.rollback()
         logger.error("triple_commit 异常，已回滚: %s", e)
         return {"processed": len(approved), "entities": 0, "relations": 0, "error": str(e)}
     # P0-①：落图后 best-effort 触发发布门禁（draft_flow=False 时 no-op，保持发布手动现状）
