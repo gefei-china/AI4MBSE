@@ -3,7 +3,13 @@
  * 原行号 15245-16688  ·  全局作用域（非 module），内联 onclick 依赖全局函数名
  */
 async function loadBranches() {
-  const branches = await api('/api/branches');
+  // 2026-11-30（OCR high）：错误响应（{error}）直接当数组用 ⇒ .forEach/.filter 抛错，
+  // 分支列表整块空白且无提示。归一为数组并在失败时留痕。
+  let branches;
+  try{ branches = await api('/api/branches'); }
+  catch(e){ toast('分支列表加载失败：'+(e.message||'')); return; }
+  if(branches && branches.error){ toast('分支列表加载失败：'+branches.error); return; }
+  if(!Array.isArray(branches)){ toast('分支列表返回格式异常'); return; }
   _branches = branches;
   try{ window._branches = branches; }catch(e){}
   const cur = getCurrentBranch();
@@ -470,13 +476,16 @@ async function revertCommitFlow(cid) {
   if(rels.length) lines.push('关系：' + rels.map(x=>`${x.source_id}→${x.target_id}(${x.action==='restore'?'恢复':'软删'})`).join('、'));
   lines.push('回滚仅作用于该提交所在发布分支，执行后生成 rollback 提交，不可撤销。');
   if(!(await confirmDialog(lines.join('\n'), {title:'↩ 回滚预览', okText:'确认回滚'}))) return;
-  // ② 执行
-  const r = await api(`/api/knowledge/commits/${cid}/revert`, {method:'POST', body:JSON.stringify({preview:false})});
+  // ② 执行（不可逆 POST：失败必须可见，且重试前状态要一致）
+  let r;
+  try{
+    r = await api(`/api/knowledge/commits/${cid}/revert`, {method:'POST', body:JSON.stringify({preview:false})});
+  }catch(e){ toast('回滚失败：'+(e.message||'')+'（请确认是否真的执行了，再决定是否重试）'); return; }
   if(r && r.error) { toast('回滚失败：' + r.error); return; }
   toast(`回滚成功：还原 ${(r.reverted||{}).entities||0} 实体 / ${(r.reverted||{}).relations||0} 关系`);
   // ③ 刷新时间线（沿用当前上下文）
-  if(_bcCtx && _bcCtx.name) openBranchCommits(_bcCtx.name, _bcCtx.branchType);
-  loadGraph();
+  try{ if(_bcCtx && _bcCtx.name) openBranchCommits(_bcCtx.name, _bcCtx.branchType); loadGraph(); }
+  catch(e){ toast('回滚已执行，但刷新失败：'+(e.message||'')); }
 }
 // ── 分支对比（diff 大抽屉：差异统计卡片 + 类型/实体类型/关键词筛选，只读无副作用）──
 let bdData = null;                                  // 最近一次 diff 结果（供筛选）
@@ -673,7 +682,11 @@ function renderBdList() {
 async function loadMerges() {
   // 2026-09-14 分支视角：只显示与当前分支相关（作为源或目标）的合并请求
   const br = (typeof getCurrentBranch==='function') ? getCurrentBranch() : '';
-  _mrs = await api('/api/branches/merge-requests' + (br ? ('?branch=' + encodeURIComponent(br)) : ''));
+  // 错误响应归一为空数组：下游 .filter/.length 直接抛错（OCR high）。
+  let _mrResp;
+  try{ _mrResp = await api('/api/branches/merge-requests' + (br ? ('?branch=' + encodeURIComponent(br)) : '')); }
+  catch(e){ toast('合并请求加载失败：'+(e.message||'')); _mrResp = null; }
+  _mrs = Array.isArray(_mrResp) ? _mrResp : [];
   // 主从布局一致性守卫（2026-09-23）：左栏是右栏的"导航真相" —— 选中项不在新列表里
   // （切了工作分支 / 被他人删除 / 已不在当前分支视角）时就收起右栏，避免展示"列表里已没有"的陈旧详情。
   // 仅在拿到合法数组时判定（接口失败返回非数组时不动，避免误收起）。
@@ -1290,10 +1303,12 @@ function bdTab(t) {
 // ── 详情数据加载：一次补齐「头部 / 概要 / 差异 / 冲突 / 就绪度」五块 ──
 async function loadMergeDetail() {
   if(!mrgMrId) return;
+  const _wantMr = mrgMrId;   // 竞态守卫：await 期间用户可能切到另一个 MR
   const tEl = document.getElementById('mrd-head-title');
   if(tEl) tEl.innerHTML = '<span style="color:var(--mut);">加载中…</span>';
   const mrs = await api('/api/branches/merge-requests').catch(()=>null);
-  const m = (mrs || []).find(x => x.id === mrgMrId);
+  if(mrgMrId !== _wantMr) return;   // 旧响应到达：丢弃，避免覆盖新 MR 的状态
+  const m = (mrs || []).find(x => x.id === _wantMr);
   if(!m) { if(tEl) tEl.innerHTML = '<b style="color:var(--red);">合并请求不存在或已被删除</b>'; return; }
   mrgMr = m;
   renderMrDetailHead(m);

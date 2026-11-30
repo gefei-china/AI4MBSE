@@ -3436,6 +3436,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "前端 high 第二批（rest 批 46 条 security 中未转义 innerHTML 类）：05-markdown 的 card_data 字段（agent/intent/source/hil_level/kb_tags）来自模型/管线，直出 innerHTML 可注入标记；用户消息体历史上从服务端原文直出（真库实测存在含 <IR-3> 的用户消息，DOM 被破坏），live-send 却传 esc(msg) 预转义 —— 两条路径口径不一致；改为渲染层单点负责 user 内容 esc()，live-send 传原文，避免双重转义。09-impact 市场描述/版本/安装数、08-sysmlview 候选文本/冲突/评审结论、06-cards 的 ex.brief.goal 均补 esc/escA。04-artifacts 的 preview_type='html' 直出后端/AI 报告 → 新增中央 sanitizeHtml() 轻量净化（整块删 script/iframe/object/embed/form，剥事件属性与 javascript: URL，保留正常标记；私有化离线部署不引入新依赖）；05-markdown 的 Mermaid securityLevel 由 loose 改 strict。判据 14 项：字段转义 5 组、sanitizeHtml 真跑 6 组（含变异自证）、Mermaid 收紧、live-send 契约、语法全过。实测 14/14。"
+},
+  {
+   "script": "verify_frontend_bug.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "前端 bug high 第一波（rest 批 73 条 bug 中 14 条，按文件密度取 4 个文件）：14-sysml：裸 event 在 Firefox/非事件调用抛 ReferenceError 且在 try 之前（改 window.event）、空选省略 selected_ids 被后端当『确认全部』（改显式 []）、vc 空值未校验会回落到系统默认 vc拉错工程（提前拦截）、失败回执 _zhiyuanReceipt(null) 读 r.stats 抛 TypeError（规范化）。27-branch：loadBranches/loadMerges 把错误响应 {error} 当数组用导致 .forEach/.filter 抛错（数组归一+捕获）、loadMergeDetail 的 await 期间切换 MR 会让旧响应覆盖新状态（_wantMr 守卫）、revertCommitFlow 不可逆 POST 无 try/catch 致失败后 UI 不一致（捕获+刷新）。03-chat：selectConv 无旧响应守卫（A→B 快速切换显示 A 内容于 B 高亮）+ 请求失败无提示、loadEarlierMessages 无重入/会话守卫（重复点击与切会话串味，busy+双校验）、resume 的 AbortController 在 fetch 之后才创建且未传 signal（停止按钮无效，改提前创建+传 signal+read 检查）。12-chatsend：撤回用 currentConvId 删错会话（从元素 dataset 取）、CSS 选择器裸拼 ticket 抛 SyntaxError（逐项比对）、重复票 break 丢弃已消费指令（改 continue）、_drainedTickets.clear() 让历史票重放（改淘汰最旧）、drain 异步渲染不检查当前会话（加 currentConvId 守卫）。判据 18 项：源码锚点 + 2 条变异自证（空选/clear 的旧行为）。实测 18/18。"
 }
  ]
 }

@@ -287,9 +287,12 @@ function renderQueuedTurn(msg, atts, ticket, position, convId){
     + '</div></div></div>';
 }
 async function cancelQueuedTurn(ticket){
-  const cid = currentConvId;
+  // 2026-11-30（OCR high）：排队项带自己的 data-conv-id，切会话后按 currentConvId
+  // 撤回会删错会话。从元素自身取归属；CSS 选择器用 CSS.escape 防引号/反斜杠抛 SyntaxError。
   const el = document.getElementById('queued-'+ticket)
-          || document.querySelector('[data-ticket="'+ticket+'"]');
+          || Array.prototype.find.call(document.querySelectorAll('[data-ticket]'),
+                                       x=>x.getAttribute('data-ticket')===String(ticket));
+  const cid = (el && el.dataset && el.dataset.convId) || currentConvId;
   try{
     const r = await api('/api/conversations/'+cid+'/queue/'+encodeURIComponent(ticket), {method:'DELETE'});
     if(r && r.ok === false) throw new Error(r.error || '撤回失败');
@@ -326,12 +329,16 @@ async function drainQueuedTurns(cid){
       if(!item) break;
       const ticket = item.ticket_id;
       // 幂等：同一票只能接续一次。重复回包/网络重试都不得把同一指令再跑一遍。
-      if(!ticket || _drainedTickets.has(ticket)) break;
+      // 重复票：跳过本张但继续 drain（break 会把已消费的指令永久丢弃）。
+      if(!ticket || _drainedTickets.has(ticket)) continue;
       _drainedTickets.add(ticket);
-      if(_drainedTickets.size > 200) _drainedTickets.clear();
+      // 容量淘汰最旧一条，不能 clear() —— clear 会让全部历史票重新可执行。
+      if(_drainedTickets.size > 200) _drainedTickets.delete(_drainedTickets.values().next().value);
       const body = item.body || {};
       const old = document.getElementById('queued-'+ticket);
       if(old) old.remove();
+      // drain 是异步调度的：用户可能已切到别的会话，此时把排队消息/AI 框插进去会串味。
+      if(String(currentConvId) !== String(cid)) break;
       const area = document.getElementById('chat-area');
       if(!area) break;
       const msg = body.message || '请查看我附加的材料，并据此继续。';

@@ -757,13 +757,19 @@ function syncChatHeavy(area){
   }
 }
 // 加载更早消息（向上翻页）：prepend 到消息区，保持视口停留位置不跳动
+let _earlierBusy = false;
 async function loadEarlierMessages(){
-  if(!_oldestMsgId) return;
+  if(!_oldestMsgId || _earlierBusy) return;
+  // 2026-11-30（OCR high）：重入 + 切会话竞态守卫。
+  // 反复点按钮并发拉同一 before_id ⇒ 消息重复；切会话后旧响应 prepend 到新会话 ⇒ 数据串味。
+  _earlierBusy = true;
+  const _convId = currentConvId, _beforeId = _oldestMsgId;
   const area = document.getElementById('chat-area');
   const btn = document.getElementById('load-earlier-btn');
   if(btn) btn.textContent = '加载中…';
   try{
-    const r = await api(`/api/conversations/${currentConvId}/messages?limit=${MSG_PAGE_SIZE}&before_id=${_oldestMsgId}`);
+    const r = await api(`/api/conversations/${_convId}/messages?limit=${MSG_PAGE_SIZE}&before_id=${_beforeId}`);
+    if(_convId !== currentConvId || _beforeId !== _oldestMsgId) return;
     const msgs = (r && r.messages) || [];
     if(msgs.length){
       _oldestMsgId = msgs[0].id;
@@ -792,7 +798,7 @@ async function loadEarlierMessages(){
   }catch(e){
     const btn3 = document.getElementById('load-earlier-btn');
     if(btn3) btn3.textContent = '⬆ 加载更早消息（重试）';
-  }
+  }finally{ _earlierBusy = false; }
 }
 // ── 2026-09-29 活跃流保护 ──────────────────────────────────────────
 // #stream-ai 是流式现场唯一载体：handleSSE 按 id 取元素追加 token/done 渲染。
@@ -875,7 +881,16 @@ async function selectConv(id) {
   // 二者各拉一次全量 /api/conversations 并重建整棵侧栏 DOM ⇒ 单次切换 = 2 次全量查询 + 2 次整列重建。
   // 切换不改变列表内容，改为只做「高亮态」局部更新（零网络、零整列重建）。
   _refreshConvSelection(id);
-  const r = await api(`/api/conversations/${id}/messages?limit=${MSG_PAGE_SIZE}`);
+  // 2026-11-30（OCR high）：旧响应守卫 —— A→B 快速切换时，A 的慢响应到达后
+  // 会把消息/_convMsgTotal/_oldestMsgId/预览 tab 写成 A 的内容，而高亮已是 B。
+  // api() 拒绝也要可见：否则 currentConvId 已指向新会话而界面还停在旧消息，没有重试路径。
+  let r;
+  try{ r = await api(`/api/conversations/${id}/messages?limit=${MSG_PAGE_SIZE}`); }
+  catch(e){ toast('会话消息加载失败：'+(e.message||''));
+            const _a = document.getElementById('chat-area');
+            if(_a && id === currentConvId) _a.innerHTML = '<div style="color:var(--red);padding:20px;">加载失败，请重试</div>';
+            return; }
+  if(id !== currentConvId){ return; }   // 已切到别的会话：丢弃旧响应
   // 2026-10-16 R1：会话级主 Agent 回填 —— 用服务端库值覆盖 localStorage，
   //   保证"这个会话一直由同一个主 Agent 执行"在刷新/切换会话后也成立（不漂移）。
   //   空串=本会话从未绑定，交给下方下拉三级优先逻辑（此时会落到 localStorage/排序第一）。
@@ -1191,11 +1206,17 @@ async function orchRerunAndResume(runId, taskKeys){
 
 async function startResumeRun(runId, bar, includeFailed){
   if(bar){ bar.querySelector('.rb-btn').disabled = true; bar.querySelector('.rb-txt').textContent = '正在恢复编排…'; }
+  // 2026-11-30（OCR high）：AbortController 必须在 fetch **之前**创建并传 signal，
+  // 否则停止按钮触发的 abort 对已发出的请求无效（原实现在 fetch 之后才 new）。
+  _streaming = true;
+  try { _streamAbort = new AbortController(); } catch(e) { _streamAbort = null; }
+  if(typeof showStopBtn === 'function') showStopBtn(true);
   try{
     const resp = await fetch(`/api/orchestration/runs/${runId}/resume` +
       (includeFailed ? '?include_failed=true' : ''), {
       method:'POST',
-      headers: streamHeaders()
+      headers: streamHeaders(),
+      signal: _streamAbort ? _streamAbort.signal : undefined
     });
     if(!resp.ok){
       // ★ B5-5：失败**不许静默移除提示条**。
@@ -1236,13 +1257,11 @@ async function startResumeRun(runId, bar, includeFailed){
     //   后果：**续跑跑起来之后就没法再停**，而续跑恰恰是中位 10 分钟的长任务 ——
     //   「可中断」在它最该起作用的地方失效。实测证据：点「继续编排」后
     //   stopBtnVisibleAfterResume=false，而 DB 里 t2 已变 running。
-    _streaming = true;
-    try { _streamAbort = new AbortController(); } catch(e) { _streamAbort = null; }
-    if(typeof showStopBtn === 'function') showStopBtn(true);
     const reader = resp.body.getReader();
     const dec = new TextDecoder('utf-8');
     let buf = '';
     while(true){
+      if(_streamAbort && _streamAbort.signal.aborted) break;   // 用户已点停止：不再追加 token
       const {done, value} = await reader.read();
       if(done) break;
       buf += dec.decode(value, {stream:true});

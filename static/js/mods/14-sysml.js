@@ -92,7 +92,10 @@ async function loadSysmlIngestBar(convId){
 // 本函数补上缺失的入口：解析版本 → 拉候选 → 打开向导。
 async function sysmlGenCandidates(versionId) {
   if(!versionId){ toast('缺少版本信息'); return; }
-  const btn = event && event.target ? event.target : null;
+  // 2026-11-30（OCR high）：裸 event 在 Firefox/非事件调用下 ReferenceError，
+  // 且位于 try 之前 ⇒ 整个操作静默失败。从 window.event 防御性读取。
+  const _ev = (typeof window !== 'undefined') ? window.event : null;
+  const btn = _ev && _ev.target ? _ev.target : null;
   if(btn){ btn.disabled = true; btn.textContent = '解析中…'; }
   try{
     // ① 解析：POST 会把候选写入 v2g_candidates（带 version_id ⇒ 触发待审门禁）
@@ -315,7 +318,8 @@ function openSysmlImportDialog(batchId, candidates, versionId, dup){
     try{
       const body = {batch_id: batchId, dup_action: act};
       // P1-4：部分勾选 → 只确认勾选候选（全选时省略 selected_ids 保持向后兼容）
-      if(ids.length && ids.length < (candidates||[]).length) body.selected_ids = ids;
+      // ⚠️ 空选也要显式传 []：省略该字段后端按「确认全部」解释，与用户意图相反。
+      if(ids.length < (candidates||[]).length) body.selected_ids = ids;
       const r = await api('/api/knowledge/v2g/confirm', {method:'POST', body:JSON.stringify(body)});
       if(r && r.error){ toast('入库失败：' + r.error); okBtn.disabled = false; okBtn.textContent = '✓ 确认入库'; return; }
       close();
@@ -425,6 +429,9 @@ async function zhiyuanPullGo(projectId){
   const vcEl = document.getElementById('zp-vc-input');
   const vc = (vcEl && vcEl.value || '').trim();
   if(!projectId){ toast('会话未关联工程，无法拉取'); return; }
+  // ⚠️ 未绑定且输入为空时，后端会回落到系统默认 vc —— 正是本弹窗警告的「拉错工程数据」。
+  // 校验必须在禁用按钮之前，提前 return 时按钮保持可点。
+  if(!vc){ toast('未绑定智源 vc 且未填写：请先填写该工程在智源的 vc'); return; }
   const btn = document.getElementById('zp-go-btn');
   if(btn){ btn.disabled = true; btn.textContent = '⏳ 拉取中…'; }
   closePanel();
@@ -439,6 +446,7 @@ async function zhiyuanPullGo(projectId){
 }
 // 回执卡：插入当前对话流底部（AI 建模流程内可见）
 function _zhiyuanReceipt(r){
+  r = r || {};   // 2026-11-30（OCR high）：失败路径可能传 null/undefined，下面读 r.stats 会 TypeError
   const area = document.getElementById('chat-area');
   const s = r.stats || {};
   const row = (k,v,c)=>'<div style="display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:3px 0;"><span style="color:var(--mut);">'+k+'</span><b style="color:'+(c||'var(--ink)')+';">'+v+'</b></div>';
