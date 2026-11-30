@@ -6,6 +6,23 @@ from .common import *
 from core.audit import audit, audit_user
 
 
+#: 可编排意图的**进程内**缓存：(monotonic 秒, 集合)。None = 未缓存。
+#: ★ 2026-11-30 OCR 审查（medium/性能）：`_orchestrable_intents()` 每轮对话都新开一次
+#:   `get_db()` 查 agents 表，而 `_needs_orchestration` 把它放在**最前面**
+#:   （`len(t) < 6` 这类纯内存短路之前）⇒ 连「hi」都要开库。
+#:   加 TTL 缓存后，同一进程内 30s 内的重复判定零 DB 开销。
+#:   ⚠️ 代价：管理员增删 Agent 后编排触发集合**最长 30s 才生效**（agents 表是低频配置，
+#:   可接受）；需要立刻生效时调 `invalidate_orchestrable_cache()`。
+_ORCH_INTENTS_CACHE = {"ts": 0.0, "value": None}
+_ORCH_INTENTS_TTL = 30.0
+
+
+def invalidate_orchestrable_cache():
+    """清空可编排意图缓存（Agent 增删改后由调用方显式触发即时生效）。"""
+    _ORCH_INTENTS_CACHE["ts"] = 0.0
+    _ORCH_INTENTS_CACHE["value"] = None
+
+
 class OrchestrMixin:
     """团队编排池、多 Agent 编排触发与 Planner 流程复用。"""
 
@@ -50,6 +67,13 @@ class OrchestrMixin:
         编排触发意图）。查询失败或结果为空 → 回退旧固定白名单（与历史行为一致，不塌方）。
         """
         from database import get_db
+        # ★ 2026-11-30 OCR 审查（medium/性能）：TTL 内直接复用上次结果（详见模块顶部
+        #   `_ORCH_INTENTS_CACHE`）。用 `is not None` 判「有缓存」而不是判空集 ——
+        #   空集是**合法结果**（用户把 sub Agent 全排除），不能因此每次都重查。
+        _now = time.monotonic()
+        _cached = _ORCH_INTENTS_CACHE.get("value")
+        if _cached is not None and (_now - float(_ORCH_INTENTS_CACHE.get("ts") or 0.0)) < _ORCH_INTENTS_TTL:
+            return set(_cached)
         try:
             _conn = get_db()
             try:
@@ -64,7 +88,12 @@ class OrchestrMixin:
             # 且无法区分「没配」与「读库炸了」。降级保留，留痕。
             logger.warning("可编排意图读取失败（回退旧白名单）: %s", _e)
             _rows = []
-        return self._orchestrable_from_rows(_rows)
+            # 读库失败**不写缓存**：否则一次瞬时故障会把「回退白名单」钉住 30s。
+            return self._orchestrable_from_rows(_rows)
+        _out = self._orchestrable_from_rows(_rows)
+        _ORCH_INTENTS_CACHE["ts"] = _now
+        _ORCH_INTENTS_CACHE["value"] = set(_out)
+        return _out
 
     def _orch_pool(self, conn, domain: str = "") -> list:
         """Task 5：编排候选池意图名列表（动态化：discover → fallback 旧池 → 内置常量兜底）。
@@ -318,12 +347,18 @@ class OrchestrMixin:
         """
         if forced_intent:
             return False
+        t = (user_input or "").strip()
+        # ★ 2026-11-30 OCR 审查（medium/性能）：噪声短路提到查库**之前**。
+        #   原顺序是「先查 agents 表判意图，再判 len(t) < 6」⇒ 连「hi」「你好呀」
+        #   都要开一次连接。语义不变：短文本在当前顺序下必然走到 `len(t) < 6` 返回 False，
+        #   唯一例外是多意图已识别出 ≥2 阶段（那种文本不可能短到这里），故对它豁免。
+        if len(t) < 6 and not (multi and len(multi.get("sequence") or []) >= 2):
+            return False
         # P1-12：可编排意图从「硬编码 6 白名单」改为「agents 表 enabled+role=sub 动态推导」。
         # 语义等价于旧白名单（6 个内置专家 Agent 都是 sub），但消除了写死——新增的 sub 角色
         # Agent 自动进入可编排集合，编排触发跟着 Agent 配置走而非代码常量走。
         if intent not in self._orchestrable_intents():
             return False
-        t = (user_input or "").strip()
         # 多意图识别（阶段连词或并列清单，≥2 个不同阶段）→ 直接编排
         if multi and len(multi.get("sequence") or []) >= 2:
             return True

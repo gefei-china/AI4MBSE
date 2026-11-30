@@ -44,6 +44,94 @@ def _repair_tool_subset(tools_def):
         return None
 
 
+def _run_repair_tool_rounds(chat_fn, base_messages, resp, repair_tools, exec_one,
+                            on_llm=None, max_rounds: int = 2):
+    """执行修复轮返回的 `tool_calls`，并把回执配对回喂后重取正文。
+
+    2026-11-30 OCR 审查（medium/功能缺口）抽出：收尾轮给了修复工具，但模型返回的
+    `tool_calls` 此前**无人执行** —— 模型以为修了，代码一个字没改（`sysml_v2_autofix`
+    在实测里因此"一次都没被调用过"）。本函数是那条断链的最小闭环。
+
+    为什么是独立函数而不是就地内联：这段有 4 个易错分支（无 tool_calls / 参数截断 /
+    参数非法 JSON / 执行抛异常），全都要**逐条**回一条 `role=tool` 消息 —— 少一条
+    provider 直接 400，比不修更糟。抽成纯流程才能用假 chat_fn 逐分支断言。
+
+    :param chat_fn: ``(messages, tools) -> resp``，只负责发一次请求
+    :param base_messages: 收尾轮的 messages（不会被就地修改）
+    :param resp: 收尾轮首次响应
+    :param repair_tools: 修复工具清单；空/None ⇒ 直接返回（零行为漂移）
+    :param exec_one: ``(name, args) -> dict``，执行单个工具
+    :param on_llm: 每次新响应的记账回调（如 LoopGuard.add_llm）
+    :returns: ``(最终 resp, 实际执行过的工具名列表)``
+    """
+    executed = []
+    try:
+        from agent import loop_protocol as _lp
+    except Exception as _e:                             # noqa: BLE001
+        # 降级：拿不到 loop_protocol 就不做截断识别（照旧执行）——但必须留痕，
+        # 否则"参数被截断却仍拿去执行"会变成静默风险。
+        logger.warning("修复轮拿不到 loop_protocol（跳过参数截断识别）: %s", _e)
+        _lp = None
+
+    def _msg_of(_r):
+        try:
+            return _r["choices"][0]["message"]
+        except Exception as _e:                         # noqa: BLE001
+            logger.debug("修复轮响应结构异常（按无正文处理）: %s", _e)
+            return None
+
+    rm = _msg_of(resp)
+    if rm is None or not repair_tools:
+        return resp, executed
+    for _ in range(max(0, int(max_rounds))):
+        tcs = rm.get("tool_calls") or []
+        if not tcs:
+            break
+        msgs = list(base_messages)
+        # assistant 那条必须带上原始 tool_calls（provider 要求与 tool 回执成对）
+        msgs.append({"role": "assistant", "content": rm.get("content") or "",
+                     "tool_calls": tcs})
+        for tc in tcs:
+            fn = (tc.get("function") or {})
+            name = str(fn.get("name") or "")
+            if _lp is not None and _lp.is_truncated_args(fn):
+                # 参数被截断 ⇒ 不执行：用半截参数跑覆盖导入就是事故本体
+                res = {"ok": False,
+                       "result": "参数不完整（被截断），本次修复工具未执行，请重发完整参数"}
+            else:
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                    if not isinstance(args, dict):
+                        args = {}
+                except Exception as _e:                 # noqa: BLE001
+                    logger.debug("修复轮工具参数解析失败（按空参数执行）tool=%s: %s", name, _e)
+                    args = {}
+                try:
+                    res = exec_one(name, args)
+                except Exception as _e:                 # noqa: BLE001
+                    logger.warning("修复轮工具执行异常（转 ok=false 回喂）tool=%s: %s", name, _e)
+                    res = {"ok": False, "result": "工具执行异常: %s" % _e}
+                executed.append(name)                    # 只有**真跑过**才算执行
+            msgs.append({"tool_call_id": tc.get("id", ""), "role": "tool", "name": name,
+                         "content": json.dumps(res, ensure_ascii=False, default=str)})
+        try:
+            resp = chat_fn(msgs, repair_tools)
+        except Exception as _e:                         # noqa: BLE001
+            # 重取失败 ⇒ 保留上一轮 resp（至少已有正文/工具结果可展示）
+            logger.warning("修复轮重取正文失败（保留上一轮正文）: %s", _e)
+            break
+        if on_llm is not None:
+            try:
+                on_llm(resp)
+            except Exception as _e:                     # noqa: BLE001
+                # 记账失败不能影响修复（预算统计失真好过整轮崩），但留痕。
+                logger.debug("修复轮记账回调失败（预算可能少计一次）: %s", _e)
+        rm = _msg_of(resp)
+        if rm is None:
+            break
+    return resp, executed
+
+
 class ExecuteMixin:
     """主执行入口 execute（非流式全流程）。"""
 
@@ -927,9 +1015,10 @@ class ExecuteMixin:
                         #   才兑现"不再重复校验"；run 77 实测只发提示时连跑 5 次校验。
                         if str(tname) == "sysml_v2_validate":
                             _blk = None
-                            if _guard.pass_confirmed_n() >= 1:
-                                _blk = _guard.validation_pass_blocked_payload()
-                            elif getattr(self, "_val_stall_confirmed", False):
+                            # ★ 2026-11-30：按**产物签名**判拦截（换了产物就放行，
+                            #   见 loop_guard.validation_pass_blocked_payload_for）
+                            _blk = _guard.validation_pass_blocked_payload_for(targs)
+                            if _blk is None and getattr(self, "_val_stall_confirmed", False):
                                 _blk = _guard.validation_stall_blocked_payload()
                             if _blk is not None:
                                 _guard.validation_stalls += 1
@@ -948,7 +1037,8 @@ class ExecuteMixin:
                             #   validation_stall_payload（明确"不要重跑、如实标注未验证"）。
                             _dup_prev = _guard.last_result_for(tname, targs)
                             if (_is_validation_block(tname, _dup_prev)
-                                    and _guard.validation_stalled(tname, {"result": _dup_prev})):
+                                    and _guard.validation_stalled(tname, {"result": _dup_prev},
+                                                                  args=targs)):
                                 _guard.validation_stalls += 1
                                 self._val_stall_confirmed = True   # ★ 后续校验一律执行前拦下
                                 _pay = _guard.validation_stall_payload()
@@ -974,7 +1064,7 @@ class ExecuteMixin:
                         #   （run 71 实测 8 次全 pass，白烧约 2 分钟工具+往返时间）。
                         #   按类别选文案：pass 重复用「已通过，勿重复校验」，block 用「停滞自查」。
                         try:
-                            if _guard.validation_stalled(tname, result):
+                            if _guard.validation_stalled(tname, result, args=targs):
                                 _guard.validation_stalls += 1
                                 _kind = getattr(_guard, "_last_stall_kind", "")
                                 result = (_guard.validation_pass_repeat_payload()
@@ -1152,6 +1242,23 @@ class ExecuteMixin:
                         _resp = llm_client.chat(_fm, provider_id=effective_provider,
                                                 tools=_repair_tools, _intent=CHAT_TASK_REPAIR, _model_params=_agent_mp)
                         _guard.add_llm(_resp)
+                        # ★★ 2026-11-30 OCR 审查（medium/功能缺口）：**修复轮的工具调用此前无人执行**。
+                        #   上一步给了 `sysml_v2_autofix` 等修复工具，但模型返回的 `tool_calls`
+                        #   被直接丢掉 ⇒ 等于「报了错还是没人修」，只是把 2026-10-09 那条
+                        #   （收尾轮 `tools=None`）换了个入口复现：
+                        #   ① 不给工具 → 模型写不出修复；
+                        #   ② 给了工具但不执行 → 模型以为修了，实际一个字都没改。
+                        #   执行闭环抽成模块级 `_run_repair_tool_rounds`（纯流程、可单测），
+                        #   这里只负责接线。
+                        _resp, _rtn_used = _run_repair_tool_rounds(
+                            lambda _m, _t: llm_client.chat(
+                                _m, provider_id=effective_provider, tools=_t,
+                                _intent=CHAT_TASK_REPAIR, _model_params=_agent_mp),
+                            _fm, _resp, _repair_tools,
+                            lambda _n, _a: _guard.call(self._exec_tool_call, _n, _a),
+                            on_llm=_guard.add_llm)
+                        if _rtn_used:
+                            _ac_tool_n += len(_rtn_used)
                         llm_content = _resp["choices"][0]["message"].get("content") or llm_content
                     except Exception:
                         # 收尾失败不得让整个请求失败（至少已有工具结果可展示）

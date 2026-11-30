@@ -6753,12 +6753,16 @@ class StreamMixin:
                             #   run 77 因此白烧 5×5s；而且 `_dup_streak` 会被随后的真执行清零，
                             #   收敛闸永远不响。
                             #   `_val_block_kind` 记住拦截理由，用于选正确文案（pass ≠ 停滞）。
-                            if (str(tname) == "sysml_v2_validate"
-                                    and (_lg.pass_confirmed_n() >= 1 or _val_stall_confirmed)):
+                            _pass_blk = (_lg.validation_pass_blocked_payload_for(targs)
+                                         if str(tname) == "sysml_v2_validate" else None)
+                            if (_pass_blk is not None
+                                    or (str(tname) == "sysml_v2_validate" and _val_stall_confirmed)):
                                 _val_block_streak += 1
                                 _dup_streak += 1
-                                if _lg.pass_confirmed_n() >= 1:
-                                    result = _lg.validation_pass_blocked_payload()
+                                # ★ 2026-11-30：不再用 `pass_confirmed_n()>=1` 一刀切 ——
+                                #   换了产物（不同视图/包）时 payload 返回 None ⇒ 放行真校验
+                                if _pass_blk is not None:
+                                    result = _pass_blk
                                 else:
                                     result = _lg.validation_stall_blocked_payload()
                                 _validate_stalled = True
@@ -6780,7 +6784,8 @@ class StreamMixin:
                                 _dup_prev = _lg.last_result_for(tname, targs)
                                 _stalled_now = (
                                     _is_validation_block(tname, _dup_prev)      # 模块级纯函数
-                                    and _lg.validation_stalled(tname, {"result": _dup_prev})  # 实例方法（有状态）
+                                    and _lg.validation_stalled(tname, {"result": _dup_prev},
+                                                               args=targs)  # 实例方法（有状态）
                                 )
                                 if _stalled_now:
                                     _lg.validation_stalls += 1
@@ -6878,7 +6883,7 @@ class StreamMixin:
                             #   模型也无从知道系统真的拒绝了执行。
                             if (isinstance(result, dict) and result.get("_validation_blocked")):
                                 pass      # 硬拦回执原样保留（下方统一读 _t_ok/_r_full）
-                            elif _lg.validation_stalled(tname, result):
+                            elif _lg.validation_stalled(tname, result, args=targs):
                                 _lg.validation_stalls += 1
                                 # ★ 2026-11-24：按停滞**类别**选文案 ——
                                 #   pass 重复（已达标）绝不能用"停滞/有错"那份，

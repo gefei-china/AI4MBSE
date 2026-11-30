@@ -17,6 +17,7 @@ if _svroot and _svroot not in _svsys.path:
     _svsys.path.insert(0, _svroot)
 from tools.stream_source import read_stream_source  # noqa: E402
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -100,10 +101,15 @@ def main():
     # S 段源码接线：两条 ReAct 路径都要有执行前硬拦
     _st = read_stream_source()
     _ex = open("agent/pipeline_parts/execute.py", encoding="utf-8").read()
-    check("P13 流式路径有 pass 执行前硬拦（pass_confirmed_n 判定）",
-          "pass_confirmed_n() >= 1" in _st and "validation_pass_blocked_payload" in _st)
-    check("P14 非流式路径同样有 pass 执行前硬拦",
-          "pass_confirmed_n() >= 1" in _ex and "validation_pass_blocked_payload" in _ex)
+    check("P13 流式路径有 pass 执行前硬拦（按产物签名判，不再一刀切）",
+          "validation_pass_blocked_payload_for(targs)" in _st
+          and "validation_pass_blocked_payload" in _st)
+    # ★ 2026-11-30：判据随实现升级 —— 原来看字面 `pass_confirmed_n() >= 1 in 源码`，
+    #   而「一刀切拦截」正是 OCR medium #99 指出的缺陷（换了产物也拦 ⇒ 八视图第 2~8 个
+    #   视图永远验不了）。现在两条路径都必须走**按产物签名**的入口，这条同时防止退回旧写法。
+    check("P14 非流式路径同样有 pass 执行前硬拦（按产物签名判）",
+          "validation_pass_blocked_payload_for(targs)" in _ex
+          and "validation_pass_blocked_payload" in _ex)
     # ★★ 2026-11-24（run 77 实证）：停滞确认后也必须**执行前**拦，否则只换文本、
     #   工具照跑（连发 5 次、每次 5s）。
     _sb = LoopGuard().validation_stall_blocked_payload()
@@ -152,7 +158,14 @@ def main():
     s = read_stream_source()
     e = open(os.path.join(ROOT, "agent/pipeline_parts/execute.py"), encoding="utf-8").read()
     check("S1 流式：短路分支用模块级别名判 block", "_is_validation_block(tname, _dup_prev)" in s)
-    check("S2 流式：短路分支调 validation_stalled", "validation_stalled(tname, {\"result\": _dup_prev})" in s)
+    # ★ 2026-11-30：锚点改为正则（原字面量在加了 `args=targs` 之后不再命中）。
+    #   同时把新契约一并断言：短路分支必须**带上产物签名**，否则 pass 计数无法区分
+    #   「同一产物重复校验」与「换了产物再校验」（OCR medium #99）。
+    check("S2 流式：短路分支调 validation_stalled（且带产物签名 args=targs）",
+          re.search(r"validation_stalled\(tname, \{\"result\": _dup_prev\}",
+                    s) is not None
+          and re.search(r"validation_stalled\(tname, \{\"result\": _dup_prev\},\s*args=targs",
+                        s) is not None)
     def _code_has(src: str, needle: str) -> bool:
         """只在**非注释代码行**里找 needle（注释里作为反例提及不算）。
         2026-11-21：本门禁上一版用裸 `in s` 判"无旧写法"，结果被注释里的
@@ -172,7 +185,10 @@ def main():
     check("S6 流式：每轮重置 _validate_stalled", "_validate_stalled = False" in s)
     check("S7 流式：停滞标志在短路分支置位", "_validate_stalled = True" in s)
     check("S8 非流式：短路分支也用模块级别名判 block", "_is_validation_block(tname, _dup_prev)" in e)
-    check("S9 非流式：短路分支调 validation_stalled", "validation_stalled(tname, {\"result\": _dup_prev})" in e)
+    check("S9 非流式：短路分支调 validation_stalled（且带产物签名 args=targs）",
+          re.search(r"validation_stalled\(tname, \{\"result\": _dup_prev\}", e) is not None
+          and re.search(r"validation_stalled\(tname, \{\"result\": _dup_prev\},\s*args=targs",
+                        e) is not None)
     check("S10 非流式：**无** 实例调用旧写法（仅查代码行）",
           not _code_has(e, "_guard.is_validation_block_result"))
 

@@ -274,6 +274,25 @@ _OBSTACLE_PATTERNS = (
         # 不再重试）。该短语几乎匹配任何否定句，泛化收益小于误判代价 ⇒ 移除；
         # 能力不支持仍由 not supported / unsupported / 不支持 / 无此能力 / unknown tool 覆盖。
     )),
+    # ★ 2026-11-30 OCR 审查（medium）：`user_only` 此前**不可达** —— 它被声明成
+    #   OBSTACLE_KINDS 的成员、RECOVERY_ACTIONS 也给了 "ask_user"（注释写着"唯一合法停下"），
+    #   但 `_OBSTACLE_PATTERNS` 里**没有任何一组**会产出 kind="user_only"
+    #   ⇒ `classify_obstacle` 的 `ask_user_allowed` 恒为 False，`agent_todo` 里那条
+    #   "只允许在 user_only 时问人"的分支永远进不去 ⇒ 遇到"只有人能给的信息"时
+    #   系统只会当成 transient 反复重试，而不是停下来问。
+    #   为什么放在 capability 之后、transient 之前：
+    #     · 前四类都有**具体自愈动作**（重试/刷新/换路径/降级），能自愈就不该麻烦人；
+    #     · 后一类（transient）是盲重试，而"缺人才能提供的东西"重试一万次也不会出现；
+    #   为什么模式要写成"需要用户X/请用户X/人工X"这类**带施动者**的短语：
+    #     只靠 "缺少/需要" 会把 "缺少依赖包"（可自解决）也判成问人，
+    #     而误判成 user_only 正是这个模块要消灭的失败模式（可自解决却问人）。
+    ("user_only", (
+        "需要用户提供", "请用户提供", "需要用户补充", "请用户补充",
+        "需要用户确认", "请用户确认", "需要用户授权", "请用户授权",
+        "需要用户输入", "用户未提供", "等待用户", "需要人工", "人工确认", "人工审核",
+        "manual review", "manual approval", "human approval", "awaiting user input",
+        "user intervention required",
+    )),
     ("transient", (
         "timeout", "timed out", "502", "503", "504", "connection",
         "网络", "超时", "临时", "temporarily", "rate limit", "429",

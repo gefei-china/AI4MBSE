@@ -29,6 +29,7 @@
 - 超时结果里的 `_t_timeout` 标记必须让上层能识别，否则模型会把"超时"当成
   工具真实返回的结论继续推理（比直接失败更糟）。
 """
+import hashlib
 import json
 import logging
 import threading
@@ -363,6 +364,11 @@ class LoopGuard:
         self.validation_sigs: dict = {}  # 校验回执签名 -> 次数（停滞短路）
         #: ★ 2026-11-24：pass 回执计数（"已达标还在重复确认" ⇒ 同样短路，但文案不同）
         self.validation_pass_sigs: dict = {}
+        #: ★ 2026-11-30：上次 pass 的**产物签名**。用于区分「同一份产物重复校验」与
+        #:   「换了产物（不同视图/不同包）后再校验」—— 后者必须放行，
+        #:   否则 `validation_pass_blocked_payload` 里写的「换了产物才允许新一轮校验」
+        #:   永远无法兑现（八视图流水线里第 2~8 个视图一个都验不了）。
+        self._pass_args_sig: str = ""
         #: 最近一次停滞短路的类别（'block' | 'pass'），供调用方选正确文案
         self._last_stall_kind = ""
         self.validation_stalls = 0
@@ -415,7 +421,7 @@ class LoopGuard:
                 % (name, n, limit, "\n---\n".join(prior) if prior else "（无有效回执）"))
         return {"ok": True, "result": hint, "_probe_cap": True, "cap": limit}
 
-    def validation_stalled(self, name: str, result) -> bool:
+    def validation_stalled(self, name: str, result, args=None) -> bool:
         """校验结果**连续 3 次完全同签名** ⇒ 再跑也不会变（2026-11-20）。
 
         真机 t3 连跑 8 次 `sysml_v2_validate`，语义错始终 120 条、判据 report ——
@@ -466,6 +472,15 @@ class LoopGuard:
             #   处置相同（不再执行、回喂明确结论），但**文案必须不同**（见下方 payload），
             #   否则会把"已通过"说成"停滞/有错"，误导模型去改本来正确的代码。
             _pk = "pass"
+            # ★ 2026-11-30 OCR 审查（medium）：pass 计数按**产物签名**分桶。
+            #   原实现不区分产物 ⇒ 八视图里「视图 A 通过 → 视图 B 校验」被算成
+            #   "第 2 次 pass"（判成交替停滞），且执行前闸门直接把 B 拦掉。
+            #   现在：换了产物 ⇒ 计数归零重数；同一份产物重复 pass ⇒ 照旧累计。
+            _sig = self._artifact_sig(args) if args is not None else ""
+            if _sig and self._pass_args_sig and _sig != self._pass_args_sig:
+                self.validation_pass_sigs[_pk] = 0
+            if _sig:
+                self._pass_args_sig = _sig
             _pn = int(self.validation_pass_sigs.get(_pk, 0)) + 1
             self.validation_pass_sigs[_pk] = _pn
             if _pn >= 2:
@@ -488,6 +503,49 @@ class LoopGuard:
             self._last_stall_kind = "block"
             return True
         return False
+
+    @staticmethod
+    def _artifact_sig(args) -> str:
+        """校验目标产物的签名（用于区分「同一份产物」与「换了产物」）。
+
+        取参数的**排序后 JSON** 摘要：validate 的入参（代码正文/包名/视图名）完全一致
+        ⇒ 同一份产物；任一不同 ⇒ 换了产物。取不到就返回空串，调用方按「未知」保守处理
+        （未知时**照旧拦**，不因取不到签名而放宽既有行为）。
+        """
+        if args is None:
+            return ""
+        try:
+            _raw = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
+        except Exception as _e:                         # noqa: BLE001
+            logger.debug("校验参数无法序列化（按无签名处理）: %s", _e)
+            return ""
+        try:
+            return hashlib.sha1(_raw.encode("utf-8", "replace")).hexdigest()
+        except Exception as _e:                         # noqa: BLE001
+            logger.debug("校验参数摘要计算失败（按无签名处理）: %s", _e)
+            return ""
+
+    def validation_pass_blocked_payload_for(self, args=None):
+        """pass 已确认时，**本次**校验该不该执行前硬拦；不拦返回 None。
+
+        ★ 2026-11-30 OCR 审查（medium）：原调用点一律
+          `if pass_confirmed_n() >= 1: 拦`，等于「本轮只要有一次 pass，之后所有
+          validate 全拦」。而 `validation_pass_blocked_payload` 的文案明确写着
+          「② 确实换了产物（不同视图/不同包）⇒ 系统才允许新一轮校验」——
+          代码里**没有任何**兑现它的路径 ⇒ 八视图流水线里第 2~8 个视图永远验不了：
+          模型看得见新产物的报错，却被通知"已通过、不许再验"（比不拦更糟，run 76 同型）。
+
+        现在按产物签名区分：
+          · 签名相同（或任一方取不到）⇒ 仍是同一份产物 ⇒ 拦（原行为不变）；
+          · 签名不同 ⇒ 换了产物 ⇒ 放行，交回真实校验结果。
+        """
+        if self.pass_confirmed_n() < 1:
+            return None
+        if args is not None:
+            _sig = self._artifact_sig(args)
+            if _sig and self._pass_args_sig and _sig != self._pass_args_sig:
+                return None
+        return self.validation_pass_blocked_payload()
 
     def pass_confirmed_n(self) -> int:
         """本轮 run 内已出现多少次 pass 校验（0 = 还没通过）。
