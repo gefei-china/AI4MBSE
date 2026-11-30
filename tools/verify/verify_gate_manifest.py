@@ -101,6 +101,12 @@ EXT_DEP_EXEMPT = {
         "http://127.0.0.1:9/x 作 notify_url，并把 ae.httpx 换成会 AssertionError 的假对象，"
         "断言请求在 httpx.post 之前就被拦下 ⇒ 真跑不连网、不监听端口，"
         "恰恰需要一个**危险地址**才能测「拦得住」。",
+    "verify_services_high3.py":
+        "反面测试：B 组把 file:///etc/passwd、gopher://127.0.0.1、169.254.169.254、"
+        "http://127.0.0.1:8000、http://10.0.0.5 等**危险 URL 当输入**喂给 "
+        "_check_url_safe，断言全部抛 ValueError（SSRF 闸门必须拦住）；放行路径用 "
+        "DATASOURCE_ALLOW_HOSTS 指定主机名走白名单分支，**不做 DNS 解析也不发请求**。"
+        "F 组用内存 sqlite，A 组用临时目录里的真 sqlite 文件 ⇒ 全程不连网、不起服务。",
 }
 
 
