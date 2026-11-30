@@ -582,7 +582,7 @@ function _nrRowHtml(r) {
   const ontoOk = r.ontology_matched;
   let h = `<div style="display:grid;grid-template-columns:${_NR_COLS};gap:6px;align-items:center;min-width:${_NR_TBL_MIN}px;
       padding:4px 8px;border-top:1px solid var(--line);font-size:12.5px;background:${decBg};">
-    <input type="checkbox" class="nr-cb" value="${i}" onchange="_nrUpdateSel()" style="cursor:pointer;">
+    <input type="checkbox" class="nr-cb" value="${i}" ${st.sel && st.sel.has(i)?'checked':''} onchange="_nrToggleRowSel(this)" style="cursor:pointer;">
     <div style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;"
       title="本体类型：${escA(ontoDisp)}（${escA(_nrOntoKindLabel(r.ontology_type_kind))}）${ontoOk?'':' · 类型名未在本体模型中命中（实例名与词典/图库的对齐不受影响）'}">
       <span style="font-weight:600;color:${ontoOk?'var(--ink)':'var(--mut)'};">${esc(ontoDisp)}</span></div>
@@ -636,7 +636,9 @@ function _nrFooterHtml(pending, needDecide) {
       <div style="margin-top:6px;color:var(--mut);">建议类型若为「新增 / 忽略 / 已对齐」，本就不需要改写代码。可继续发起新一轮建模。</div>
       <div style="margin-top:8px;"><button class="btn ghost" onclick="window._nrState.applied=null;_nrRender()">返回修改</button></div></div>`;
   }
-  if(st.applied) return _nrAppliedHtml();
+  // 失败时 st.applied 仍为 null，只有 st.applyError 有值；
+  // 若只判 st.applied，_nrAppliedHtml 里的红色失败面板永远不会被渲染出来。
+  if(st.applied || st.applyError) return _nrAppliedHtml();
   if(st.confirming) {
     const dec = st.decisions, keys = Object.keys(dec);
     const ch = {renamed:0, merged:0, accepted:0, rejected:0};
@@ -766,6 +768,16 @@ function _nrMerge(i) {
 function _nrSelected() {
   const st = window._nrState;
   return st.sel ? Array.from(st.sel) : [];
+}
+function _nrToggleRowSel(cb) {
+  // 单行勾选：DOM 勾选态必须回写到 st.sel —— 批量动作（_nrSelected）只认 st.sel，
+  // 否则逐行勾选后 _nrSelAction 会报「请先勾选行」，与界面显示不一致。
+  const st = window._nrState;
+  if(!st.sel) st.sel = new Set();
+  const i = Number(cb && cb.value);
+  if(!Number.isFinite(i)) return;
+  if(cb.checked) st.sel.add(i); else st.sel.delete(i);
+  _nrUpdateSel();
 }
 function _nrUpdateSel() {
   const cnt = document.getElementById('nr-sel-count');

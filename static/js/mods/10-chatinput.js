@@ -227,6 +227,7 @@ async function loadAttachProjectFiles(){
         let atts = [];
         try{ atts = mm.attachments ? (typeof mm.attachments==='string' ? JSON.parse(mm.attachments) : mm.attachments) : []; }catch(e){ atts = []; }
         (atts || []).forEach(a => {
+          if(!a) return;                      // 先判空再取字段：null 条目会让 a.filename 直接抛 TypeError
           const key = a.filename || a.url || '';
           if(!key || seen[key]) return;
           seen[key] = 1;
@@ -243,8 +244,9 @@ async function loadAttachProjectFiles(){
     try{
       const arts = await api(`/api/artifacts?conversation_id=${currentConvId}`);
       (arts || []).forEach(a => {
+        if(!a || !a.id) return;             // 先判空：下面 `'art:' + a.id` 在 null 条目上会抛错
         const key = 'art:' + a.id;
-        if(!a || !a.id || seen[key]) return;
+        if(seen[key]) return;
         seen[key] = 1;
         _attachProjectDocs.push({
           kind: 'artifact', art_id: a.id,
@@ -857,13 +859,25 @@ function updateKBPickCount() {
   const btn = document.getElementById('kb-pick-confirm');
   if(btn) btn.textContent = n ? `插入所选（${n}）` : '插入所选';
 }
-function pickKBTags() {
+async function pickKBTags() {
   const picked = [...document.querySelectorAll('.kb-pick-cb:checked')].map(c=>c.value);
   const inp = document.getElementById('chat-input');
   if(!inp) return;
   if(picked.length) {
     inp.value = (inp.value ? inp.value + ' ' : '') + picked.map(n=>'#' + n + ' ').join('');
-    toast(`已引用 ${picked.length} 个知识库文件`);
+    // ★ 与 attachKbPick 同语义：引用必须**同时挂附件栏**。旧实现只拼 #文本，
+    //   发送时 attachments=[] ⇒ 后端拿不到文档正文 ⇒「知识库引用后 AI 检索不到」。
+    //   控制标签（工程数据/知识库）没有 doc_id，只拼文本即可。
+    let tags = [];
+    try{ tags = (typeof ensureKbTagsCache === 'function') ? (await ensureKbTagsCache() || []) : []; }catch(e){ tags = []; }
+    const byName = {};
+    (Array.isArray(tags)?tags:[]).forEach(t=>{ if(t && t.name) byName[t.name] = t; });
+    let attachedN = 0;
+    picked.forEach(n=>{
+      const t = byName[n];
+      if(t && attachKbDocToBar({name:t.name, doc_id:t.doc_id||0, status:t.status||''})) attachedN++;
+    });
+    toast(`已引用 ${picked.length} 个知识库文件` + (attachedN?`（${attachedN} 个已挂附件栏，模型将直接读取）`:''));
   }
   inp.focus();
   closeModal();

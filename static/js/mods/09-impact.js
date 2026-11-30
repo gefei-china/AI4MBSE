@@ -44,7 +44,7 @@ function impactGraphElements(cd){
   });
   return {nodes, edges};
 }
-function renderImpactGraph(gid, cd){
+function renderImpactGraph(gid, cd, done){
   const container = document.getElementById(gid);
   if(!container || !window.cytoscape || !(cd.impact_nodes||[]).length) return null;
   if(_cyInstances[gid]){ try{ _cyInstances[gid].destroy(); }catch(e){} delete _cyInstances[gid]; }
@@ -119,8 +119,14 @@ function renderImpactGraph(gid, cd){
   cy.on('tap', evt=>{ if(evt.target === cy) applyGraphFocus(cy, null); });   // 点空白 ⇒ 取消高亮
   // v6.4：fit 在第二次 idle 兜底（cytoscape init 已在 idle 内完成；fit 再延一帧避免 layout 期间干扰）
   window.__cyIdleRun(()=>{ try{ cy.fit(undefined, 30); }catch(e){} });
-  return cy;
-  }, null);
+    return cy;
+    // 第三个参数是 __cyIdleMount 的 doneFn：只有它能在 mount 真正完成后拿到 cy。
+    // 旧写法把 return cy 写在上面的 mountFn 里，对调用方而言等于永远拿不到实例。
+  }, (cy)=>{
+    if(cy && _cyInstances[gid] === cy && typeof done === 'function'){
+      try{ done(cy); }catch(e){}
+    }
+  });
 }
 function impactLegendHtml(){
   return `<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
@@ -249,7 +255,9 @@ function openImpactGraphViewer(){
       <div id="${_viewerGid}" style="width:100%;height:calc(100vh - 220px);min-height:520px;border:1px solid var(--line);border-radius:10px;background:#fafbfc;margin-top:6px;"></div>
       <div id="impact-viewer-info" style="margin-top:8px;font-size:13.5px;color:var(--mut);min-height:20px;">点击节点查看详情并高亮其上下游影响链路</div>`,
     content:'', message_id:null, meta:{}});
-  setTimeout(()=>{ renderImpactGraph(_viewerGid, cd); impactViewerEvents(_viewerGid); }, 150);
+  // 事件必须在 mount 完成回调里绑：mount 是异步（idle）的，固定 150ms 后
+  // _cyInstances[gid] 常常还没注册，impactViewerEvents 会空跑 → 大屏点节点无响应。
+  setTimeout(()=>{ renderImpactGraph(_viewerGid, cd, ()=>{ impactViewerEvents(_viewerGid); }); }, 150);
 }
 function impactViewerZoom(f){
   const cy = _cyInstances[_viewerGid]; if(!cy) return;
@@ -266,7 +274,7 @@ function impactViewerRelayout(){
 }
 function impactViewerReset(){
   const cd = window._lastImpactCd;
-  if(_viewerGid && cd){ renderImpactGraph(_viewerGid, cd); impactViewerEvents(_viewerGid); }
+  if(_viewerGid && cd){ renderImpactGraph(_viewerGid, cd, ()=>{ impactViewerEvents(_viewerGid); }); }
 }
 function impactViewerEvents(gid){
   const cy = _cyInstances[gid]; if(!cy) return;
@@ -488,6 +496,7 @@ async function openImpactReport(cd){
     try{
       const list = await api('/api/artifacts?conversation_id=' + convId + '&kind=report');
       const found = (Array.isArray(list)?list:[]).find(a=>a.title===built.title);
+      let staleId = null;
       if(found){
         let fmeta = found.meta||{};
         if(typeof fmeta === 'string'){ try{ fmeta = JSON.parse(fmeta)||{}; }catch(e){ fmeta={}; } }
@@ -496,9 +505,17 @@ async function openImpactReport(cd){
           return;
         }
         // C1：分析内容已变化 → 旧报告作废重建（保持"对话流=产物清单"单一报告）
-        try{ await api('/api/artifacts/' + found.id, {method:'DELETE'}); }catch(e){}
+        // 顺序铁律：先建新、成功了才删旧。反过来一旦 POST 失败，旧报告被删而新报告没建成，
+        // 会话里这份影响分析就永久消失了（不可逆）。
+        staleId = found.id;
       }
-      if(await createNew()) return;
+      if(await createNew()){
+        if(staleId != null){
+          try{ await api('/api/artifacts/' + staleId, {method:'DELETE'}); }catch(e){}
+          try{ loadArtifacts(convId); }catch(e){}
+        }
+        return;
+      }
     }catch(e){ /* 网络异常 → 临时预览兜底 */ }
   } else {
     openObj({id:null, title:built.title}, null);

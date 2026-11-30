@@ -160,7 +160,9 @@ function fmtLocalTime(s){
   if(!s) return '';
   // 兼容 'YYYY-MM-DD HH:MM:SS'（SQLite UTC）与 ISO
   let iso = s.trim().replace(' ', 'T');
-  if(!/[TZ]|\+/.test(iso)) iso += 'Z';
+  // 只认「结尾的时区标识」：`YYYY-MM-DDTHH:MM:SS` 里那个 T 是日期分隔符，不是时区，
+  // 旧写法 /[TZ]|\+/ 会把它当命中，导致 Z 永不追加 → 时间被当本地时间解析（东八区偏 8 小时）。
+  if(!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)) iso += 'Z';
   const d = new Date(iso);
   if(isNaN(d.getTime())) return s;
   const p = n => String(n).padStart(2,'0');
