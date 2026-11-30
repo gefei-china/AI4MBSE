@@ -217,7 +217,15 @@ def _render(card, stage, layers):
             src = f" [来源 doc{r['source_doc_id']}]" if r.get("source_doc_id") else \
                   f" [来源:{r.get('source', '内置')}]"
             L.append(f"  [{ENFORCE_ZH.get(lvl, lvl)}] {r['id']} ({r['scope']})")
-            L.append(f"      {r['rule']}{src}")
+            # ★ 2026-11-30（services 定向扫描 critical）：两种载体字段名不同——
+            #   内置规则给 `rule`，methodology_rules 行给 `expression` / `message`。
+            #   旧写法只认 `rule`，真库一旦有规则行（实测 24 行）就 KeyError，
+            #   整张规约卡加载失败；这里按优先级兼容三种来源且不丢来源标注。
+            rule_text = (str(r.get("rule") or "").strip()
+                         or str(r.get("expression") or "").strip()
+                         or str(r.get("message") or "").strip()
+                         or "（规则正文为空）")
+            L.append(f"      {rule_text}{src}")
         L.append("")
 
     if "forbidden_rules" in keys:

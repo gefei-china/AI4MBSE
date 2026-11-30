@@ -521,6 +521,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_critical_batch11.py
 
+      # services 定向扫描 P0 三项：知识入库时间基准、治理表与本体列的迁移真源、规约卡双形态。
+      - name: Guard services 扫描 P0 三项（15 项 + 3 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_p0_batch12.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

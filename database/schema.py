@@ -32,6 +32,7 @@ from .migrations import (
     _migrate_document_lifecycle,
     _migrate_profile_tables,
     _ensure_ontology_types,
+    _migrate_governance_tables,
     _backfill_pipeline_detail,
     _apply_env_keys,
     _migrate_glossary_tables,
@@ -2009,6 +2010,8 @@ def init_db():
     _migrate_ontology_change_tables(conn)
     # ── 本体版本管理：本体整体 SemVer 版本链（每次 Schema 变更自动递增）──
     _migrate_ontology_version_tables(conn)
+    # ── 治理水位 / 发布快照：两表 + ontology_types 三列，新库也必须有 ──
+    _migrate_governance_tables(conn)
     # ── P0-1 数据治理：ontology_types.name 去重 + UNIQUE 索引（须在种子之后、IRI 回填之前）──
     _dedupe_ontology_types(conn)
     # ── P0-1：本体 IRI 主轴（ontology_meta + 存量类型 IRI 回填，须在补列/建类型之后）──

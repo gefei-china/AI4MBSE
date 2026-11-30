@@ -3382,6 +3382,12 @@
     "tier": "pr",
     "timeout": 180,
     "reason": "全仓 OCR（1648 文件 / 891 条，docs/ocr_scan_rest_2026-11-30.json）第 11 批 critical/high 修复门禁：逐条读实现后确认 7 个真缺陷。A verify_team_default.js 的提取锚点 'let lastTeam = null;' 早已不存在，脚本每次 exit(1)、从未验证过任何东西，同时产品移除「主动选自动」而旧预期仍要求空串保持不指定；B verify_ux_four_fixes.js 的期望时间用 getHours()（宿主机时区）⇒ 非北京机器假红，且 fmtServerTime 真退回本地时间时 got/want 同值假绿，另一个缺 sysmlViewsUsable 桩导致①组 ReferenceError 早退、②时区判据根本跑不到；C 19-governance.js pending 分支引用未定义的 dup_id ⇒ 整个待确认列表显示加载失败；D 09-impact.js 三处 inline handler 写 window.__simState 但状态是模块顶层 let 未挂 window；E view_engine_template.html 四处 onclick 里 JSON.stringify(n) 的裸双引号提前闭合属性、节点名还能注入事件；F 58-alternatives.js 两处 escapeHtml 恒等 fallback （全仓根本没有该函数）⇒ 工具/模型输出原样进 innerHTML；G services/artifact_materializer.py 写侧允许 str 原样、读侧一律 json.loads 失败即 {} ⇒ 纯文本产物静默变空对象，另有 MAX(artifact_idx) N+1、二次物化无幂等、run_id/task_key 形参从未使用。判据 45 项：源码形态 + 真内存库跨函数边界 + 每组变异自证（旧锚点/本地时区/未定义引用/删 window 挂载/裸序列化/恒等 fallback/失败即空读侧）。另 H：本批全量 pr 跑出的第 8 个缺陷 —— verify_online_eval_loop.py 把生产 qrels.jsonl 当夹具写，再按 queue_id 1..10000 一刀切清理，把生产人工确认行 queue_id=5 删掉 ⇒ 下一轮 A1d 因 qrels=0 判红（连续两轮复现）；改为 tmp 副本 + promote_confirmed(qrels_path=)，删除清理块。另 I：services 定向扫描（121 文件 / 639 条 / 9 critical）里三条明确 critical —— job_queue 未注册 kind 用 str.sorted 的错误写法调用不存在的 str.sorted，真实错误被改写；rag_rerank 的 max() 在 5 条 source_doc 全空时生成器为空抛 ValueError；file_tools 递归列目录时把 error/note 条目当真条目取 name 触发 KeyError。另 J：HIL 批次里全部 reject 或已有回执时，旧实现退回执行 conf[payload]（合并前第 1 笔完整参数）⇒ 用户已拒绝的写操作照样执行；改为区分有无批次，全决批次零执行并显式回执。判据 69 项（含四条真跑 + 12 组变异自证），实测 69/69。"
+  },
+  {
+    "script": "verify_scan_p0_batch12.py",
+    "tier": "pr",
+    "timeout": 180,
+    "reason": "services 定向扫描（121 文件 / 639 条）P0 三项修复门禁：A knowledge_service 的自动批准时间窗 t0_str 用主机本地墙钟 datetime.fromtimestamp，而 triples.created_at 默认取 SQLite CURRENT_TIMESTAMP（UTC）⇒ UTC+8 主机上窗口起点晚 8 小时，本批待审三元组一条都批不了（triples_approved 恒 0），负偏移主机则会误批存量 pending；改为直接取数据库时钟。B graph_sync_state / ontology_snapshots 两表与 ontology_types 的 project_id/branch/version 三列只存在于真库的历史手工建表，代码与迁移均无 DDL ⇒ 全新 init_db 后治理水位写入被吞成「读取失败」、发布接口必报无此表；在 database/migrations/ontology.py 按真库结构幂等建两表（含唯一约束）并补三列，接入 init_db 与 migrations 包导出。C methodology_profile_tools 的规约卡渲染只认内置规则的 rule 字段，而 methodology_rules 行给的是 expression/message（真库 24 行 GAC 规则）⇒ 画像一绑定即 KeyError、整张卡加载失败；按优先级兼容三种来源。判据 15 项：源码形态 + 真跑生产片段 + 全新库迁移与治理水位 + 两形态规则渲染 + 3 组变异自证（关掉迁移后三列两表必须全缺）。实测 15/15。"
   }
  ]
 }

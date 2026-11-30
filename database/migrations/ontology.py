@@ -44,6 +44,43 @@ ENTITY_VERSIONS_DDL = """
         )
     """
 
+def _migrate_governance_tables(conn):
+    """治理看板水位 + 本体发布快照的 DDL 真源（新库与老库同构）。
+
+    ★ 2026-11-30（services 定向扫描 critical）：两张表此前只存在于真库的历史手工建表，
+    `database/schema.py` 与所有迁移都没有建它们 ⇒ 全新 `init_db()` 后
+    `mark_synced` / `release_snapshot` 必报「no such table」；`ontology_types` 的
+    project_id/branch/version 三列同样只存在于真库。这里按真库结构幂等补齐，
+    `UNIQUE(project_id, branch, version)` 同时保证发布版本重复检查可用。
+    """
+    c = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS graph_sync_state (
+        branch       TEXT PRIMARY KEY,
+        last_commit  TEXT DEFAULT '',
+        triple_count INTEGER DEFAULT 0,
+        synced_at    TEXT DEFAULT ''
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS ontology_snapshots (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL DEFAULT 'project-satnet-broadband',
+        branch     TEXT NOT NULL DEFAULT 'dev',
+        version    TEXT NOT NULL,
+        note       TEXT DEFAULT '',
+        owl_text   TEXT NOT NULL,
+        shacl_text TEXT NOT NULL,
+        created_by TEXT DEFAULT 'system',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(project_id, branch, version)
+    )""")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(ontology_types)").fetchall()}
+    for col, ddl in (("project_id", "TEXT DEFAULT 'project-satnet-broadband'"),
+                     ("branch", "TEXT DEFAULT 'dev'"),
+                     ("version", "INTEGER DEFAULT 1")):
+        if col not in cols:
+            c.execute("ALTER TABLE ontology_types ADD COLUMN %s %s" % (col, ddl))
+    conn.commit()
+
+
 def _ensure_ontology_types(conn):
     """O-3：老库幂等补齐本体类型（_seed 仅在空库执行，老库需增量补 O-3 新增类型）。"""
     c = conn.cursor()

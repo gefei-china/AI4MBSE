@@ -28,6 +28,7 @@ from .columns import (
 )
 from .ontology import (
     _ensure_ontology_types,
+    _migrate_governance_tables,
     _migrate_ontology_change_tables,
     _migrate_ontology_version_tables,
     _dedupe_ontology_types,
@@ -130,6 +131,7 @@ __all__ = [
     "_migrate_columns",
     "_migrate_agent_tool_perm",
     "_ensure_ontology_types",
+    "_migrate_governance_tables",
     "_migrate_ontology_change_tables",
     "_migrate_ontology_version_tables",
     "_dedupe_ontology_types",

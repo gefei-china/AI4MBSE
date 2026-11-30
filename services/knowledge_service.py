@@ -501,7 +501,6 @@ class KnowledgeService(BaseService):
         import json as _json
         import time as _time
         import uuid as _uuid
-        from datetime import datetime as _dt, timedelta as _timedelta
         from services.sysml_importer import sysml_to_candidates
         from services.vector2graph import confirm_candidates
         from core.audit import audit
@@ -509,8 +508,16 @@ class KnowledgeService(BaseService):
         # ★ 2026-11-19：`t0_str` 原先**从未定义**（下方 SQL 直接引用）⇒ NameError。
         #   语义：本批待审三元组的自动批准**时间窗起点** —— 只批准本次入库产生的，
         #   不碰存量 pending。减 2 秒余量：created_at 是秒级文本、插入可能早于 t0。
-        t0_str = (_dt.fromtimestamp(t0) - _timedelta(seconds=2)).strftime(
-            "%Y-%m-%d %H:%M:%S")
+        # ★ 2026-11-30（services 定向扫描 critical）：旧写法用主机本地墙钟
+        #   （datetime.fromtimestamp），而 triples.created_at 默认取 SQLite
+        #   CURRENT_TIMESTAMP（UTC）。UTC+8 主机上窗口起点比库时间晚 8 小时 ⇒
+        #   「本批待审三元组」一条都匹配不到，triples_approved 恒 0；负偏移主机
+        #   则会批准不该批的存量 pending。时间基准必须与被测列同源：取数据库时钟。
+        try:
+            t0_str = self.conn.execute(
+                "SELECT datetime('now','-2 seconds')").fetchone()[0]
+        except Exception as e:
+            raise RuntimeError("无法从数据库时钟取自动批准时间窗") from e
         ledger_batch = f"ZPULL-{_uuid.uuid4().hex[:8]}" if source_tag == "zhiyuan_pull" \
             else f"PINGEST-{_uuid.uuid4().hex[:8]}"
         if not project_name and project_id:
