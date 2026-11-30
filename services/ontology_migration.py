@@ -85,10 +85,18 @@ def _xsd_convert(v, to_type):
             if s in ("false", "0"):
                 return False
             return None
-        if to_type in ("string", "text"):
-            return str(v)
-        if to_type == "enum":
-            return str(v)
+        if to_type in ("string", "text", "enum"):
+            # ⚠️ None 不是合法的 xsd:string 值：原写法 `str(None)` 产出字符串 "None"，
+            #   于是空值被判成"可转换"，apply 时把实体属性从 NULL 改成字面量 "None"，
+            #   下游按空值过滤的代码全部失效（且 dry-run 的可转换计数也虚高）。
+            return None if v is None else str(v)
+        if to_type == "date":
+            # ISO 8601 日期：date.fromisoformat 同时校验格式与真实日历日（拒绝 2 月 30 日）
+            from datetime import date as _date
+            return _date.fromisoformat(str(v).strip()).isoformat()
+        if to_type in ("dateTime", "datetime"):
+            # 允许结尾 Z（XSD/ISO 常用 UTC 记法），Python 3.11+ fromisoformat 也接受 Z
+            return datetime.fromisoformat(str(v).strip()).isoformat()
     except Exception:
         return None
     return None
@@ -97,6 +105,26 @@ def _xsd_convert(v, to_type):
 # ─────────────────────────────────────────────────────────────────────────────
 # 实例回溯校验器（impact-preview 与 build_plan 共用）
 # ─────────────────────────────────────────────────────────────────────────────
+
+def _limit_by_kind(out: list, limit: int) -> list:
+    """按违例类别**分别**截断，而不是对合并后的清单切前 N 条。
+
+    ⚠️ 原写法 `out[:limit_per_kind]`：校验器按 domain → range → card_src → card_tgt
+    顺序追加，前两类就把 50 个名额占满时，基数类违例**一条都看不到**
+    （`_check_all` 再按 kind 分组输出，于是报告里根本没有 card_* 组）。
+    按 kind 分别限额后每组都能进报告，且总条数仍受组数 × limit 约束。
+    """
+    if not limit:
+        return out
+    seen, result = {}, []
+    for x in out:
+        k = x.get("kind") or "?"
+        if seen.get(k, 0) >= limit:
+            continue
+        seen[k] = seen.get(k, 0) + 1
+        result.append(x)
+    return result
+
 
 def validate_relation_instances(conn, rel_name: str, cons: dict, limit_per_kind: int = 50) -> list:
     """校验某关系类型名下的存量关系是否满足新约束（dom/range/端点基数）。
@@ -148,7 +176,7 @@ def validate_relation_instances(conn, rel_name: str, cons: dict, limit_per_kind:
                     out.append({"kind": "card_tgt", "relation_id": 0, "source_id": "",
                                 "source_type": "", "target_id": tid_, "target_type": ent_type.get(tid_, ""),
                                 "detail": f"实例「{ent_name.get(tid_, tid_)}」目标端入边 {n} 条超上限 {mx}"})
-    return out[:limit_per_kind] if limit_per_kind else out
+    return _limit_by_kind(out, limit_per_kind)
 
 
 def validate_attribute_instances(conn, attr_name: str, props: dict, cons: dict,
@@ -212,7 +240,7 @@ def validate_attribute_instances(conn, attr_name: str, props: dict, cons: dict,
                 out.append({"kind": "pattern_invalid", "entity_id": r["id"],
                             "entity_name": r["name"], "entity_type": r["entity_type"],
                             "value": v, "detail": f"pattern 非法：{_e}"})
-    return out[:limit_per_kind] if limit_per_kind else out
+    return _limit_by_kind(out, limit_per_kind)
 
 
 def scan_dangling_instances(conn, limit: int = 200) -> list:
@@ -508,15 +536,23 @@ def build_plan(conn, target_prefix: str = "") -> dict:
                 elif kind == "attribute" and ev["kind"] == "convert_prop_values":
                     conv = _count_convertible(conn, name, cons, ev)
                     ops.append({"op_type": "convert_prop_values", "target": name,
+                                # ⚠️ dry-run(_op_estimate) 从 ontology_types.constraints 读域，
+                                #   apply 却从 payload 读 domain_classes —— 不落 payload 时
+                                #   预览只算域内实体、执行却扫全表，范围与计数双双对不上。
                                 "payload": {"prop_key": name, "from_type": ev["from_type"],
                                             "to_type": ev["to_type"],
+                                            "domain_classes": _norm_list(cons.get("domain_classes")),
                                             "reason": f"属性「{name}」类型 {ev['from_type']}→{ev['to_type']}"},
                                 "affected": conv["convertible"], "change_log_id": lg["id"],
                                 "convert_failed": conv["failed"], "violations": conv["violations"][:50]})
                 elif kind == "attribute" and ev["kind"] == "tighten_allowed":
                     viol = validate_attribute_instances(conn, name, {}, cons)
+                    # ⚠️ domain_classes 必须随 payload 落库：dry-run/validate 用它限定
+                    #   受影响实体范围，apply(_op_estimate 与 convert_prop_values) 也从
+                    #   payload 读同一个键。缺它时两边范围不一致（预览算 N 条、执行扫全表）。
                     ops.append({"op_type": "flag_violations", "target": name,
                                 "payload": {"type_kind": "attribute", "event": ev,
+                                            "domain_classes": _norm_list(cons.get("domain_classes")),
                                             "reason": f"属性「{name}」白名单收紧，存量违例需人工裁决"},
                                 "affected": len(viol), "change_log_id": lg["id"],
                                 "violations": viol[:50]})
@@ -578,12 +614,16 @@ def save_plan(conn, plan: dict, version_id: int = 0, user=None) -> int:
         if op["op_type"].startswith("flag_"):
             dup = conn.execute(
                 "SELECT id FROM ontology_instance_migrations "
-                "WHERE op_type=? AND target=? AND status!='dismissed' LIMIT 1",
+                # failed 是上次执行失败的记录，不是"已经处理完"：重建同一计划时
+                # 必须允许它重新入列，否则 saved=0 ⇒ plan_id 直接返回 0（计划丢失）。
+                "WHERE op_type=? AND target=? AND status NOT IN ('dismissed','failed') LIMIT 1",
                 (op["op_type"], op.get("target") or "")).fetchone()
         else:
             dup = conn.execute(
                 "SELECT id FROM ontology_instance_migrations "
-                "WHERE change_log_id=? AND op_type=? AND target=? AND status!='dismissed' LIMIT 1",
+                # 同上：failed 不参与去重，见上一条注释
+                "WHERE change_log_id=? AND op_type=? AND target=? "
+                "AND status NOT IN ('dismissed','failed') LIMIT 1",
                 (clid, op["op_type"], op.get("target") or "")).fetchone()
         if dup:
             continue

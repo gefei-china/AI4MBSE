@@ -3400,6 +3400,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "下一批 W2a SWRL 规则执行 8 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：物化器 parse_atom 改引号感知切分（原 raw_args.split(',') 把 hasLabel(?x,\"a,b\") 切成 3 段，谓词从 2 元变 3 元）；关系原子的常量端点参与过滤（原 not is_var 恒 True ⇒ objectProp(SomeConstant,?x) 匹配所有同谓词关系）；数据属性原子的常量主语参与过滤（原仅 is_var 时校验 ⇒ 遍历全部实体）；已绑定变量参与 join 判据（原无条件 nb[v2]=val 覆盖前序绑定 ⇒ 多变量规则推伪事实）；头变量未绑定时不回退成 '?x' 字面量（原 b.get(k,k) ⇒ inferred_facts 出现 subject='?x'）。引擎侧：缺 JPype 不再提前 return（本引擎有 Pellet 与确定性 SQL 物化两条独立通道，原写法把 SQL 回退整个禁掉）；跨规则去重 key 含 rule_id（原按 s|p|o ⇒ 后一条规则结论被吞，last_inferred_count 与清理口径失真）；陈旧清理范围取实际执行的 rules id（原取请求 target_ids ⇒ 请求 [1,2] 而规则 2 已停用时，其既有待审事实被误删）。判据 17 项：内存库真跑物化器与引擎、无 JPype 场景注入、8 条变异自证证明旧写法确实判红。实测 17/17。"
+},
+  {
+   "script": "verify_scan_w2b_fixes.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "下一批 W2b 本体迁移正确性 4 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：_xsd_convert 遇 None 不再用 str(None) 产出字符串 'None'（空值被判可转换，apply 把 NULL 改成字面量），并补 date/dateTime 分支（date.fromisoformat 校验真实日历日，datetime.fromisoformat 兼容 Z）。validate_relation_instances / validate_attribute_instances 改按 kind 分别截断：原 out[:limit_per_kind] 对合并清单切前 N，domain/range 先占满名额 ⇒ card_src/card_tgt 违例在报告里彻底消失。build_plan 的 convert_prop_values 与 tighten_allowed op payload 补 domain_classes：dry-run(_op_estimate) 从 ontology_types.constraints 读域、apply 从 payload 读，缺它时预览算域内 N 条、执行扫全表。save_plan 的重复判据排除 failed 状态：原 status!='dismissed' 把上次执行失败的行当已处理 ⇒ saved=0、plan_id 返回 0，计划丢失。判据 12 项（含 4 条变异自证），实测 12/12。"
 }
  ]
 }
