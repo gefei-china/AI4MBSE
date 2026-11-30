@@ -722,7 +722,9 @@ class HILService:
                 "UPDATE hil_confirmations SET status=?, decided_by=?, decided_at=?, "
                 "batch_items=? WHERE id=? AND status IN ('pending','partial')",
                 (_new_status, decided_by or "", now,
-                 json.dumps(items, ensure_ascii=False)[:8000], conf_id))
+                 # ★ 2026-11-30：绝不按字符切 JSON（切半 ⇒ 后续 json.loads 失败被吞成空列表
+                 #   ⇒ 已批准的项静默不执行）。batch_items 是 TEXT，无需长度限制。
+                 json.dumps(items, ensure_ascii=False), conf_id))
             conn.commit()
             if cur.rowcount == 0:
                 _r2 = HILService.get(conn, conf_id) or {}
@@ -883,10 +885,12 @@ def execute_confirmation(conn, conf: dict, user=None) -> dict:
             try:
                 conn.execute(
                     "UPDATE hil_confirmations SET batch_items=? WHERE id=?",
-                    (json.dumps(_items, ensure_ascii=False)[:8000], cid))
+                    # ★ 2026-11-30：同上，不切 JSON 字符串（切半 ⇒ 回执丢失、误判未执行）。
+                    (json.dumps(_items, ensure_ascii=False), cid))
                 conn.commit()
-            except Exception:
-                pass
+            except Exception as e:
+                # 回执写回失败不阻断"已执行"的事实，但必须留痕（否则下次会重复执行）。
+                logger.error("HIL 逐项回执写回失败（conf=%s）：%s", cid, e)
         _n = len(_todo)
         if _n > 1:
             _summary = ("批次执行完成：%d/%d 项成功" % (_ok_n, _n)

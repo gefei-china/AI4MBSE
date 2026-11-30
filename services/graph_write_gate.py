@@ -333,6 +333,12 @@ def write_entity(conn, *, op: str, entity_type: str = "", name: str = "", proper
     """
     if op not in WRITE_OPS:
         return {"ok": False, "stage": "type_gate", "error": f"不支持的写操作 {op!r}"}
+    # ★ 2026-11-30（services 定向扫描 bug）：WRITE_OPS 含 edge_* 三个边操作，而下面的
+    #   分发只有 create/update，其余全部落进 `else: # delete` ⇒ 用 edge_create 调本入口
+    #   会**删掉该实体的分支行与其关联边**（数据丢失）。实体入口只接受实体操作。
+    if op not in ("create", "update", "delete"):
+        return {"ok": False, "stage": "type_gate",
+                "error": f"{op!r} 是边操作，请走 write_edge"}
     branch = branch or "dev"
     properties = properties or {}
     if not entity_id:
@@ -576,7 +582,11 @@ def write_inferred_entity(conn, *, entity_id: str, name: str, entity_type: str,
     _write_inferred_trace(conn, "entity", entity_id, actor,
                           {"name": name, "type": entity_type, "branch": branch},
                           warnings, branch)
-    post = post_check(conn, entity_id, branch, name, entity_type or "实体", {}, "create")
+    # ★ 2026-11-30：核验必须用**落库时同一个兜底名**。上面写的是 `name or entity_id`，
+    #   这里却拿原始 name 比 ⇒ name 为空时写入成功、核验报 name 不符（假红），
+    #   且返回 retry_safe=False 阻止调用方重试。
+    post = post_check(conn, entity_id, branch, name or entity_id,
+                      entity_type or "实体", {}, "create")
     _projection_mark(conn, "entity", entity_id, _proj_before)
     if not post["verified"]:
         return {"ok": False, "stage": "post_condition", "applied": True,

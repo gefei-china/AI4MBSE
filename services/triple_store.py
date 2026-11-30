@@ -50,7 +50,9 @@ def _add_triple(conn, subject_id, subject_name, predicate, object_id, object_val
     subject_name = str(subject_name or "")
     obj_val = str(object_value if object_value is not None else "")
     # 实体型客体优先用 id 定位标识，无 id 用名
-    obj_key = object_id or _loc_key(subject_name) + "_" + object_id  # 占位：正常场景必有 id
+    # ★ 2026-11-30（services 定向扫描）：删除死代码 `obj_key = object_id or _loc_key(subject_name)
+    #   + "_" + object_id` —— 它从未被读取，且 object_id 为 None 时右侧求值会抛
+    #   `TypeError: can only concatenate str (not "NoneType") to str`，把整次写入打断。
     obj = object_id
     key = triple_id(subject_name or subject_id, predicate, obj_val or obj or "")
     if not key:
@@ -112,11 +114,16 @@ def write_relation_triple(conn, subject_id, subject_name: str, predicate: str,
                        sysml_version_id=sysml_version_id, created_by=created_by)
 
 
-def _dup_info(conn, d: dict) -> dict:
+def _dup_info(conn, d: dict, branch: str = "personal") -> dict:
     """与已入图图谱判重：d 为三元组 dict。返回 {kind, dup_with, score}。
     - triple_repeat：同 (subject_name, predicate, object_value) 关系已存在
     - suspect：subject/object(实体) 名称与已有实体同名或近似(≥0.85)（可对齐）
     - none：新建
+
+    `branch`：判定范围。默认 `personal` —— 三元组落图固定写 personal 分支
+    （见 services/triple_commit.py），因此"会不会重复"只能拿 personal 图比。
+    旧实现不限定分支，跨分支同名关系会被判成重复（假阳性），审核员据此驳回真新增。
+    传空串 = 不限定分支（历史行为，供特殊调用方显式选择）。
     """
     try:
         from services.entity_resolver import fuzzy_score
@@ -124,15 +131,24 @@ def _dup_info(conn, d: dict) -> dict:
         fuzzy_score = None
     sn = str(d.get("subject_name") or "")
     obj = str(d.get("object_value") or "")
+    _b = (branch or "").strip()
     # 1) 三元组重复（关系型：查 relations 同 (subject, predicate, object)）
+    # ★ 2026-11-30（services 定向扫描 bug）：旧查询只按 (关系名, 主语名) 匹配，再单独
+    #   断言"存在某个叫 obj 的实体" ⇒ 已有 S--pred-->X 加上任意名为 O 的实体，就被判成
+    #   S--pred-->O 重复（score 1.0），审核员会把真正的新关系驳回。
+    #   现在把**目标实体**一并 join 进查询，并限定同一分支。
     if d.get("object_type") == "entity" and sn and d.get("predicate") and obj:
-        row = conn.execute(
-            "SELECT r.id, e.name AS subj FROM relations r JOIN entities e ON e.id=r.source_id "
-            "WHERE r.relation_type=? AND e.name=? AND r.status!='deprecated' LIMIT 1",
-            (d.get("predicate"), sn)).fetchone()
-        tgt = conn.execute(
-            "SELECT name FROM entities WHERE name=? LIMIT 1", (obj,)).fetchone()
-        if row and tgt:
+        _sql = ("SELECT r.id FROM relations r "
+                "JOIN entities s ON s.id=r.source_id AND s.branch=r.branch "
+                "JOIN entities t ON t.id=r.target_id AND t.branch=r.branch "
+                "WHERE r.relation_type=? AND s.name=? AND t.name=? "
+                "AND r.status!='deprecated'")
+        _args = [d.get("predicate"), sn, obj]
+        if _b:
+            _sql += " AND r.branch=?"
+            _args.append(_b)
+        row = conn.execute(_sql + " LIMIT 1", _args).fetchone()
+        if row:
             return {"kind": "triple_repeat", "dup_with": f"{obj}（已存在 {d.get('predicate')}）", "score": 1.0}
     # 2) 实体对齐：subject_name 或 object_value(实体) 与已有实体同名/近似
     cands = []
@@ -140,17 +156,21 @@ def _dup_info(conn, d: dict) -> dict:
         cands.append(sn)
     if d.get("object_type") == "entity" and obj:
         cands.append(obj)
+    _bwhere = " AND branch=?" if _b else ""
     for name in cands:
         if not name:
             continue
         ex = conn.execute(
-            "SELECT id, name FROM entities WHERE status!='deprecated' AND name=? LIMIT 1",
-            (name,)).fetchone()
+            "SELECT id, name FROM entities WHERE status!='deprecated' AND name=?" + _bwhere
+            + " LIMIT 1",
+            ([name] + ([_b] if _b else []))).fetchone()
         if ex:
             return {"kind": "suspect", "dup_with": ex["name"], "score": 1.0}
         if fuzzy_score:
             hit = conn.execute(
-                "SELECT name FROM entities WHERE status!='deprecated' LIMIT 300").fetchall()
+                "SELECT name FROM entities WHERE status!='deprecated'" + _bwhere
+                + " LIMIT 300",
+                ([_b] if _b else [])).fetchall()
             best, bs = None, 0.85
             for h in hit:
                 sc = fuzzy_score(name, h["name"])
@@ -161,8 +181,12 @@ def _dup_info(conn, d: dict) -> dict:
     return {"kind": "none", "dup_with": "", "score": 0}
 
 
-def review_queue(conn, status: str = "pending", limit: int = 200) -> list:
-    """三元组审核队列（统一 S-P-O 视角，替代实体/关系双队列）。每条附加 dup_info 判重。"""
+def review_queue(conn, status: str = "pending", limit: int = 200,
+                 branch: str = "personal") -> list:
+    """三元组审核队列（统一 S-P-O 视角，替代实体/关系双队列）。每条附加 dup_info 判重。
+
+    `branch` 透传给 `_dup_info`（判重范围）；默认 personal = 三元组实际落图分支。
+    """
     rows = conn.execute(
         "SELECT * FROM triples WHERE status=? ORDER BY id DESC LIMIT ?",
         (status, limit)).fetchall()
@@ -174,7 +198,7 @@ def review_queue(conn, status: str = "pending", limit: int = 200) -> list:
         else:
             label = f"{d['subject_name']} —{d['predicate']}: {d['object_value']}"
         d["label"] = label
-        d["dup_info"] = _dup_info(conn, d)
+        d["dup_info"] = _dup_info(conn, d, branch=branch)
         out.append(d)
     return out
 

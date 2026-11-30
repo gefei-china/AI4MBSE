@@ -60,6 +60,9 @@
         ...  # 入 hil_confirmations 队列
 """
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "LEVELS", "LEVEL_RANK", "DECISION_POINTS",
@@ -110,6 +113,24 @@ def _num(v):
         return None
 
 
+def _norm_level(raw) -> str:
+    """把库里的 level 归一成 LEVELS 之一。
+
+    空值 = 未配置 ⇒ auto（保持既有语义）；
+    **非法非空值 ⇒ confirm**（fail-closed：拼错的级别不能让动作免审放行）。
+    """
+    lv = str(raw or "").strip()
+    if not lv:
+        return "auto"
+    if lv in LEVEL_RANK:
+        return lv
+    low = lv.lower()
+    if low in LEVEL_RANK:      # "Confirm" / "APPROVE"
+        return low
+    logger.warning("hil_policy 非法级别 %r ⇒ 按 confirm 处理（fail-closed）", raw)
+    return "confirm"
+
+
 def default_decision(reason: str = "") -> dict:
     """fail-closed 默认裁决：按 confirm。
 
@@ -141,20 +162,31 @@ def _match_conditions(policy: dict, context: dict) -> bool:
             return False
         actual = ctx.get(field)
         # 支持两种写法：{"op":"lt","value":0.6} 或直接 {"lt":0.6}
+        # ★ 2026-11-30（services 定向扫描）：旧写法 `next(iter(spec.items()))` 有两个缺陷：
+        #   ① 空 dict（策略作者写了 `{"confidence": {}}`）⇒ StopIteration 逃出本函数，
+        #      整个 evaluate() 崩掉（而调用方按"策略不可读 ⇒ confirm"兜底，等于一条坏策略
+        #      就能让所有决策走最严档）；
+        #   ② 多键 dict（`{"gt":0.1,"lt":0.6}`）只取第一个键，区间条件静默退化成半区间。
+        #   现在：空 spec ⇒ 不命中（无法求值的条件不猜）；多键 ⇒ 全部满足才命中（AND）。
+        pairs = []
         if isinstance(spec, dict) and "op" in spec:
-            op, want = spec.get("op"), spec.get("value")
+            pairs = [(spec.get("op"), spec.get("value"))]
         elif isinstance(spec, dict):
-            op, want = next(iter(spec.items()))
-        else:
-            op, want = "eq", spec
-        fn = _OPS.get(op)
-        if fn is None:
-            return False          # 未知操作符 ⇒ 不命中（不猜）
-        try:
-            if not fn(actual, want):
+            pairs = list(spec.items())
+            if not pairs:
+                logger.warning("hil_policy 条件 %r 的 spec 为空 dict，判为不命中", field)
                 return False
-        except Exception:
-            return False
+        else:
+            pairs = [("eq", spec)]
+        for op, want in pairs:
+            fn = _OPS.get(op)
+            if fn is None:
+                return False      # 未知操作符 ⇒ 不命中（不猜）
+            try:
+                if not fn(actual, want):
+                    return False
+            except Exception:
+                return False
     return True
 
 
@@ -249,11 +281,19 @@ def evaluate(policies, decision_point: str, match_key: str = "",
     for p in cands[1:]:
         # 同 priority 时取更严者：策略作者可能配了多条同优先级的，
         # 此时"宁可多问一次"比"漏审"安全（industry: deny-closed）
+        # ★ 2026-11-30：比较前先归一 level —— 旧写法用 LEVEL_RANK.get(非法值, 0)，
+        #   库里写了错别字（"confrim"）的策略在同优先级决胜时**永远输**给合法项，
+        #   即"越严的策略越容易被错字降级"。
         if p.get("priority", 100) == best.get("priority", 100) and \
-                LEVEL_RANK.get(p.get("level"), 0) > LEVEL_RANK.get(best.get("level"), 0):
+                LEVEL_RANK.get(_norm_level(p.get("level")), 0) > \
+                LEVEL_RANK.get(_norm_level(best.get("level")), 0):
             best = p
     return {
-        "level": best.get("level") or "auto",
+        # ★ 2026-11-30（services 定向扫描 security）：level 必须归一后再返回。
+        #   库里的 typo（"confrim"/"Confirm"）会被下游 `level in ("approve","confirm")`
+        #   判成"不需要人审" ⇒ 直接执行 —— 裁决层的 fail-open。
+        #   与 escalate() 同口径：非法值一律收紧到 confirm。
+        "level": _norm_level(best.get("level")),
         "policy_id": best.get("id"),
         "matched_by": "policy",
         "decision_point": decision_point or best.get("decision_point") or "",

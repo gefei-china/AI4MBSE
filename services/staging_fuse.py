@@ -198,8 +198,14 @@ def _pick_keep(a, b) -> tuple:
 
 # ═══════════════ 3. 融合主入口 ═══════════════
 
-def _backfill(conn, row) -> None:
-    """懒回填 4 个 Staging 新列（老数据/落库点未写的兜底）。"""
+def _backfill(conn, row) -> str:
+    """懒回填 4 个 Staging 新列（老数据/落库点未写的兜底）。
+
+    ★ 2026-11-30：返回**本次可用**的 canopy 键。
+    旧实现只 UPDATE 库，而 `row` 是 sqlite3.Row 快照（不可写、不随 UPDATE 变），
+    调用方随后读 `c["_canopy_key"]` 拿到的仍是空串 ⇒ 所有候选落进同一个 "##" 桶，
+    Blocking 形同虚设，整批退化成 O(n²) 两两比较（还带每对向量重算）。
+    """
     from services.entity_resolver import normalize_full, _canopy_key
     name = str(row["entity_name"] or "")
     etype = str(row["entity_type"] or "")
@@ -217,9 +223,12 @@ def _backfill(conn, row) -> None:
     if not row["normalized_key"]:
         conn.execute("UPDATE v2g_candidates SET normalized_key=? WHERE id=?",
                      (normalize_full(name), row["id"]))
-    if not row["_canopy_key"]:
+    ck = str(row["_canopy_key"] or "")
+    if not ck:
+        ck = _canopy_key(etype, name)
         conn.execute("UPDATE v2g_candidates SET _canopy_key=? WHERE id=?",
-                     (_canopy_key(etype, name), row["id"]))
+                     (ck, row["id"]))
+    return ck
 
 
 def fuse_batch(conn, batch_id: str | None = None, selected_ids: list | None = None,
@@ -271,11 +280,10 @@ def fuse_batch(conn, batch_id: str | None = None, selected_ids: list | None = No
                 "new_entities": 0, "skipped": 0, "log_n": 0, "config": cfg}
 
     # 3) 懒回填 Staging 列 + Blocking 分桶（同桶内两两比较，避 O(n²)）
-    for c in cands:
-        _backfill(conn, c)
+    #    ★ 桶键用 _backfill 的**返回值**：row 是快照，回填后 c["_canopy_key"] 仍是旧值。
     buckets = {}
     for c in cands:
-        key = c["_canopy_key"] or "##"
+        key = _backfill(conn, c) or "##"
         buckets.setdefault(key, []).append(c)
     if conn.in_transaction is False:
         conn.execute("BEGIN IMMEDIATE")  # 事务守卫（F4 模式）
@@ -296,11 +304,17 @@ def fuse_batch(conn, batch_id: str | None = None, selected_ids: list | None = No
                 if score >= cfg["auto"]:
                     keep, dup = _pick_keep(a, b)
                     reason = (f"四路加权 {sim['name']:.2f}/{sim['vector']:.2f}/"
-                              f"{sim['props']:.2f}/{sim['type']:.2f} ≥ auto({cfg['auto']})")
+                              f"{sim['props']:.2f}/{sim['type']:.2f} ≥ auto({cfg['auto']})"
+                              f"，并入候选「{keep['entity_name']}」")
+                    # ★ 2026-11-30（services 定向扫描 bug）：**不要**把候选 id 写进
+                    #   match_entity_id —— 该字段全链路按"已有实体 entities.id"消费
+                    #   （vector2graph 的 align 目标、coverage_tools 的基线匹配、前端
+                    #   重复提示），写候选 id 会造成悬空外键 + 覆盖真实对齐目标。
+                    #   候选→候选的合并关系已由 staging_fuse_log.keep_id 记录。
                     conn.execute(
                         "UPDATE v2g_candidates SET status='merged', reject_reason=?, "
-                        "matching_status='dup_high', match_entity_id=? WHERE id=?",
-                        (reason, keep["id"], dup["id"]))
+                        "matching_status='dup_high' WHERE id=?",
+                        (reason, dup["id"]))
                     conn.execute(
                         "INSERT INTO staging_fuse_log (batch_id, candidate_id, action, keep_id, dup_id, score, reason, operator) "
                         "VALUES (?,?,?,?,?,?,?,?)",
@@ -403,7 +417,9 @@ def quality_gate(conn, batch_id: str | None, sample_n: int = 10) -> dict:
         conn.execute("BEGIN IMMEDIATE")
     conn.execute(
         "UPDATE v2g_candidates SET status='pending', reject_reason='', "
-        "matching_status='none', match_entity_id='' "
+        "matching_status='none' "
+        # ★ 2026-11-30：不再清 match_entity_id —— 它存的是**真实实体 id**
+        #   （消歧器写入），回滚候选合并不该抹掉"这条本来就和某实体重复"的信息。
         "WHERE status='merged' AND reject_reason LIKE '四路加权%' AND id IN "
         "(SELECT dup_id FROM staging_fuse_log WHERE batch_id=? AND action='auto_merge')",
         (batch_id,))
