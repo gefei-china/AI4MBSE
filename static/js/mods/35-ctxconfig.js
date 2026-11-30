@@ -791,8 +791,20 @@ async function saveCtxConfig() {
       const [sec, k2] = k.split('.');
       const actual = (st[sec] || {})[k2];
       const want = updates[k];
-      const same = (typeof want === 'boolean') ? (norm(actual) === want)
-                                              : (String(actual) === String(want));
+      // ★ 2026-11-30：回读比较必须按字段类型来。updates 存的是输入框原文，
+      //   服务端会做类型强制转换（0.50→0.5、1.0→1、'1.35, 1.18'→规整串），
+      //   旧实现一律 String(actual)===String(want) ⇒ 值明明写成功却报「保存失败：回读不一致」。
+      const _f = CTX_CFG_FIELDS.find(x => x.key === k) || {};
+      let same;
+      if (typeof want === 'boolean') {
+        same = (norm(actual) === want);
+      } else if (_f.type === 'int' || _f.type === 'float') {
+        const a = Number(actual), w = Number(want);
+        same = Number.isFinite(a) && Number.isFinite(w) && a === w;
+      } else {
+        const _n = s => String(s == null ? '' : s).replace(/\s+/g, '');
+        same = (_n(actual) === _n(want));
+      }
       if (!same) bad.push(k + '（实际=' + JSON.stringify(actual) + '）');
     }
     if (bad.length) throw new Error('回读不一致：' + bad.join('；'));

@@ -82,17 +82,11 @@ async function ontEntCreateAttr(){
   if(!nm){ toast('请先填写类型名称（属性的适用类型将默认填本类）'); const i=document.getElementById('ot-name'); if(i) i.focus(); return; }
   if(!(await confirmDialog('将切换到「新建属性类型」表单（适用类型预填「'+nm+'」）。\n当前类型表单未保存的内容将丢弃，是否继续？'))) return;
   const wasEdit = !!ontTypeEditId;
-  ontTypeEditId = null; window._ontTypeEditId = null; window._ontTypeMode = 'add';
-  _entBindAdd = new Set(); _entBindDel = new Set();
-  document.getElementById('ot-kind').value = 'attribute';
-  ontKindChanged();
+  // 走统一重置（重建整张表单），不再只清几个字段——见 resetOntForm 的注释。
+  resetOntForm('attribute');
+  populateEntityTypeSelects();
+  toggleOntKindFields('attribute');
   const ft = document.getElementById('ont-form-title'); if(ft) ft.textContent = ontSlideTitle('add','attribute');
-  document.getElementById('ot-name').value = '';
-  document.getElementById('ot-name-dup').textContent = '';
-  document.getElementById('ot-iri').value = '';
-  document.getElementById('ot-desc').value = '';
-  document.getElementById('ot-dtype').value = 'string';
-  document.getElementById('ot-attr-allowed').value = '';
   const el = document.getElementById('ot-attr-domain');
   if(el) Array.from(el.options).forEach(o=>{ o.selected = (o.value === nm); });
   const ni = document.getElementById('ot-name'); if(ni) ni.focus();
@@ -126,34 +120,29 @@ async function _applyEntAttrBindings(entityName){
   const bad = rs.filter(r => r && r.error);
   if(bad.length) toast('⚠ 属性绑定更新失败 '+bad.length+' 项：'+bad[0].error);
 }
-function ontologyAddType() {
+/* 新建类型表单的统一重置（2026-11-30）。
+   openOntSlide 会重建整张表单 HTML，从根上避免「复用滑片但只清掉几个字段」——
+   旧实现（ontEntCreateAttr）只手动清了 ot-name/iri/desc/dtype/attr-allowed，
+   而 ot-status、ot-unit/ot-qkind、ot-abstract、.ot-char、ot-func、ot-alt-labels/ot-lang、
+   ot-profile-src/ot-profile-ref、_ontPendingTlo、枚举 chips 全部沿用上一个类型的值，
+   保存时被写进新建的属性类型（静默脏数据）。 */
+function resetOntForm(kind){
+  kind = kind || 'entity';
   ontTypeEditId = null;
   window._ontTypeMode = 'add';
   window._ontTypeEditId = null; window._ontTypeEditName = '';
   _entBindAdd = new Set(); _entBindDel = new Set();   // 方案A：会话内绑定态清零
-  openOntSlide('add', 'entity');
-  document.getElementById('ot-name').value = '';
-  document.getElementById('ot-name-dup').textContent = '';
-  document.getElementById('ot-iri').value = '';
-  document.getElementById('ot-kind').value = 'entity';
-  document.getElementById('ot-desc').value = '';
+  openOntSlide('add', kind);
+  document.getElementById('ot-kind').value = kind;
   // 2026-09-07：状态去空选项，新建默认 released
   document.getElementById('ot-status').value = 'released';
-  document.getElementById('ot-unit').value = '';
-  document.getElementById('ot-qkind').value = '';
-  otUnitFormInit('', '');   // 2026-09-08 五轮优化：单位/量纲级联下拉重置
   document.getElementById('ot-dtype').value = 'string';
-  document.getElementById('ot-attr-allowed').value = '';
-  const domEl = document.getElementById('ot-attr-domain'); if(domEl) Array.from(domEl.options).forEach(o=>o.selected=false);
-  document.getElementById('ot-abstract').checked = false;
+  otUnitFormInit('', '');   // 2026-09-08 五轮优化：单位/量纲级联下拉重置
   // P0-1 / D1=A（2026-11-15）：新建时锚点默认留空（不猜；由人选择或沿父类型继承）
   window._ontPendingTlo = '';
-  { const _a = document.getElementById('ot-alt-labels'); if(_a) _a.value = '';
-    const _l = document.getElementById('ot-lang'); if(_l) _l.value = ''; }
-  document.getElementById('ot-func').checked = false;
-  document.querySelectorAll('.ot-char').forEach(c=>c.checked=false);
-  document.getElementById('ot-profile-src').value = '';
-  document.getElementById('ot-profile-ref').value = '';
+}
+function ontologyAddType() {
+  resetOntForm('entity');
   populateEntityTypeSelects();
   populateDisjointSelect(null);
   toggleOntKindFields('entity');   // 内部 renderOntEntProps() 渲染只读引用视图（新建=空态引导）
@@ -351,7 +340,18 @@ function populateDisjointSelect(excludeName) {
 }
 // ── 2026-09-13 枚举 chips：把枚举输入增强为可增删的标签交互（回车/逗号添加，✕ 删除）──
 function initEnumChips(input){
-  if(!input || input.dataset.chipInit==='1') return; input.dataset.chipInit='1';
+  if(!input) return;
+  // ★ 2026-11-30：幂等化。旧实现 chipInit 是一次性哨兵，第二次调用直接 return——
+  //   而 ontologyEditType 会把 input.value 换成新类型的 allowed_values 再调用本函数，
+  //   chips 仍显示上一个类型的值、dataset.chips 也是旧值 ⇒ 保存时把别的类型的枚举
+  //   静默写进当前类型。已初始化时改为「从当前 input.value 重建」。
+  if(input.dataset.chipInit==='1'){
+    const vals2 = (input.value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+    input.dataset.chips = JSON.stringify(vals2);
+    if(typeof input._chipRender === 'function') input._chipRender();
+    return;
+  }
+  input.dataset.chipInit='1';
   // 建容器与内联输入，替换原文本框的可见性（原 input 保留为数据承载，兼容旧读取）
   const vals = (input.value||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);
   input.dataset.chips = JSON.stringify(vals);
@@ -383,6 +383,7 @@ function initEnumChips(input){
   };
   inp.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===','){ e.preventDefault(); add(); } });
   inp.addEventListener('blur', add);
+  input._chipRender = render;   // 供重复 init 时按新的 input.value 重建（幂等）
   render();
 }
 function collectEnumChips(input){

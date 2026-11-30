@@ -266,6 +266,26 @@ async function deleteSkillPlugin(pid, name){
   if(r.error){ toast('删除失败：' + r.error); return; }
   toast('已删除'); loadSkillCombined();
 }
+/* MCP 视图里 personal / market-installed 行的启停与删除 —— 同样走插件轨。
+ * 这些行的 it.id 是 **plugins.id**，而 testMCP/editMCP/copyMCP/toggleMCPStatus/deleteMCP
+ * 全部打 /api/studio/mcp-servers/{id}：轻则 404「点了没反应」，重则改/删到同号的
+ * 另一条 mcp_servers 记录。这两条只用于插件行，操作后刷新 MCP 视图。 */
+async function setMcpPluginEnabled(pid, enabled){
+  if(!pid){ toast('该条目缺少 plugin_id，无法操作'); return; }
+  const r = await api('/api/plugins/' + encodeURIComponent(pid) + '/installed-enabled',
+    {method:'PUT', body: JSON.stringify({enabled: !!enabled})}).catch(e=>({error:e.message}));
+  if(r.error){ toast('操作失败：' + r.error); return; }
+  toast(enabled ? '已为你启用' : '已为你停用（不影响他人）');
+  loadMCPCombined();
+}
+async function deleteMcpPlugin(pid, name){
+  if(!pid){ toast('该条目缺少 plugin_id，无法操作'); return; }
+  if(!(await confirmDialog('删除「' + (name||'') + '」？\n\n将移除该能力本体（软删除，审计保留）。'))) return;
+  const r = await api('/api/plugins/' + encodeURIComponent(pid), {method:'DELETE'})
+    .catch(e=>({error:e.message}));
+  if(r.error){ toast('删除失败：' + r.error); return; }
+  toast('已删除'); loadMCPCombined();
+}
 // MCP 工具整合视图：自定义 + 插件市场 单入口（分类筛选；操作入口在右上角）
 async function loadMCPCombined(){
   const box = document.getElementById('mcp-cards');
@@ -371,11 +391,20 @@ async function loadMCPCombined(){
           share = `<button class="btn sm ghost" onclick="sharePlugin('${_sk}','${escQ(it.plugin_id)}')">⬆ 分享到市场</button>`;
       }
       // ★ B5-3：内置项**不给删除按钮**（后端也会拒），避免"按钮在那儿点了必失败"
-      let ops = _srvOps || `<button class="btn sm ghost" onclick="testMCP(${it.id})">🔌 测试</button>
+      // ★ 2026-11-30：只有 view==='mcp-server' 的 it.id 才是 mcp_servers.id。
+      //   personal / market-installed 来自 /api/studio/plugins/mine，it.id 是 **plugins.id**，
+      //   传给 testMCP/editMCP/... 会打错表（404 或误改同号记录）→ 这类行只给插件轨操作。
+      const _isPluginRow = (it.view==='personal' || it.view==='market-installed');
+      const _pid = it.plugin_id || '';
+      const _opName = String(_skDispName(it)).replace(/'/g, "\\'");
+      let ops = _srvOps || (_isPluginRow
+        ? `<button class="btn sm ${it.enabled===0?'ok':'ghost amb'}" ${_pid?`onclick="setMcpPluginEnabled('${escQ(String(_pid))}',${it.enabled===0?1:0})"`:'disabled title="该条目缺少 plugin_id，无法启停"'}>${it.enabled===0?'启用':'停用'}</button>
+        <button class="btn sm red" ${_pid?`onclick="deleteMcpPlugin('${escQ(String(_pid))}','${escQ(_opName)}')"`:'disabled title="该条目缺少 plugin_id，无法删除"'}>删除</button>`
+        : `<button class="btn sm ghost" onclick="testMCP(${it.id})">🔌 测试</button>
         <button class="btn sm ghost" onclick="editMCP(${it.id})">✏️</button>
         <button class="btn sm ghost" title="复制为副本" onclick="copyMCP(${it.id})">📑 复制</button>
         <button class="btn sm ${it.enabled===0?'ok':'ghost amb'}" onclick="toggleMCPStatus(${it.id},${it.enabled===0?1:0})">${it.enabled===0?'启用':'停用'}</button>
-        <button class="btn sm red" onclick="deleteMCP(${it.id})">删除</button>`;
+        <button class="btn sm red" onclick="deleteMCP(${it.id})">删除</button>`);
       return `<div class="panel"><div class="ph"> ${esc(_skDispName(it))} ${tag} <span style="flex:1"></span>${st}</div>
       <div class="pb">
         <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;" title="${dispDescr(it)}">${dispDescr(it)}</div>${cardMeta(it)}

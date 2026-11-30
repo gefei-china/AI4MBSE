@@ -241,6 +241,17 @@ async function loadCtxAudit() {
   }
   _CA_BUSY = false;
 
+  // ★ 2026-11-30：api() 在非 2xx 时 resolve {error} 而不是 reject —— 上面的 catch 抓不到。
+  //   旧实现直接读 ov.blocks：空响应会 TypeError、{error} 会被当成「无数据」渲染空态，
+  //   面板就永远停在「加载归因数据…」，用户看不到任何失败信号。
+  if(!ov || typeof ov !== 'object' || ov.error){
+    box.innerHTML = `<div class="panel"><div class="ph">⚠️ 加载失败</div>
+      <div class="pb" style="font-size:13.5px;color:var(--mut);line-height:1.8;">
+        ${esc(String((ov && ov.error) || '接口返回空响应'))}<br><br>
+        请稍后重试；若持续失败，请查看后端日志（该接口需要诊断权限）。</div></div>`;
+    return;
+  }
+
   // 后端就绪自检失败（表不存在）⇒ 直接给出可操作提示，不渲染半套内容
   const blk = ov.blocks || {};
   if (blk.ready === false) {
@@ -257,6 +268,9 @@ async function loadCtxAudit() {
     return;
   }
 
+  // 渲染管线整体兜底（KPI + 各面板 builder）：任何字段缺失都不该把面板留在
+  // 「加载归因数据…」的假加载态，降级为可读的错误面板。
+  try{
   const st = +(blk.layers && blk.layers.static) || 0;
   const dy = +(blk.layers && blk.layers.dynamic) || 0;
   const tt = st + dy || 1;
@@ -288,6 +302,12 @@ async function loadCtxAudit() {
     + caSwitchesHtml(ov.switches || {})
     + caDailyHtml(ov.daily || {})
     + caTopConvHtml(ov.top_conversations || []);
+  }catch(e){
+    box.innerHTML = `<div class="panel"><div class="ph">⚠️ 渲染失败</div>
+      <div class="pb" style="font-size:13.5px;color:#C53030;line-height:1.8;">
+        ${esc(String((e && e.message) || e))}<br><br>
+        <span style="color:var(--mut);">数据结构与前端预期不一致，请把此信息反馈给维护者。</span></div></div>`;
+  }
 }
 
 function ctxAuditDays(el) {

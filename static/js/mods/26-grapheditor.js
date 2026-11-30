@@ -71,7 +71,13 @@ function gvTreeRowsFor(instances, depthBase){
   });
   const isRoot = n => !edges.some(e=>e.target_id===n.id && gvTreeParentRels.includes(e.relation_type) && byId[e.source_id]);
   const out = [];
+  // ★ 2026-11-30：必须带去重集。父子关系来自 NLP 抽取，数据里出现环（A→B→C→B）
+  //   会无限递归爆栈、整棵实体树渲染失败；菱形（同一节点两个父）会输出两次，
+  //   产生重复的 gvtn-<id> DOM id，gvTreeLocate 只能定位到其中一个。
+  const _seen = new Set();
   const emit = (n, d)=>{
+    if(!n || _seen.has(n.id)) return;
+    _seen.add(n.id);
     out.push(gvTreeRow(n, d));
     (kids[n.id]||[]).forEach(cid=>{ const c=byId[cid]; if(c) emit(c, d+1); });
   };
@@ -570,7 +576,10 @@ function showGraphEdgeDetail(id) {
 async function saveGvInstProps(id) {
   if(!branchWritable()) return;
   const props = gvCollectProps();
-  const n = graphState.nodes.find(x=>x.id===id) || {};
+  // ★ 2026-11-30：找不到节点时不能 `|| {}` 兜底——那会 PUT name/entity_type 全 undefined
+  //   （JSON.stringify 丢掉 undefined 键）而 x/y=0，后端要么报不透明错误、要么把坐标清零。
+  const n = graphState.nodes.find(x=>x.id===id);
+  if(!n){ toast('实例不存在（可能已在别处删除），请刷新图谱后重试'); return; }
   try {
     const r = await api(`/api/knowledge/graph/nodes/${encodeURIComponent(id)}`, {method:'PUT', body:JSON.stringify({
       name: n.name, entity_type: n.entity_type, properties: props, x: n.x||0, y: n.y||0, branch: getCurrentBranch()})});

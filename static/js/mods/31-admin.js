@@ -275,7 +275,7 @@ function copyRole(id){
   document.getElementById('role-form-title').textContent='复制角色（另存为新角色）';
   document.getElementById('f-name').value=role.name+' 副本';
   document.getElementById('f-desc').value=role.description||'';
-  window._copyPerms=JSON.parse(role.permissions||'{}');   // 继承源角色权限
+  window._copyPerms=_safePerms(role.permissions);   // 继承源角色权限（坏 JSON 不炸复制流程）
   _urEdit={mode:'role',id:null};
 }
 async function saveRole() {
@@ -340,12 +340,19 @@ function currentPermRole(){
   if(!sel||!sel.value) return null;
   return UR_ROLES.find(r=>r.id===parseInt(sel.value))||null;
 }
+/* 角色权限 JSON 来自库/接口：可能为空串、坏 JSON，或某个域的值不是数组（历史脏数据）。
+   旧实现直接 JSON.parse + checked.includes() ⇒ 一条坏数据就让整张矩阵渲染中断（白屏）。 */
+function _safePerms(json){
+  let o = null;
+  try{ o = (typeof json === 'string' ? JSON.parse(json || '{}') : json); }catch(e){ o = null; }
+  return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+}
 function renderPermMatrix(){
   const el=document.getElementById('perm-matrix');
   const role=currentPermRole();
   if(!role){ el.innerHTML='<div class="note">暂无角色，请先到「角色管理」创建角色</div>'; return; }
   const readonly=role.type==='preset';
-  const perms=JSON.parse(role.permissions||'{}');
+  const perms=_safePerms(role.permissions);
   // 面板头徽章同步（角色状态一目了然，替代冗余顶部行）
   const badge=document.getElementById('perm-role-badge');
   if(badge) badge.innerHTML=`<span class="st ${readonly?'b':'ok'}">${readonly?'🔒 预置 · 只读（复制为新角色后可编辑）':'✓ 自定义 · 可编辑'}</span>`;
@@ -353,7 +360,7 @@ function renderPermMatrix(){
   if(!UR_PERM_DOMAINS.length){ el.innerHTML=html+'<div class="loading">权限定义加载中…</div>'; return; }
   html+=`<table class="t"><tr><th>功能域</th><th>操作权限</th></tr>`;
   for(const dom of UR_PERM_DOMAINS){
-    const checked=perms[dom.key]||[];
+    const checked=Array.isArray(perms[dom.key]) ? perms[dom.key] : [];
     html+=`<tr><td style="white-space:nowrap;"><b>${esc(dom.label)}</b><br><small style="color:var(--mut);">${esc(dom.key)}</small></td>
       <td>${dom.ops.map(o=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-size:13.5px;${readonly?'color:var(--mut);':''}"><input type="checkbox" data-dom="${escA(dom.key)}" data-op="${escA(o.key)}" ${checked.includes(o.key)?'checked':''} ${readonly?'disabled':''} onchange="onPermChange()"> ${esc(o.label)}</label>`).join('')}</td></tr>`;
   }

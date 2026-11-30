@@ -663,8 +663,9 @@ function graphToggleType(t){
 function _branchKind(b){ if(!b) return 'personal'; if(b==='release'||b.startsWith('release/')) return 'release'; if(b==='dev'||b.startsWith('dev/')) return 'dev'; return 'personal'; }
 function branchPill(b){
   const k=_branchKind(b);
-  if(k==='release') return '<span class="st ok" title="release 权威基线（已发布）</span>';
-  if(k==='dev') return '<span class="st a" title="dev 分支（待发布 release）</span>';
+  // ★ 2026-11-30：旧串 title 属性没闭合（缺 ">），解析器把 </span> 吞进属性值 ⇒ 徽章不可见。
+  if(k==='release') return '<span class="st ok" title="release 权威基线（已发布）">🏷 release</span>';
+  if(k==='dev') return '<span class="st a" title="dev 分支（待发布 release）">🌿 dev</span>';
   return '<span class="st w" title="个人分支草稿（审核落图后未发布）">🕒 草稿</span>';
 }
 // 2026-09-10 状态机收口：graphSetStatus 已删——画布固reviewed（入图即确认），状态不可切
@@ -1069,8 +1070,18 @@ async function loadGraph() {
   const _prevBranch = graphState._viewBranch;   // P2-2：用于「视角按分支独立」的切换提示
   // 2026-09-10 状态机收口：图谱 = 确认后的数据。画布固定只拉 reviewed（入图即已审核）
   // candidate 在数据整理·审核队列确认后入图，raw_chunk 是抽取管道中间态——两者均不出现在画布
-  const g = await api('/api/knowledge/graph?branch=' + encodeURIComponent(br) + '&status=reviewed');
-  graphState.total = (g && g.total_entities) != null ? g.total_entities : 0;
+  // ★ 2026-11-30：api() 失败不抛、会 resolve {error}，而这里必须拿到结构化的 {entities,relations}。
+  //   旧实现无 try/catch、且只对 g 判空后就直接读 g.entities ⇒ 失败/空响应时要么静默等待，
+  //   要么 TypeError 中断整个图谱渲染。改为整体兜底：失败提示 + 保持画布可用。
+  let g = null;
+  try{
+    g = await api('/api/knowledge/graph?branch=' + encodeURIComponent(br) + '&status=reviewed');
+    if(!g || g.error) throw new Error((g && g.error) || '图谱数据为空');
+  }catch(e){
+    toast('图谱加载失败：' + ((e && e.message) || '未知错误'));
+    return;
+  }
+  graphState.total = (g.total_entities != null) ? g.total_entities : 0;
   graphState.all.nodes = (g.entities||[]).map((n,i)=>({...n, x:n.graph_x||0, y:n.graph_y||0}));
   graphState.all.edges = (g.relations||[]).map(r=>({...r, id:r.id}));
   // P1（2026-11-28）：折叠/路径/框选都按节点 id 绑定具体数据集，换数据（切分支/刷新）后必须失效，

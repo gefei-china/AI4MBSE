@@ -1280,7 +1280,13 @@ async function gvcSubmit(id){
   const props = gvcCollectProps();
   if(!gvcCheckRequired(props)) return;
   const branch = getCurrentBranch();
-  const body = {name, entity_type:etype, properties:props, branch, x:0, y:0};
+  // ★ 2026-11-30：编辑已有实例时不能把坐标归零。PUT 是整条更新，
+  //   旧实现新增/编辑共用 x:0,y:0 ⇒ 点一次「编辑」再保存，用户摆好的图布局就全被重置。
+  //   只有新建才用默认坐标，编辑沿用当前节点坐标。
+  const _cur = id ? (graphState.all.nodes || []).find(x=>x.id===id) : null;
+  const body = {name, entity_type:etype, properties:props, branch,
+                x: _cur ? (Number(_cur.x)||0) : 0,
+                y: _cur ? (Number(_cur.y)||0) : 0};
   try{
     let nid = id;
     if(id){
