@@ -168,7 +168,11 @@ function caprEmptyHtml() {
   </div>`;
 }
 
+let _caprLoadToken = 0;
 async function loadCapRegistry() {
+  // token 必须在 await **之前**取号：否则后返回的老请求反而拿到更大的号，
+  // 守卫失效，旧响应仍会覆盖新状态。
+  const _token = ++_caprLoadToken;
   const body = document.getElementById('capr-body');
   if (!body) return;
   body.innerHTML = '<div class="loading">加载能力账本…</div>';
@@ -177,10 +181,15 @@ async function loadCapRegistry() {
   if (st.kind) qs.set('kind', st.kind);
   if (st.verdict) qs.set('verdict', st.verdict);
   try {
-    const [led, tr] = await Promise.all([
-      fetch('/api/capabilities/ledger?' + qs.toString()).then(r => r.json()),
-      fetch('/api/capabilities/trace?days=' + st.days).then(r => r.json()),
+    // 2026-11-30（OCR high）：两个端点解耦 —— trace 慢/失败不能让已成功的账本整块「加载失败」；
+    // 且每个 fetch 必须先查 response.ok，否则错误体被当 JSON 解析（或抛无信息异常）。
+    const [lr, trr] = await Promise.allSettled([
+      fetch('/api/capabilities/ledger?' + qs.toString()).then(r=>{ if(!r.ok) throw new Error('账本 HTTP '+r.status); return r.json(); }),
+      fetch('/api/capabilities/trace?days=' + st.days).then(r=>{ if(!r.ok) throw new Error('追溯 HTTP '+r.status); return r.json(); }),
     ]);
+    if(lr.status !== 'fulfilled') throw lr.reason;
+    const led = lr.value, tr = trr.status === 'fulfilled' ? trr.value : {rows:[], error:String(trr.reason||'')};
+    if(_token !== _caprLoadToken) return;   // 旧响应到达：丢弃（token 在入口已取）
     st.ledger = led; st.trace = tr;
     const rows = (led.rows || []).filter(r => {
       if (!st.q) return true;
@@ -407,13 +416,18 @@ async function caprRediscoverMcp() {
     }).join('');
     const online = r.online != null ? r.online : '?';
     const checked = r.checked != null ? r.checked : '?';
-    box.innerHTML = `<div style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,#f7f9fc);">
+    const _resultHtml = `<div style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,#f7f9fc);">
       <div style="font-size:13.5px;margin-bottom:6px;"><b>重新发现完成</b>：${caprNum(online)}/${caprNum(checked)} 在线
         ${r.backfilled ? ' · 本轮回填 ' + caprNum(r.backfilled) + ' 台' : ''}</div>
       ${details || '<div style="font-size:12.5px;color:var(--mut);">无 MCP 服务器</div>'}
       <div style="font-size:12.5px;color:var(--mut);margin-top:6px;">下方账本已刷新；mcp_tool 投影与 registry 状态同步更新。</div>
     </div>`;
-    loadCapRegistry();
+    box.innerHTML = _resultHtml;
+    // loadCapRegistry 会重建 #capr-body（连带重建 #capr-rediscover）⇒ 结果刚显示就被清空。
+    // 等它完成后把结果写回新的容器。
+    await loadCapRegistry();
+    const box2 = document.getElementById('capr-rediscover');
+    if(box2) box2.innerHTML = _resultHtml;
   } catch (e) {
     box.innerHTML = `<div style="color:#c62828;font-size:13.5px;">重新发现失败：${caprEsc(e && e.message)}</div>`;
   } finally {

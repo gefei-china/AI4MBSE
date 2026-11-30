@@ -449,8 +449,20 @@ async function v2gReviewConfirm() {
     if(a===null) return; // 取消
     dupAction = a;
   } else if(!(await confirmDialog(`确认这 ${ids.length} 条候选？（生成待审三元组 —— 经「三元组审核」通过并发布后写入图谱实体）`))) return;
+  // 2026-11-30（OCR high）：护栏必须真执行 —— 横幅写着「已拦截，不下发入图」，
+  // 但原实现把 blocked 的 id 照常提交，corrected 的 to 类型也从不传给后端 ⇒ 徽章纯装饰。
+  const _gr = (_v2g.gr && _v2g.gr.items) || new Map();
+  const _blocked = ids.filter(id=>{ const g=_gr.get(id); return g && g.status==='blocked'; });
+  if(_blocked.length){
+    toast(`已拦截 ${_blocked.length} 条越界类型候选（请先修正类型或驳回）：#${_blocked.slice(0,5).join(',#')}`);
+    ids = ids.filter(id=>!_blocked.includes(id));
+    if(!ids.length) return;
+  }
+  const _corrections = {};
+  ids.forEach(id=>{ const g=_gr.get(id); if(g && g.status==='corrected') _corrections[id]=g.to; });
   // S7修复：直接按勾选的候选 id 确认（支持跨批次），不再依赖 batch_id 整批
-  const r = await api('/api/knowledge/v2g/confirm', {method:'POST', body:JSON.stringify({selected_ids:ids, dup_action:dupAction})});
+  const r = await api('/api/knowledge/v2g/confirm', {method:'POST', body:JSON.stringify({selected_ids:ids, dup_action:dupAction, type_corrections:_corrections})});
+  if(r && r.error){ toast('确认失败：'+r.error); return; }
   const rej = r.rejected || []; const al = r.aligned || []; const sk = r.skipped || [];
   const parts = [`✅ 已确认 ${r.confirmed} 条（生成待审三元组）`];
   if(al.length) parts.push(`🔗 对齐 ${al.length} 条`);
@@ -478,6 +490,7 @@ async function v2gConfirmOne(id) {
     dupAction = a;
   } else if(!(await confirmDialog('确认该候选？（生成待审三元组 —— 经「三元组审核」通过并发布后写入图谱实体）'))) return;
   const r = await api('/api/knowledge/v2g/confirm', {method:'POST', body:JSON.stringify({selected_ids:[id], dup_action:dupAction})});
+  if(r && r.error){ toast('确认失败：'+r.error); return; }
   const al = r.aligned || []; const sk = r.skipped || [];
   let msg;
   if(al.length) msg = al[0].entity_id

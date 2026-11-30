@@ -18,7 +18,8 @@ async function loadReviewQueue() {
   ((dups||{}).duplicates||[]).filter(d=>d.status==='pending').forEach(d=>{
     _rev.mergeIds.add(d.keep_id); _rev.mergeIds.add(d.dup_id);
   });
-  _rev.page = 1;
+  // 2026-11-30（OCR high）：翻页回调也走本函数，入口不能无条件重置 page=1；
+  // 重置只交给筛选/分区切换（revSetSeg / revApplyFilter / onSize）。
   const _rc = document.getElementById('review-count');
   if(_rc) _rc.textContent = `待审核 ${_rev.list.length}`;
   const tabBadge = document.getElementById('review-count-tab');
@@ -184,7 +185,7 @@ async function loadRelReview() {
     const relChip = document.getElementById('rel-conflict-chip');
     if(relChip) relChip.style.display = relConflicts.length ? '' : 'none';
     if(relChip && relConflicts.length) relChip.textContent = `⚔️ 关系冲突待审 ${relConflicts.length}`;
-    _rel.page = 1;
+    // 同上：翻页回调也进这里，不能在入口重置 page（筛选入口已负责）
     const tabBadge = document.getElementById('rel-count-tab');
     if(tabBadge) tabBadge.textContent = `${_rel.candidate.length} 条`;
     const segs = [['candidate','⏳ 待审'],['reviewed','✅ 已通过'],['deprecated','🚫 已驳回']];
@@ -266,7 +267,7 @@ function relSetSeg(seg) {
 }
 function relApplyFilter() {
   _rel.kw = (document.getElementById('rel-search').value||'').trim();
-  _rel.page = 1;
+  _rel.page = 1;   // 筛选变更 ⇒ 回第一页（loadRelReview 入口不再重置）
   loadRelReview();
 }
 function relSegList() {

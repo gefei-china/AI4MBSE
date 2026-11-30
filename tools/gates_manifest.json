@@ -3442,6 +3442,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "前端 bug high 第一波（rest 批 73 条 bug 中 14 条，按文件密度取 4 个文件）：14-sysml：裸 event 在 Firefox/非事件调用抛 ReferenceError 且在 try 之前（改 window.event）、空选省略 selected_ids 被后端当『确认全部』（改显式 []）、vc 空值未校验会回落到系统默认 vc拉错工程（提前拦截）、失败回执 _zhiyuanReceipt(null) 读 r.stats 抛 TypeError（规范化）。27-branch：loadBranches/loadMerges 把错误响应 {error} 当数组用导致 .forEach/.filter 抛错（数组归一+捕获）、loadMergeDetail 的 await 期间切换 MR 会让旧响应覆盖新状态（_wantMr 守卫）、revertCommitFlow 不可逆 POST 无 try/catch 致失败后 UI 不一致（捕获+刷新）。03-chat：selectConv 无旧响应守卫（A→B 快速切换显示 A 内容于 B 高亮）+ 请求失败无提示、loadEarlierMessages 无重入/会话守卫（重复点击与切会话串味，busy+双校验）、resume 的 AbortController 在 fetch 之后才创建且未传 signal（停止按钮无效，改提前创建+传 signal+read 检查）。12-chatsend：撤回用 currentConvId 删错会话（从元素 dataset 取）、CSS 选择器裸拼 ticket 抛 SyntaxError（逐项比对）、重复票 break 丢弃已消费指令（改 continue）、_drainedTickets.clear() 让历史票重放（改淘汰最旧）、drain 异步渲染不检查当前会话（加 currentConvId 守卫）。判据 18 项：源码锚点 + 2 条变异自证（空选/clear 的旧行为）。实测 18/18。"
+},
+  {
+   "script": "verify_frontend_bug2.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "前端 bug high 第二波（rest 批 73 条 bug 中 12 条）：17-v2g 的语义护栏横幅写着『已拦截不下发入图』却仍把 blocked id 提交、corrected 的 to 类型从不传后端（徽章纯装饰，LLM 越界类型仍入图）→ 过滤 blocked 并传 type_corrections；两处 confirm 补 r.error 检查。34-graphtabs 的后端部分失败返回 {ok:false,partial:true,message} 无 error 字段，原只查 res.error ⇒报『✅ 已并入 0 项』而队列仍 pending → 改查 ok===false 并透出 message；approve/reject 后 gwtQueueItems 命中『再点收起』分支导致列表消失 → 先重置 _gwtQItemsFor。39-coverage 的 risk 非 high/medium/low（critical/unknown/缺失）被塞进 byRisk 但 sections 只遍历 riskMeta⇒ 静默隐藏 → 归一到 high 并标注原值；covTryCard 同步渲染加异常兜底；水合加并发守卫。50-capregistry 的 Promise.all 把账本与追溯耦合（trace 失败则整块加载失败）→ allSettled + response.ok；loadCapRegistry 并发无 token（旧响应覆盖新状态）→ 入口取号 + await 后丢弃过期；重发现结果被 loadCapRegistry 重建 #capr-body 清空 → await 后回填新容器。16-review 的 loadReviewQueue/loadRelReview 入口无条件 page=1，翻页回调再进仍回第一页→ 移除入口重置，仅筛选/分区入口重置。判据 15 项含变异自证（旧写法提交 blocked 的对比）。实测 15/15。"
 }
  ]
 }

@@ -144,7 +144,16 @@ function covRenderGaps(o) {
   const s = o.summary || {};
   const riskMeta = { high: ['P1 高风险', '#d03050'], medium: ['P2 中风险', '#d88c00'], low: ['P3 低风险', 'var(--mut)'] };
   const byRisk = { high: [], medium: [], low: [] };
-  (o.gaps || []).forEach(g => { (byRisk[g.risk] = byRisk[g.risk] || []).push(g); });
+  // 2026-11-30（OCR high）：risk 不是 high/medium/low（critical/unknown/缺失）时
+  // 原实现塞进 byRisk 但 sections 只遍历 riskMeta ⇒ 静默隐藏、违反「不得自动隐藏」。
+  // 统一归一到 high（最保守），并在标题注明原始值。
+  (o.gaps || []).forEach(g => {
+    const _r = String(g.risk || '').toLowerCase();
+    const _norm = (_r === 'high' || _r === 'medium' || _r === 'low') ? _r : 'high';
+    if(_norm !== _r) g = Object.assign({}, g, {risk:_norm,
+      detail:String(g.detail||'') + (g.risk ? `（原风险标记：${g.risk}）` : '（无风险标记）')});
+    (byRisk[_norm] = byRisk[_norm] || []).push(g);
+  });
   const total = s.gap_total || (o.gaps || []).length || 1;
   const sections = Object.entries(riskMeta).map(([rk, [label, color]]) => {
     const items = (byRisk[rk] || []).map(g => `
@@ -230,7 +239,9 @@ function covTryCard(name, resultStr, args) {
   if (typeof resultStr === 'string' && resultStr) {
     try {
       const o = JSON.parse(resultStr);
-      return covCardHtml(name, o, false);
+      // 渲染器会直接解引用 m.req.name / c.req.name / sc.scene.name / o.batch.*，
+      // 部分结果缺字段时同步抛错会整条聊天消息渲染失败（OCR high）。
+      try{ return covCardHtml(name, o, false); }catch(e){ return null; }
     } catch (e) { /* 落入占位水合 */ }
   }
   let attrs = '';
@@ -279,6 +290,7 @@ async function covHydrateAll() {
 
 /* 消息 DOM 变化时自动水合（历史消息加载 / 流式渲染均覆盖）；有 pending 才动作 */
 let _covHydrateTimer = null;
+let _covHydrating = false;   // 2026-11-30（OCR high）：Observer 与 covTryCard 的 setTimeout 双路并发守卫
 new MutationObserver(() => {
   if (!document.querySelector('.cov-pending:not([data-done])')) return;
   if (_covHydrateTimer) return;

@@ -629,10 +629,12 @@ async function gwtQueueItems(cid){
 async function gwtItemApprove(cid, iid){
   try{
     const res = await api(`/api/knowledge/reasoning/cohorts/${cid}/items/${iid}/approve`, {method:'POST', body:'{}'});
-    if(res.error){ toast('并入失败：'+res.error); return; }
+    // 后端部分失败返回 {ok:false, partial:true, failed_count:N, message}，没有 error 字段。
+    if(res.error || res.ok === false){ toast((dm?'并入失败：':'提交失败：')+(res.message||res.error||`失败 ${res.failed_count||0} 条`)); return; }
     const n = (res.entities||[]).length + (res.relations||[]).length;
     toast(res.idempotent ? '该条目已并入过' : `✅ 已并入图库：新增 ${n} 项（实线显示）`);
   }catch(e){ toast('并入失败：'+(e.message||e)); return; }
+  _gwtQItemsFor = 0;   // 刷新清单而不是命中「再点收起」分支（否则用户刚操作完列表就消失）
   gwtQueueItems(cid);
 }
 async function gwtItemReject(cid, iid){
@@ -641,6 +643,7 @@ async function gwtItemReject(cid, iid){
     if(res.error){ toast('忽略失败：'+res.error); return; }
     toast('✕ 已忽略该条，不再落图');
   }catch(e){ toast('忽略失败：'+(e.message||e)); return; }
+  _gwtQItemsFor = 0;
   gwtQueueItems(cid);
 }
 function gwtQueueActions(c){
