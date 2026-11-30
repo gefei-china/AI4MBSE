@@ -157,7 +157,7 @@ function renderChips(){
   const sV = document.getElementById('quick-skill')?.value || '';
   if(sV){
     const s = (_skillsCache || []).find(x => x.name === sV);
-    h += `<span class="agent-chip" style="background:#F0FFF4;border-color:#9AE6B4;color:#276749;">🧩 ${esc(s ? (s.display_name||s.name) : sV)}<span class="x" title="取消指定技能" onclick="clearSkillChip()">✕</span></span>`;
+    h += `<span class="agent-chip" style="background:#F0FFF4;border-color:#9AE6B4;color:#276749;">🧩 ${escQ(s ? (s.display_name||s.name) : sV)}<span class="x" title="取消指定技能" onclick="clearSkillChip()">✕</span></span>`;
   }
   // 2026-09-23（用户要求）：不再在输入框上方渲染团队名称 chip。
   // 团队选中状态唯一载体 = 「👑 工作流（智能体团队）」下拉；clearTeamChip() 保留供程序化清空。
@@ -282,7 +282,7 @@ function renderQueuedTurn(msg, atts, ticket, position, convId){
     + (files ? '<div style="font-size:12.5px;color:var(--mut);margin-top:4px;">'+files+'</div>' : '')
     + '<div style="display:flex;align-items:center;gap:10px;margin-top:7px;">'
     + '<span class="qpos" style="font-size:12.5px;color:var(--amb,#b7791f);">⏳ 排队中（第 '+position+' 位）</span>'
-    + '<button type="button" class="qcancel" onclick="cancelQueuedTurn(\''+esc(ticket)+'\')"'
+    + '<button type="button" class="qcancel" onclick="cancelQueuedTurn(\''+escQ(ticket)+'\')"'
     + ' style="font-size:12px;padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--mut);cursor:pointer;">撤回</button>'
     + '</div></div></div>';
 }

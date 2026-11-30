@@ -55,7 +55,14 @@
     return out;
   }
 
-  function esc1(s) { return (typeof esc === 'function') ? esc(s) : String(s); }
+  function esc1(s) {
+    // 2026-11-30（OCR critical）：旧 fallback 是恒等函数 —— 01-core.js 未加载时
+    // 用户输入原样进 innerHTML（存储型 XSS）。改属性安全转义 escA，且兜底也自包含。
+    // 自包含属性安全转义（不依赖全局 esc —— 它可能只转义 &<>）。
+    return String(s == null ? '' : s)
+      .replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')
+      .replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
 
   function render() {
     var a = area();

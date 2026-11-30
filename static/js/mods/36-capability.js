@@ -345,12 +345,12 @@ function capTableRow(x, page) {
   if (x._from_server && x.legacy_id) {
     acts += `<button class="btn sm ghost" onclick="testMCP(${Number(x.legacy_id)})" title="测试连通+发现">🔌 测试</button>`;
   }
-  if (x.can_publish_self) acts += `<button class="btn sm" onclick="capPublish('${esc(pid)}','${page}')">发布</button>`;
-  if (published) acts += `<button class="btn sm ghost" onclick="capSetInstalled('${esc(pid)}',${enabled ? 'false' : 'true'},'${page}')">${enabled ? '停用' : '启用'}</button>`;
-  if (x.can_edit) acts += `<button class="btn sm ghost" onclick="capEdit('${esc(pid)}')">编辑</button>`;
-  if (installed && !x.is_builtin && !x.is_mine) acts += `<button class="btn sm ghost" onclick="capUninstall('${esc(pid)}','${page}')">卸载</button>`;
+  if (x.can_publish_self) acts += `<button class="btn sm" onclick="capPublish('${escQ(pid)}','${page}')">发布</button>`;
+  if (published) acts += `<button class="btn sm ghost" onclick="capSetInstalled('${escQ(pid)}',${enabled ? 'false' : 'true'},'${page}')">${enabled ? '停用' : '启用'}</button>`;
+  if (x.can_edit) acts += `<button class="btn sm ghost" onclick="capEdit('${escQ(pid)}')">编辑</button>`;
+  if (installed && !x.is_builtin && !x.is_mine) acts += `<button class="btn sm ghost" onclick="capUninstall('${escQ(pid)}','${page}')">卸载</button>`;
   if (x.can_delete && !isBuiltin && !(installed && !isMine)) {
-    acts += `<button class="btn sm ghost" style="color:var(--red,#A32D2D);" onclick="capDelete('${esc(pid)}','${esc(String(label).replace(/'/g, ''))}','${page}')">删除</button>`;
+    acts += `<button class="btn sm ghost" style="color:var(--red,#A32D2D);" onclick="capDelete('${escQ(pid)}','${escQ(String(label).replace(/'/g, ''))}','${page}')">删除</button>`;
   }
   acts += capMoreBtn(x, page);
   const badge = (on, txt, tip) => `<span class="capbadge ${on ? 'on' : 'off'}" title="${tip}">${txt}</span>`;
@@ -419,7 +419,7 @@ function capRender(page) {
       const keys = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; });
       chips += `<span class="capsep"></span>`;
       keys.forEach(function (c) {
-        chips += `<span class="${s.cat === c ? 'on' : ''}" onclick="capFilterCat('${page}','${esc(c)}')">${esc(c)} ${cnt[c]}</span>`;
+        chips += `<span class="${s.cat === c ? 'on' : ''}" onclick="capFilterCat('${page}','${escQ(c)}')">${escQ(c)} ${cnt[c]}</span>`;
       });
       cats.innerHTML = chips;
       cats.style.display = '';
@@ -754,9 +754,9 @@ function capMoreBtn(x, page) {
   const menuId = 'capmenu-' + String(pid).replace(/[^a-zA-Z0-9]/g, '_');
   const items = [];
 
-  items.push(`<div onclick="capCopy('${esc(pid)}','${page}')">复制副本</div>`);
-  items.push(`<div onclick="unifiedRun('${esc(pid)}')">沙箱试运行</div>`);
-  items.push(`<div onclick="unifiedCalls('${esc(pid)}')">调用日志</div>`);
+  items.push(`<div onclick="capCopy('${escQ(pid)}','${page}')">复制副本</div>`);
+  items.push(`<div onclick="unifiedRun('${escQ(pid)}')">沙箱试运行</div>`);
+  items.push(`<div onclick="unifiedCalls('${escQ(pid)}')">调用日志</div>`);
 
   // ── P1-7：状态（我能用）与可见范围（别人能否看到）是**互不牵连**的两个维度 ──
   //   状态组（status）：发布 / 取消发布 —— 免审核，只影响「能否被 AI 消费」
@@ -770,12 +770,12 @@ function capMoreBtn(x, page) {
   //   也让「上下架该在哪操作」变得含糊（市场治理散落在消费侧）。
   //   可见范围的高频动作（分享到市场 / 撤回申请）已提到卡片主区，此处不再重复。
   const stItems = [];
-  if (x.can_unpublish_self) stItems.push(`<div onclick="capUnpublish('${esc(pid)}','${page}')">取消发布（回到草稿）</div>`);
+  if (x.can_unpublish_self) stItems.push(`<div onclick="capUnpublish('${escQ(pid)}','${page}')">取消发布（回到草稿）</div>`);
   // 2026-09-17：停用后的恢复入口（此前个人能力停用即成"死胡同"）。
   //   个人能力被停用（status=disabled）：作者可 publish_self 恢复（disabled→published 合法流转）。
   //   已上架能力被全局停用 → 属市场治理，去「插件市场」恢复（本页不再提供）。
   if (x.status === 'disabled' && x.scope === 'personal' && x.is_mine)
-    stItems.push(`<div onclick="capPublish('${esc(pid)}','${page}')">▶ 发布（恢复可用）</div>`);
+    stItems.push(`<div onclick="capPublish('${escQ(pid)}','${page}')">▶ 发布（恢复可用）</div>`);
   if (stItems.length) { items.push('<div class="sep"></div>'); Array.prototype.push.apply(items, stItems); }
 
   return `<div style="position:relative;">
@@ -942,15 +942,15 @@ function capCard(x, tab, page) {
   }
   // 草稿/驳回态优先给「发布」——不发布就不可被 AI 消费，这是最需要的下一步
   if (x.can_publish_self) {
-    actions = `<button class="btn sm" onclick="capPublish('${esc(pid)}','${page}')">发布</button>`;
+    actions = `<button class="btn sm" onclick="capPublish('${escQ(pid)}','${page}')">发布</button>`;
   }
   // 已发布 + 未上架：分享入口提到主区（需审核，审核期间照常可用）
   if (x.can_share) {
-    actions += `<button class="btn sm" title="提交给管理员审核；通过后全员可见、可安装" onclick="capShare('${esc(pid)}','${page}')">⬆ 分享到市场</button>`;
+    actions += `<button class="btn sm" title="提交给管理员审核；通过后全员可见、可安装" onclick="capShare('${escQ(pid)}','${page}')">⬆ 分享到市场</button>`;
   }
   // 申请上架中：给出撤回出口（此前只能等管理员裁决）
   if (x.can_cancel_share) {
-    actions += `<button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="capCancelShare('${esc(pid)}','${page}')">↩ 撤回申请</button>`;
+    actions += `<button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="capCancelShare('${escQ(pid)}','${page}')">↩ 撤回申请</button>`;
   }
   // ★ 2026-11-20 修状态-动作闭环：个人启停**只在「已发布」时才有意义**。
   //   旧实现无条件渲染 `${enabled ? '停用' : '启用'}`：
@@ -960,22 +960,22 @@ function capCard(x, tab, page) {
   //   卡片写「已停用」+ 按钮写「停用」+ 没有任何「启用/发布」入口（用户本轮投诉）。
   const published = (x.status === 'published');
   if (published) {
-    actions += `<button class="btn sm ghost" title="只影响你自己：停用后你不再消费它，他人不受影响" onclick="capSetInstalled('${esc(pid)}',${enabled ? 'false' : 'true'},'${page}')">${enabled ? '停用' : '启用'}</button>`;
+    actions += `<button class="btn sm ghost" title="只影响你自己：停用后你不再消费它，他人不受影响" onclick="capSetInstalled('${escQ(pid)}',${enabled ? 'false' : 'true'},'${page}')">${enabled ? '停用' : '启用'}</button>`;
   }
   // 2026-09-17：从市场安装的副本直接给卸载入口（内置除外——后端拒绝卸载内置，引导用停用）；
   // 卸载后插件市场对应条目的「安装」入口自动恢复，可随时重装。
   // 2026-09-29（动作语义二轮定稿）：来源决定按钮 —— 市场安装的（非自己创建）→ 卸载；
   // 自己创建的 → 删除（不走卸载，避免"作者卸载自己的作品"这种别扭路径）。
   if (x.installed && !x.is_builtin && !x.is_mine) {
-    actions += `<button class="btn sm ghost" onclick="capUninstall('${esc(pid)}','${page}')">卸载</button>`;
+    actions += `<button class="btn sm ghost" onclick="capUninstall('${escQ(pid)}','${page}')">卸载</button>`;
   }
-  if (canEdit) actions += `<button class="btn sm ghost" onclick="capEdit('${esc(pid)}')">编辑</button>`;
+  if (canEdit) actions += `<button class="btn sm ghost" onclick="capEdit('${escQ(pid)}')">编辑</button>`;
   // 自己创建的能力：主区给删除入口（此前只能从「更多」里找到）。
   // 2026-09-29：市场安装的（installed 且非本人创建）**不提供删除** —— 本体属作者/市场，
   // 想移除用「卸载」；删除留给作者本人与管理员治理（can_delete 本身已含这层权限）。
   const fromMarket = x.installed && !x.is_mine;
   if (x.can_delete && !isBuiltin && !fromMarket) {
-    actions += `<button class="btn sm ghost" style="color:var(--red,#A32D2D);" title="移除该能力本体（软删除，审计保留）" onclick="capDelete('${esc(pid)}','${esc(String(label).replace(/'/g, ''))}','${page}')">删除</button>`;
+    actions += `<button class="btn sm ghost" style="color:var(--red,#A32D2D);" title="移除该能力本体（软删除，审计保留）" onclick="capDelete('${escQ(pid)}','${escQ(String(label).replace(/'/g, ''))}','${page}')">删除</button>`;
   }
   actions += capMoreBtn(x, page);
 

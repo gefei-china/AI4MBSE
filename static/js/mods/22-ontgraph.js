@@ -567,7 +567,7 @@ function renderOntGraph() {
     }
     // 边可点击：点哪条高亮哪条（selectOntEdge 单边选中）
     s += `<path id="og-edge-${e.idx}" class="og-edge${hlV?' og-flow':''}" data-rel="${esc(e.rel)}" data-src="${esc(e.src)}" data-tgt="${esc(e.tgt)}" d="${p.d}" fill="none" stroke="${hlV?'#D85A30':e.color}" stroke-width="${hlV?2.4:1.2}" opacity="${eoF}"${dashA} style="cursor:pointer;" onclick="selectOntEdge(${e.idx})" marker-end="url(#${hlV?'og-arrow-hl':'og-arrow'})"/>`;
-    s += `<text id="og-lbl-${e.idx}" x="${p.lx}" y="${p.ly-7}" font-size="${dimProps?11:10}" fill="${hlV?'#D85A30':'#5F5E5A'}" font-weight="${hlV?'700':'400'}" text-anchor="middle" opacity="${eoF}" style="cursor:pointer;" onclick="selectOntEdge(${e.idx})">${esc(e.rel)}</text>`;
+    s += `<text id="og-lbl-${e.idx}" x="${p.lx}" y="${p.ly-7}" font-size="${dimProps?11:10}" fill="${hlV?'#D85A30':'#5F5E5A'}" font-weight="${hlV?'700':'400'}" text-anchor="middle" opacity="${eoF}" style="cursor:pointer;" onclick="selectOntEdge(${e.idx})">${escQ(e.rel)}</text>`;
   });
   ents.forEach(n=>{
     const isSel = selName===n.name;
@@ -606,7 +606,7 @@ function renderOntGraph() {
         }
       }
     }
-    s += `<g class="og-node" data-name="${esc(n.name)}" transform="translate(${n.x},${n.y})" style="cursor:grab;opacity:${no};" onmousedown="ogNodeDown(event,'${esc(n.name)}')" onclick="selectOntType('${esc(n.name)}',true)" ondblclick="ontGotoEdit('${esc(n.name)}')" onmouseenter="ogNodeHover('${esc(n.name)}')" onmouseleave="ogNodeHoverEnd()">
+    s += `<g class="og-node" data-name="${esc(n.name)}" transform="translate(${n.x},${n.y})" style="cursor:grab;opacity:${no};" onmousedown="ogNodeDown(event,'${escQ(n.name)}')" onclick="selectOntType('${escQ(n.name)}',true)" ondblclick="ontGotoEdit('${escQ(n.name)}')" onmouseenter="ogNodeHover('${escQ(n.name)}')" onmouseleave="ogNodeHoverEnd()">
       <circle r="${r.toFixed(1)}" fill="${fill}" stroke="${nstrk}" stroke-width="${sw}"${dashN} style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.16));"/>
       <text y="3.5" font-size="11" text-anchor="middle">${esc(n.icon)}</text>
       <text y="${(r+11).toFixed(1)}" font-size="9.5" fill="#444441" text-anchor="middle" font-weight="500">${esc(n.name.length>7?n.name.slice(0,7)+'…':n.name)}</text>
@@ -622,7 +622,7 @@ function renderOntGraph() {
         if(e.tgt===n.name && !fset.visible.has(e.src)) extSet.add(e.src);
       });
       [...extSet].slice(0, 3).forEach((ext, ei)=>{
-        s += `<g class="og-ext" transform="translate(${n.x},${n.y + r + 34 + ei*16})" onclick="ontFocusTo('${esc(ext)}')" style="cursor:pointer;opacity:.8;">
+        s += `<g class="og-ext" transform="translate(${n.x},${n.y + r + 34 + ei*16})" onclick="ontFocusTo('${escQ(ext)}')" style="cursor:pointer;opacity:.8;">
           <rect x="-34" y="-9" width="68" height="18" rx="9" fill="#fff" stroke="#B4B2A9" stroke-dasharray="3 2"/>
           <text y="4" font-size="8" fill="#888780" text-anchor="middle">↗ ${esc(ext.length>7?ext.slice(0,7)+'…':ext)}</text></g>`;
       });

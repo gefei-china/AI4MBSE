@@ -90,7 +90,7 @@ async function loadEventPanel(){
         <td>${esc(x.policy_version)}</td>
         <td>${evFmtTime(x.created_at)}</td>
         <td style="white-space:nowrap;">
-          <button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evHandoff('${escA(x.id)}')" title="挂到当前会话继续推进（并行认领，不转移）">接力</button>
+          <button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evHandoff('${escQ(x.id)}')" title="挂到当前会话继续推进（并行认领，不转移）">接力</button>
         </td>
       </tr>`).join('')
     : '<tr><td colspan="8" class="mut" style="padding:12px;">暂无待审工单（观察期无事件，或事件均已被过滤）</td></tr>';
@@ -130,8 +130,8 @@ async function loadEventPanel(){
         <td style="font-size:12.5px;color:var(--mut);">${esc(x.listen)} · 白名单 ${esc((x.allowed_json||'[]'))}</td>
         <td style="white-space:nowrap;">
           ${x.mode==='observe'
-            ? `<button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evSetMode('${escA(x.kind)}','execute')" title="放开自动执行（需二次确认）">放开执行</button>`
-            : `<button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evSetMode('${escA(x.kind)}','observe')" title="切回只观察">收回执行</button>`}
+            ? `<button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evSetMode('${escQ(x.kind)}','execute')" title="放开自动执行（需二次确认）">放开执行</button>`
+            : `<button class="btn" style="font-size:12px;padding:2px 8px;" onclick="evSetMode('${escQ(x.kind)}','observe')" title="切回只观察">收回执行</button>`}
         </td>
       </tr>`).join('')
     : '<tr><td colspan="6" class="mut" style="padding:12px;">暂无已注册来源</td></tr>';

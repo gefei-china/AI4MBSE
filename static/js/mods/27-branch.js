@@ -45,13 +45,13 @@ function branchCardHtml(b, cur) {
     ? '<span style="font-size:12px;color:var(--red);background:var(--red-l);padding:1px 7px;border-radius:8px;">🔒 仅通过 dev 合并更新（只读）</span>'
     : (b.name==='dev' ? '<span style="font-size:12px;color:var(--blue-d);background:var(--blue-l);padding:1px 7px;border-radius:8px;">✅ 主开发分支（唯一）</span>' : '');
   const ops = [];
-  ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="openBranchDiffDrawer('${esc(b.name)}')" title="对比该分支与基线差异">🔍</button>`);
-  ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="openBranchCommits('${esc(b.name)}','${esc(b.branch_type)}')" title="查看该分支提交历史">📜</button>`);
+  ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="openBranchDiffDrawer('${escQ(b.name)}')" title="对比该分支与基线差异">🔍</button>`);
+  ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="openBranchCommits('${escQ(b.name)}','${escQ(b.branch_type)}')" title="查看该分支提交历史">📜</button>`);
   if(!isProtected) {
-    ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="editBranch('${esc(b.name)}')" title="编辑">✏️</button>`);
-    ops.push(`<button class="btn sm red" style="font-size:12px;padding:1px 6px;" onclick="deleteBranch('${esc(b.name)}')" title="删除">🗑</button>`);
+    ops.push(`<button class="btn sm ghost" style="font-size:12px;padding:1px 6px;" onclick="editBranch('${escQ(b.name)}')" title="编辑">✏️</button>`);
+    ops.push(`<button class="btn sm red" style="font-size:12px;padding:1px 6px;" onclick="deleteBranch('${escQ(b.name)}')" title="删除">🗑</button>`);
   }
-  if(!isCur) ops.push(`<button class="btn sm" style="font-size:12px;padding:1px 8px;" onclick="setCurrentBranch('${esc(b.name)}')" title="设为工作分支：数据看板/图谱/文档/实体/建模检索均按该分支加载">↗ 设为工作分支</button>`);
+  if(!isCur) ops.push(`<button class="btn sm" style="font-size:12px;padding:1px 8px;" onclick="setCurrentBranch('${escQ(b.name)}')" title="设为工作分支：数据看板/图谱/文档/实体/建模检索均按该分支加载">↗ 设为工作分支</button>`);
   return `
     <div style="border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:10px;background:#fff;${isCur?'border-color:var(--blue);box-shadow:0 0 0 2px var(--blue-l);':''}${b.status==='archived'?'opacity:.62;':''}">
       <div style="display:flex;align-items:center;gap:8px;">
@@ -350,13 +350,13 @@ function renderBrDropdown() {
         : (b.parent_branch?`<span style="font-size:11.5px;color:var(--mut);">← 自 ${esc(b.parent_branch)}</span>`:'');
       if(isBuiltIn) badge += ' <span class="st" style="font-size:11.5px;">🔒 系统内置</span>';
       const delBtn = isBuiltIn ? ''
-        : `<button class="btn sm red" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();deleteBranch('${esc(b.name)}')" title="删除自定义分支（当前含 ${ec} 实体，需先清空或合并才能删）">🗑</button>`;
+        : `<button class="btn sm red" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();deleteBranch('${escQ(b.name)}')" title="删除自定义分支（当前含 ${ec} 实体，需先清空或合并才能删）">🗑</button>`;
       const quick = `<span style="display:inline-flex;gap:2px;">
-        <button class="btn sm ghost" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();openBranchDiffDrawer('${esc(b.name)}')" title="对比该分支与基线差异">🔍</button>
-        <button class="btn sm ghost" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();openBranchCommits('${esc(b.name)}','${esc(b.branch_type)}')" title="查看该分支提交历史">📜</button>
+        <button class="btn sm ghost" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();openBranchDiffDrawer('${escQ(b.name)}')" title="对比该分支与基线差异">🔍</button>
+        <button class="btn sm ghost" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();openBranchCommits('${escQ(b.name)}','${escQ(b.branch_type)}')" title="查看该分支提交历史">📜</button>
         ${delBtn}
       </span>`;
-      return `<div class="ws-br-item" data-nm="${esc(b.name)}" style="display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;font-size:13.5px;" onclick="pickWsBranch('${esc(b.name)}')" title="${isBuiltIn?'系统内置分支，不可删除':'切换到该分支'};实体数=${ec}（未废弃实体计数）">
+      return `<div class="ws-br-item" data-nm="${esc(b.name)}" style="display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;font-size:13.5px;" onclick="pickWsBranch('${escQ(b.name)}')" title="${isBuiltIn?'系统内置分支，不可删除':'切换到该分支'};实体数=${ec}（未废弃实体计数）">
         <span style="width:12px;color:var(--blue);flex:none;">${isCur?'✓':''}</span>
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(b.name)} ${badge}</span>
         <span style="font-size:11.5px;color:${ec>0?'var(--amb,#a16207)':'var(--grn)'};flex:none;" title="${isBuiltIn?'系统内置不可删':'实体数（未废弃实体计数）'};删除需实体数为 0">${ec}</span>
@@ -732,7 +732,7 @@ function renderBranchMergeFilterAndTable() {
   const kw = (_mrListKw||'').toLowerCase();
   if(kw && !_mrs.some(m=>_mrMatchKw(m, kw))) {
     lEl.innerHTML = `<div style="padding:12px 14px;font-size:12.5px;color:var(--mut);">
-      搜索「${esc(_mrListKw)}」无匹配 <span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;" onclick="setMrListKw('')">清除</span></div>`;
+      搜索「${escQ(_mrListKw)}」无匹配 <span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;" onclick="setMrListKw('')">清除</span></div>`;
     return;
   }
   lEl.innerHTML = renderMrListCards();
@@ -834,7 +834,7 @@ function renderConflictItem(mrId, c) {
     <div style="display:flex;align-items:center;gap:12px;font-size:13.5px;flex-wrap:wrap;">
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="keep_delete" ${checked('keep_delete')}> 保留删除（目标分支一并下线）</label>
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="keep_modify" ${checked('keep_modify')}> 保留修改（目标分支保留该实体）</label>
-      <button class="btn sm" onclick="resolveConflict(${mrId}, '${esc(c.entity_id)}', '${esc(c.field)}', '${radioName}')">💾 保存</button>
+      <button class="btn sm" onclick="resolveConflict(${mrId}, '${escQ(c.entity_id)}', '${escQ(c.field)}', '${radioName}')">💾 保存</button>
     </div>
   </div>`;
   }
@@ -857,7 +857,7 @@ function renderConflictItem(mrId, c) {
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="target" ${checked(1)}> 以目标分支为准</label>
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="manual" ${checked(2)} onchange="manualVisible('${radioName}')"> 自定义</label>
       <input id="${radioName}-manual" placeholder="手动值" value="${esc(c.pick==='manual'?String(c.value||''):'')}" ${manualHidden} style="width:150px;border:1px solid var(--line);border-radius:5px;padding:3px 7px;font-size:12.5px;">
-      <button class="btn sm" onclick="resolveConflict(${mrId}, '${esc(c.entity_id)}', '${esc(c.field)}', '${radioName}')">💾 保存</button>
+      <button class="btn sm" onclick="resolveConflict(${mrId}, '${escQ(c.entity_id)}', '${escQ(c.field)}', '${radioName}')">💾 保存</button>
     </div>
   </div>`;
 }
@@ -1514,7 +1514,7 @@ function renderMrDiffList() {
       : (it.kind === 'add' ? '<span class="st ok">新增</span>'
       : (it.kind === 'mod' ? (_riskTag(e, _mrgConflictIds) || '<span class="st w">修改</span>') : '<span class="st r">移除</span>'));
     const nch = (e.changes||[]).length;
-    return `<div onclick="mrgFocusEntity('${esc(e.id)}')" data-mrd-id="${esc(e.id)}" style="cursor:pointer;padding:7px 10px;border-bottom:1px dashed var(--line);border-left:3px solid ${color};${conf?'background:#fdf3f3;':''}" title="点击查看字段级详情">
+    return `<div onclick="mrgFocusEntity('${escQ(e.id)}')" data-mrd-id="${esc(e.id)}" style="cursor:pointer;padding:7px 10px;border-bottom:1px dashed var(--line);border-left:3px solid ${color};${conf?'background:#fdf3f3;':''}" title="点击查看字段级详情">
       <div style="display:flex;align-items:center;gap:6px;"><b style="color:${color};">${ico}</b> <b style="font-size:13.5px;">${esc(e.name)}</b>${nch?`<span style="font-size:12px;color:var(--mut);">${nch} 字段</span>`:''}</div>
       <div style="font-size:12px;color:var(--mut);margin-top:2px;word-break:break-all;"><code>${esc(e.id)}</code> ${badge} <span>${esc(e.entity_type||'-')}</span></div>
     </div>`;

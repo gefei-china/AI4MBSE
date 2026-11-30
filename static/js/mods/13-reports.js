@@ -554,7 +554,7 @@ async function loadReports() {
     el.innerHTML = `<table class="t">
       <tr><th>标题</th><th>类型</th><th>来源</th><th>生成人</th><th>生成时间</th><th>状态</th><th>操作</th></tr>` +
       (items.length ? items.map(r=>`<tr>
-        <td><b style="cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})">${esc(r.title)}</b></td>
+        <td><b style="cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})">${escQ(r.title)}</b></td>
         <td><span class="st ${typeCls[r.report_type]||'g'}">${esc(r.report_type_label||r.report_type)}</span></td>
         <td style="font-size:12.5px;color:var(--mut);">${esc(r.source||'-')}</td>
         <td style="font-size:12.5px;">${esc(r.created_by||'-')}</td>
@@ -565,7 +565,7 @@ async function loadReports() {
           <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'md')">⬇MD</button>
           <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'docx')">⬇Word</button>
           <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'pdf')">⬇PDF</button>
-          ${r.status==='draft'?`<button class="btn sm ghost" onclick="finalizeReport(${r.id},'${esc(r.title).replace(/'/g,"\\'")}')">定稿</button>`:''}
+          ${r.status==='draft'?`<button class="btn sm ghost" onclick="finalizeReport(${r.id},'${escQ(r.title).replace(/'/g,"\\'")}')">定稿</button>`:''}
           <button class="btn sm red" onclick="deleteStoredReport(${r.id})">删除</button>
         </td>
       </tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--mut);padding:18px;">暂无报告 — 在 AI 建模对话中生成「变更影响分析 / 预评审 / 模型分析」报告后将自动归档至此</td></tr>') +
@@ -589,7 +589,7 @@ async function viewReport(id){
       <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'md')">⬇ Markdown</button>
       <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'docx')">⬇ Word</button>
       <button class="btn sm ghost" onclick="exportStoredReport(${r.id},'pdf')">⬇ PDF</button>
-      ${r.status==='draft'?`<button class="btn sm" onclick="finalizeReport(${r.id},'${esc(r.title).replace(/'/g,"\\'")}')">✅ 定稿</button>`:''}
+      ${r.status==='draft'?`<button class="btn sm" onclick="finalizeReport(${r.id},'${escQ(r.title).replace(/'/g,"\\'")}')">✅ 定稿</button>`:''}
     </div>`;
     openPanel('📄 ' + (r.title||'报告详情'), html);
   }catch(e){ toast('加载报告详情失败'); }

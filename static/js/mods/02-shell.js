@@ -544,7 +544,7 @@ async function loadHome() {
     }else{
       el.innerHTML = reports.slice(0,5).map(r=>`<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed var(--line);">
         <span class="st ${typeCls[r.report_type]||'g'}" style="flex:none;">${esc(r.report_type_label||r.report_type)}</span>
-        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})" title="${esc(r.title)}">${esc(r.title)}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})" title="${esc(r.title)}">${escQ(r.title)}</span>
         <span style="font-size:12px;color:var(--mut);flex:none;">${esc((r.created_at||'').slice(5,16).replace('T',' '))}</span>
       </div>`).join('') +
       (reports.length>5?`<div style="font-size:12.5px;color:var(--mut);padding-top:4px;text-align:center;">… 共 ${reports.length} 份，<a style="cursor:pointer;color:var(--blue-d);" onclick="go('reports')">查看全部 →</a></div>`:'');

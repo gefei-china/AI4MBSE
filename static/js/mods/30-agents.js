@@ -74,8 +74,8 @@ async function loadSkills() {
 
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn sm ghost" onclick="editSkill(${s.id})">✏️</button>
-        <button class="btn sm ${s.enabled===0?'ok':'ghost amb'}" onclick="toggleSkillStatus(${s.id},${s.enabled===0?1:0},'${escA(s.name)}')">${s.enabled===0?'启用':'停用'}</button>
-        ${s.builtin?'<span style="font-size:12px;color:var(--mut);align-self:center;">内置不可删</span>':(s.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;align-self:center;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('skill','${esc(s.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteSkill(${s.id},'${escA(s.name)}')">删除</button>`)}
+        <button class="btn sm ${s.enabled===0?'ok':'ghost amb'}" onclick="toggleSkillStatus(${s.id},${s.enabled===0?1:0},'${escQ(s.name)}')">${s.enabled===0?'启用':'停用'}</button>
+        ${s.builtin?'<span style="font-size:12px;color:var(--mut);align-self:center;">内置不可删</span>':(s.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;align-self:center;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('skill','${escQ(s.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteSkill(${s.id},'${escQ(s.name)}')">删除</button>`)}
       </div>
     </div></div>`).join('') + '</div>';
 }
@@ -261,8 +261,8 @@ async function loadMCPServers() {
     <div style="margin-top:6px;display:flex;gap:6px;">
       <button class="btn sm ghost" onclick="testMCP(${s.id})" title="initialize + tools/list 连通测试，并刷新工具清单/参数契约">🔌 测试/发现</button>
       <button class="btn sm ghost" onclick="editMCP(${s.id})">✏️</button>
-      <button class="btn sm ${s.enabled===0?'ok':'ghost amb'}" onclick="toggleMCPStatus(${s.id},${s.enabled===0?1:0},'${escA(s.name)}')">${s.enabled===0?'启用':'停用'}</button>
-      ${s.builtin?'<span style="font-size:12px;color:var(--mut);align-self:center;">内置不可删</span>':(s.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;align-self:center;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('mcp','${esc(s.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteMCP(${s.id},'${escA(s.name)}')">删除</button>`)}
+      <button class="btn sm ${s.enabled===0?'ok':'ghost amb'}" onclick="toggleMCPStatus(${s.id},${s.enabled===0?1:0},'${escQ(s.name)}')">${s.enabled===0?'启用':'停用'}</button>
+      ${s.builtin?'<span style="font-size:12px;color:var(--mut);align-self:center;">内置不可删</span>':(s.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;align-self:center;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('mcp','${escQ(s.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteMCP(${s.id},'${escQ(s.name)}')">删除</button>`)}
     </div></div></div>`;
   }).join('');
 }
@@ -1193,7 +1193,7 @@ function _renderBindJudge(kind){
       html += '<div style="margin:3px 0 2px 10px;display:flex;gap:6px;flex-wrap:wrap;">'
         + acts.map(function(a,ai){
             return '<button class="btn sm ghost" style="font-size:11.5px;padding:1px 8px;"'
-              + ' onclick="bindJudgeAct(\''+kind+'\',\''+escA(j.name)+'\','+ai+')">'+esc(a.label)+'</button>';
+              + ' onclick="bindJudgeAct(\''+kind+'\',\''+escA(j.name)+'\','+ai+')">'+escQ(a.label)+'</button>';
           }).join('') + '</div>';
     }
     html += '</div>';
@@ -1367,7 +1367,7 @@ function renderBindChecks(kind){
   if(!cands.length){
     // 候选还没到：把已选项先列出来（防止编辑回填的内容"看起来丢了"）
     box.innerHTML = set.size
-      ? [...set].map(v=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;"><input type="checkbox" style="${_CB}" checked data-v="${escA(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)"><span style="${_TX}">${esc(v)} <span style="color:var(--mut);font-size:12px;">（候选加载中…）</span></span></label>`).join('')
+      ? [...set].map(v=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;"><input type="checkbox" style="${_CB}" checked data-v="${esc(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)"><span style="${_TX}">${escQ(v)} <span style="color:var(--mut);font-size:12px;">（候选加载中…）</span></span></label>`).join('')
       : '<div style="padding:8px 10px;color:var(--mut);font-size:12.5px;">加载候选…</div>';
     return;
   }
@@ -1380,13 +1380,13 @@ function renderBindChecks(kind){
     // 候选 id 可能很长（插件 id 尤甚）：id 段允许省略号截断，note/中文名放到 title 里 hover 可见，
     // 否则长 id + 长 note 会把整行挤成两行（实测 zhiyuan-platform-mgmt 那行折行）。
     const _ttl = [c.value, c.title, c.note].filter(Boolean).join(' · ');
-    return `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;" title="${escA(_ttl)}" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
-      + `<input type="checkbox" style="${_CB}" ${on?'checked':''} data-v="${escA(c.value)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
+    return `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;" title="${esc(_ttl)}" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
+      + `<input type="checkbox" style="${_CB}" ${on?'checked':''} data-v="${esc(c.value)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
       + `<span style="${_TX}"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.value)}</b>${c.note?`<span style="color:var(--mut);font-size:12px;">${esc(c.note)}</span>`:''}</span></label>`;
   }).join('');
   const _orphanHtml = _orphans.map(v=>
       `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;opacity:.72;" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
-    + `<input type="checkbox" style="${_CB}" checked data-v="${escA(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
+    + `<input type="checkbox" style="${_CB}" checked data-v="${esc(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
     + `<span style="${_TX}">${esc(v)} <span style="color:#c9821a;font-size:12px;" title="已绑定但不在当前候选内（工具被停用，或内置工具只能由 registry 声明），运行时不会被消费">（失效绑定 · 点击取消）</span></span></label>`
   ).join('');
   box.innerHTML = (_rowsHtml + _orphanHtml)
@@ -2163,7 +2163,7 @@ function renderToolCards() {
           <span style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn sm ghost" onclick="showToolForm(${t.id})">✏️</button>
             <button class="btn sm ${t.status==='active'?'ghost amb':'ok'}" onclick="toggleToolStatus(${t.id},${t.status==='active'?0:1})">${t.status==='active'?'停用':'启用'}</button>
-            ${(t.source==='builtin'||t.builtin===1)?'<span style="font-size:12px;color:var(--mut);">内置</span>':(t.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('tool','${esc(t.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteTool(${t.id})">删除</button>`)}
+            ${(t.source==='builtin'||t.builtin===1)?'<span style="font-size:12px;color:var(--mut);">内置</span>':(t.scope==='public'?'<span class="st" style="background:#e8f5e9;color:#2e7d32;">市场在售</span>':`<button class="btn sm ghost" onclick="marketPublishFrom('tool','${escQ(t.name.replace(/'/g,"\\'"))}')">⬆ 发布</button><button class="btn sm red" onclick="deleteTool(${t.id})">删除</button>`)}
           </span>
         </div>
       </div>

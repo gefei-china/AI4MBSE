@@ -198,7 +198,7 @@ function isRow(s) {
         style="border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;max-width:130px;">
         ${ph}${opts}</select>
       <button class="btn sm ghost" title="新增一个意图（写进意图字典）"
-        onclick="isNewIntent('${escA(s.text || '')}')"
+        onclick="isNewIntent('${escQ(s.text || '')}')"
         style="padding:2px 6px;margin-left:2px;">＋</button>
     </td>
     <td>${isStatusBadge(s.status)}</td>
@@ -456,16 +456,16 @@ function isRenderTaxonomy(missing) {
            : t.status === 'deprecated' ? '<span class="st w">已弃用</span>'
            : `<span class="st g">已并入 ${esc(t.merged_into || '?')}</span>`}</td>
       <td style="white-space:nowrap;">
-        <button class="btn sm ghost" onclick="isEditTax('${escA(t.name)}')">编辑</button>
+        <button class="btn sm ghost" onclick="isEditTax('${escQ(t.name)}')">编辑</button>
         ${t.status === 'active'
-          ? `<button class="btn sm ghost" onclick="isDeprecateTax('${escA(t.name)}')">停用</button>`
-          : `<button class="btn sm ghost" onclick="isActivateTax('${escA(t.name)}')">启用</button>`}
+          ? `<button class="btn sm ghost" onclick="isDeprecateTax('${escQ(t.name)}')">停用</button>`
+          : `<button class="btn sm ghost" onclick="isActivateTax('${escQ(t.name)}')">启用</button>`}
       </td>
     </tr>`).join('');
   const miss = (missing || []).length
     ? `<div style="margin:6px 0;padding:6px 8px;border:1px dashed var(--line);border-radius:6px;font-size:12.5px;">
          发现 ${missing.length} 个「已被标注但字典里没有」的意图名，建议补入：
-         ${missing.map(m => `<button class="btn sm ghost" onclick="isNewIntent('', '${escA(m.name)}')"
+         ${missing.map(m => `<button class="btn sm ghost" onclick="isNewIntent('', '${escQ(m.name)}')"
             style="margin:2px 4px 0 0;">＋${esc(m.name)}（${m.count}）</button>`).join('')}
        </div>` : '';
   box.innerHTML = `${miss}

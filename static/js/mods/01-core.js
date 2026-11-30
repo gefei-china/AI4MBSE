@@ -16,6 +16,24 @@ let _isDraft = false;   // 2026-09-04 v3：新建任务草稿态（未提交前�
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 // 属性安全转义（data-* 用于会话信息卡）
 function escA(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#39;');}
+/* 2026-11-30（OCR critical）：inline JS 字符串参数专用转义。
+   esc/escA 都不够：它们把 ' 变成 &#39;，但 HTML 解析器**先解码实体再喂给 JS 解析器**，
+   所以 onclick="f('${escQ(name)}')" 里 name="x');alert(1);//" 仍会闭合 JS 字符串。
+   正确做法是同时转义：反斜杠（否则 \" 会被 JS 当成转义）、单双引号、<>&、换行。
+   ⚠️ 顺序不可换：必须先处理 \ 再处理引号，否则新产生的 \& 会被二次转义。
+   ⚠️ 本函数只用于**单引号包裹的 inline JS 字面量**；HTML 属性/文本节点继续用 escA/esc。
+   更彻底的方案是 data-* + 事件委托，但那要改上百处调用面，本批先收敛中央转义。 */
+function escQ(s){
+  return String(s==null?'':s)
+    .replace(/&/g,'&amp;')          // & 必须最先：后面会生成 &quot; 等实体
+    .replace(/\\/g,'\\\\')          // 反斜杠先于引号：否则 \' 会被二次转义
+    .replace(/'/g,"\\'")
+    .replace(/"/g,'&quot;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/\r/g,'\\r')
+    .replace(/\n/g,'\\n');
+}
 
 // ── 服务端时间戳解析（2026-10-28 用户反馈「系统的时间不是北京时间」）──
 /* ★ 为什么必须收敛成**一个**函数：

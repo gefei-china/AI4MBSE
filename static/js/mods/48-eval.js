@@ -151,7 +151,7 @@
     }
     box.innerHTML = kinds.map(([kind, label]) =>
       `<button class="btn" style="font-size:12.5px;padding:4px 10px;"
-        onclick="submitEvalJob('${kind}')">${esc(label)}</button>`).join(' ')
+        onclick="submitEvalJob('${kind}')">${escQ(label)}</button>`).join(' ')
       + '<span style="font-size:12px;color:var(--mut);margin-left:6px;">只提议不自动应用 · 产出待人工裁决</span>';
   }
 
@@ -159,7 +159,7 @@
     await _loadAllJobs();
     const btns = _jobsOf('eval').map(([kind, label]) =>
       `<button class="btn" style="font-size:12.5px;padding:4px 10px;"
-        onclick="submitEvalJob('${kind}')">${esc(label)}</button>`).join(' ')
+        onclick="submitEvalJob('${kind}')">${escQ(label)}</button>`).join(' ')
       || '<span style="font-size:12.5px;color:var(--mut);">（后端未注册评测作业）</span>';
     return `<div class="panel" style="margin-bottom:14px;">
       <div class="ph">⓪ 人工操作 <span class="tag">走作业队列 · 进度在此卡片实时刷新 · 可关页续跑</span></div>
@@ -398,7 +398,7 @@
             c.gate_key ? `<span style="color:var(--mut);font-size:11.5px;">${
               c.direction === 'low' ? '≤' : '≥'}${c.threshold != null ? c.threshold : '?'
               } <a href="javascript:void(0)" title="调整阈值（eval_gates.${esc(c.gate_key)}）"
-                onclick="event.stopPropagation();editEvalGate('${esc(c.gate_key)}','${esc(c.label)}',${c.threshold != null ? c.threshold : 'null'},'${c.direction === 'low' ? 'low' : 'high'}')">✎</a></span>` : ''
+                onclick="event.stopPropagation();editEvalGate('${escQ(c.gate_key)}','${escQ(c.label)}',${c.threshold != null ? c.threshold : 'null'},'${c.direction === 'low' ? 'low' : 'high'}')">✎</a></span>` : ''
           }</span>
           ${_metricVal(it[c.key], st[c.key], c.direction)}</div>`).join('')
         : '<div style="font-size:12.5px;color:var(--mut);">该类型无可展示指标</div>';
@@ -678,7 +678,7 @@
           esc(w.route || '—'), _dval(w.conf),
           w.source_id
             ? `<a href="javascript:void(0)" title="修正源头标注（intent_samples #${w.source_id}）"
-                onclick="rejudgeIntentSample(${Number(w.source_id)},'${esc(String(w.query || '')).slice(0, 30)}','${esc(w.pred || '')}')">✎ 改判</a>`
+                onclick="rejudgeIntentSample(${Number(w.source_id)},'${escQ(String(w.query || '')).slice(0, 30)}','${escQ(w.pred || '')}')">✎ 改判</a>`
             : '<span style="color:var(--mut);">—</span>'
         ])), wrong.length + ' 条' + (editable.length ? '（' + editable.length + ' 条可改判）' : '')
       + editHint);

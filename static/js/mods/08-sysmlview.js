@@ -67,12 +67,12 @@ function cardImpact(cd) {
     <div class="rc-mini" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
       <label style="display:flex;align-items:center;gap:4px;font-size:12.5px;color:var(--mut);">深度
         <select style="border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;"
-          onchange="impactReRun('${esc((src&&src.name)||'')}', this.value, '${cd.direction||'both'}')">
+          onchange="impactReRun('${escQ((src&&src.name)||'')}', this.value, '${cd.direction||'both'}')">
           ${[1,2,3,5,0].map(d=>`<option value="${d}" ${(cd.depth||3)===d?'selected':''}>${d===0?'全部':d+' 层'}</option>`).join('')}
         </select></label>
       <label style="display:flex;align-items:center;gap:4px;font-size:12.5px;color:var(--mut);">方向
         <select style="border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;"
-          onchange="impactReRun('${esc((src&&src.name)||'')}', ${cd.depth||3}, this.value)">
+          onchange="impactReRun('${escQ((src&&src.name)||'')}', ${cd.depth||3}, this.value)">
           <option value="both" ${cd.direction!=='up'&&cd.direction!=='down'?'selected':''}>双向</option>
           <option value="up" ${cd.direction==='up'?'selected':''}>上游</option>
           <option value="down" ${cd.direction==='down'?'selected':''}>下游</option>
@@ -90,7 +90,7 @@ function cardImpactGuide(cd) {
   if(isAmb && cands.length){
     candHtml = `<div style="margin-top:8px;">
       <div style="font-size:12.5px;color:var(--mut);margin-bottom:4px;">匹配到 ${cands.length} 个候选变更源，请选择：</div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">${cands.map(c=>`<button class="btn sm" onclick="impactRunSource('${esc(c.name)}')">${esc(c.name)} <span class="tag">${esc(c.type||'')}</span></button>`).join('')}</div></div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">${cands.map(c=>`<button class="btn sm" onclick="impactRunSource('${escQ(c.name)}')">${escQ(c.name)} <span class="tag">${escQ(c.type||'')}</span></button>`).join('')}</div></div>`;
   }
   const actBtns = (cd.actions||[]).map(a=>{
     if(a==='select_source') return `<button class="btn sm" onclick="toast('请在输入框用元素名称重述变更源，或进入知识库图谱选择实体')">从图谱选择变更源</button>`;

@@ -773,7 +773,7 @@ function gvViewMenuHtml(){
     if(it.view && it.view.layout) bits.push(({layered:'分层',force:'力导向',ring:'环形'})[it.view.layout] || it.view.layout);
     if(it.sk && it.sk.on) bits.push('骨架');
     return `<div style="display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;">
-      <span style="flex:1;min-width:0;cursor:pointer;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="gvApplySavedView(${i})" title="恢复该视角（${esc(bits.join(' · ') || '默认')}）">${esc(it.name)}</span>
+      <span style="flex:1;min-width:0;cursor:pointer;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="gvApplySavedView(${i})" title="恢复该视角（${esc(bits.join(' · ') || '默认')}）">${escQ(it.name)}</span>
       <span style="font-size:11px;color:var(--mut);flex:none;">${esc(bits.join('·'))}</span>
       <span style="font-size:11px;color:var(--mut);flex:none;">${esc(when)}</span>
       <span style="cursor:pointer;color:${graphTok('red')};font-weight:700;flex:none;" onclick="gvRemoveSavedView(${i})" title="删除该视角">✕</span>
@@ -844,7 +844,7 @@ function renderGraph() {
     : graphTypeStats().slice(0,9).map(([t,c])=>{
         const v = graphState.view;
         const on = !v.types.length || v.types.includes(t);
-        return `<span style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;opacity:${on?1:.4};user-select:none;padding:1px 3px;border-radius:4px;" onclick="graphToggleType('${esc(t)}')" title="点击切换「${esc(t)}」类型的可见性">
+        return `<span style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;opacity:${on?1:.4};user-select:none;padding:1px 3px;border-radius:4px;" onclick="graphToggleType('${escQ(t)}')" title="点击切换「${esc(t)}」类型的可见性">
           <span style="width:9px;height:9px;border-radius:50%;background:${graphColor(t)};display:inline-block;border:1px solid rgba(0,0,0,.1);"></span>${esc(t)} ${c}
         </span>`;
       }).join('') + `<span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;margin-left:2px;" onclick="graphSetColorBy(true)" title="按社区/模块着色（纯前端模块度聚类，与类型色互斥）">按社区</span>`;
@@ -1040,10 +1040,10 @@ function renderGraph() {
     const foldHere = !!(_hidden && _fold && String(_fold.nid)===String(n.id));
     s += `<g class="gv-node${sel?' gv-sel-node':''}${isMs?' gv-ms-node':''}${onPath?' gv-path-node':''}" data-nid="${esc(n.id)}" transform="translate(${n.x},${n.y})" style="cursor:pointer;opacity:${no};"
       tabindex="0" role="button" aria-label="${esc(n.name)}（${esc(n.entity_type||'未分类')}），关系 ${deg[n.id]||0} 条，回车查看详情，方向键移到相邻节点"
-      onkeydown="gvNodeKey(event,'${esc(n.id)}')" onfocus="gvNodeFocus('${esc(n.id)}')" onblur="gvNodeBlur()"
-      onmousedown="event.stopPropagation();graphNodeDown(event,'${esc(n.id)}')"
-      ondblclick="graphNodeDblClick(event,'${esc(n.id)}')"
-      onmouseenter="gvNodeHover('${esc(n.id)}')" onmouseleave="gvNodeHoverEnd()">
+      onkeydown="gvNodeKey(event,'${escQ(n.id)}')" onfocus="gvNodeFocus('${escQ(n.id)}')" onblur="gvNodeBlur()"
+      onmousedown="event.stopPropagation();graphNodeDown(event,'${escQ(n.id)}')"
+      ondblclick="graphNodeDblClick(event,'${escQ(n.id)}')"
+      onmouseenter="gvNodeHover('${escQ(n.id)}')" onmouseleave="gvNodeHoverEnd()">
       <circle r="${r}" fill="${fill}" stroke="${nb?k.nbrStroke:c}" stroke-width="${sw}" ${n._skel?'stroke-dasharray="4 2"':''} style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.16));"/>
       ${n._skel
         ? `<text y="4" font-size="10.5" fill="${c}" text-anchor="middle" font-weight="700">×${n._count}</text>`
@@ -1138,10 +1138,10 @@ function gvTreeRow(n, depth){
   // 孤立实体（无关系）显式显示 0 + 整行淡化，可辨识、可点击
   const iso = !deg;
   const rio = `<span class="gv-rio">
-    <span class="gv-act" onclick="event.stopPropagation();gvEditInstance('${esc(n.id)}')" title="编辑实例">✎</span>
-    <span class="gv-act gv-del" onclick="event.stopPropagation();gvDelInstance('${esc(n.id)}')" title="删除实例">🗑</span>
+    <span class="gv-act" onclick="event.stopPropagation();gvEditInstance('${escQ(n.id)}')" title="编辑实例">✎</span>
+    <span class="gv-act gv-del" onclick="event.stopPropagation();gvDelInstance('${escQ(n.id)}')" title="删除实例">🗑</span>
   </span>`;
-  return `<div id="gvtn-${esc(n.id)}" class="ont-tnd${sel?' on':''}" style="padding-left:${depth*16+28}px;${iso?'opacity:.62;':''}" onclick="gvTreeSelEntity('${esc(n.id)}')" title="${esc(n.name)} · 关系 ${deg}">
+  return `<div id="gvtn-${escQ(n.id)}" class="ont-tnd${sel?' on':''}" style="padding-left:${depth*16+28}px;${iso?'opacity:.62;':''}" onclick="gvTreeSelEntity('${escQ(n.id)}')" title="${esc(n.name)} · 关系 ${deg}">
     <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(n.name)}</span>
     <span style="color:var(--mut);font-size:11.5px;">${iso?'0':deg}</span>
     ${rio}

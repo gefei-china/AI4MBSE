@@ -509,7 +509,7 @@ function renderMessage(m) {
         const _at = pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''});
         const _tip = '点击预览源文件：' + esc(a.filename||'附件');
         if(a.is_image) return `<img src="${esc(a.url)}" alt="${esc(a.filename||'image')}"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="max-width:160px;max-height:120px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;">`;
-        return `<span class="attach-chip"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="cursor:pointer;"><span class="an">📄 ${esc(a.filename||'附件')}</span></span>`;
+        return `<span class="attach-chip"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="cursor:pointer;"><span class="an">📄 ${escQ(a.filename||'附件')}</span></span>`;
       }).join('') + '</div>';
     }
   }

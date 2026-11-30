@@ -99,7 +99,7 @@ async function govShaclCheck(){
         <div><b style="color:#A31F1F;">${esc(v.subject||'-')}</b> <span style="color:var(--mut);">· ${esc(v.severity||'Violation')}</span></div>
         <div style="color:#5a3b3b;">${esc(v.message||'')}</div>
         <div style="color:var(--mut);font-size:12px;">path: ${esc(v.path||'-')}</div>
-        ${govIsEntitySubject(v.subject) ? `<div style="margin-top:5px;text-align:right;"><button class="btn sm ghost" style="color:var(--blue-d);padding:1px 8px;" onclick="govOpenFix('${esc(v.subject)}')">📌 定位修复</button></div>` : ''}
+        ${govIsEntitySubject(v.subject) ? `<div style="margin-top:5px;text-align:right;"><button class="btn sm ghost" style="color:var(--blue-d);padding:1px 8px;" onclick="govOpenFix('${escQ(v.subject)}')">📌 定位修复</button></div>` : ''}
       </div>`).join('')
       : (r.skipped ? '' : '<div style="padding:8px;color:var(--mut);">✅ 无违规</div>')}
     </div>`;
@@ -318,7 +318,7 @@ async function loadDuplicates(status, channel) {
             ${llmHtml}
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;">
-            <button class="btn sm ghost" onclick="dupEvidence('${esc(d.keep_id)}','${esc(d.dup_id)}')" title="查看完整证据与来源上下文">📋 证据</button>
+            <button class="btn sm ghost" onclick="dupEvidence('${escQ(d.keep_id)}','${escQ(d.dup_id)}')" title="查看完整证据与来源上下文">📋 证据</button>
             ${lv && lv.verdict==='separate'
               ? `<button class="btn sm grn" onclick="dupReview(${d.id},'reject')" title="LLM 判定为不同实体：采纳即驳回合并候选">✅ 采纳(不同)</button>`
               : `<button class="btn sm grn" onclick="dupReview(${d.id},'confirm')" title="采纳 LLM/规则建议：合并候选（属性融合+关系重指向）">✅ 采纳</button>`}
@@ -475,7 +475,7 @@ async function dupEvidence(keepId, dupId) {
         <div>🔗 关系：合并 ${relsOf(d)}</div>
       </div>
       <div style="margin-top:10px;text-align:right;">
-        <button class="btn sm grn" onclick="closePanel();mergeEntities('${esc(k.id)}','${esc(d.id)}','${esc(d.name)}')">✅ 确认合并</button>
+        <button class="btn sm grn" onclick="closePanel();mergeEntities('${escQ(k.id)}','${escQ(d.id)}','${escQ(d.name)}')">✅ 确认合并</button>
       </div>`);
   } catch(e) { toast('证据加载失败：'+e.message); }
 }
@@ -591,7 +591,7 @@ async function loadEntityAliases(entityId) {
           ${dang?'<span class="fpill" style="color:var(--amb)">⚠ 实体已不存在</span>':''}
           <small style="color:var(--mut)">${esc((a.created_by||'')+' '+(a.created_at||'').slice(0,16))}</small>
         </span>
-        <button class="btn sm red" onclick="aliasDel('${esc(a.entity_id)}','${esc(a.alias_name)}')" title="删除该别名（可再补录回来）">🗑</button>
+        <button class="btn sm red" onclick="aliasDel('${escQ(a.entity_id)}','${escQ(a.alias_name)}')" title="删除该别名（可再补录回来）">🗑</button>
       </div>`;
     }).join('');
     const stat = `共 ${_aliasData.length} 条 · 覆盖实体 ${new Set(_aliasData.map(a=>a.entity_id)).size} 个` +

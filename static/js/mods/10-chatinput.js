@@ -293,7 +293,7 @@ function renderAttachProjectList(){
     const icon = d.is_image ? '🖼' : (isArt ? (d.art_kind === 'sysml' ? '🧩' : d.art_kind === 'code' ? '💻' : '📦') : fileIcon(d.filename || ''));
     const src = isArt ? ('会话产物 · ' + (d.file_type || '产物'))
                       : ('会话附件' + (d.doc_id ? ' · 已入库' : ''));
-    return `<div onclick="attachConvFile(${gi})" style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:background .12s;" title="${escA(d.filename||'')}">
+    return `<div onclick="attachConvFile(${gi})" style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:background .12s;" title="${esc(d.filename||'')}">
       <span style="font-size:19.5px;">${icon}</span>
       <div style="flex:1;min-width:0;">
         <div style="font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.filename || '未命名')}</div>
@@ -402,13 +402,13 @@ function renderAttachEngTree(){
   treeEl.innerHTML = Object.keys(byType).sort().map(t=>{
     const collapsed = _attachEngCollapsed.has(t) && !kw;
     const rows = byType[t].map(n=>`
-      <div onclick="attachEngEntity('${esc(n.id)}','${esc(String(n.name||'').replace(/"/g,'&quot;'))}','${esc(n.entity_type||'')}')" style="display:flex;align-items:center;gap:8px;padding:6px 10px 6px 26px;border-radius:7px;cursor:pointer;" onmouseover="this.style.background='var(--bg-soft,#f5f5f2)'" onmouseout="this.style.background=''">
+      <div onclick="attachEngEntity('${escQ(n.id)}','${escQ(n.name||'')}','${escQ(n.entity_type||'')}')" style="display:flex;align-items:center;gap:8px;padding:6px 10px 6px 26px;border-radius:7px;cursor:pointer;" onmouseover="this.style.background='var(--bg-soft,#f5f5f2)'" onmouseout="this.style.background=''">
         <span style="width:7px;height:7px;border-radius:50%;background:${graphColor(t)};display:inline-block;flex:none;"></span>
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;color:var(--txt);">${esc(n.name||n.id)}</span>
         <span style="font-size:12px;color:var(--blue-d);flex-shrink:0;">添加</span>
       </div>`).join('');
     return `<div style="margin-bottom:2px;">
-      <div onclick="_attachEngCollapsed.has('${esc(t)}')?_attachEngCollapsed.delete('${esc(t)}'):_attachEngCollapsed.add('${esc(t)}');renderAttachEngTree()" style="display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;position:sticky;top:0;background:var(--panel,#fff);">
+      <div onclick="_attachEngCollapsed.has('${escQ(t)}')?_attachEngCollapsed.delete('${escQ(t)}'):_attachEngCollapsed.add('${escQ(t)}');renderAttachEngTree()" style="display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;position:sticky;top:0;background:var(--panel,#fff);">
         <span style="color:var(--mut);font-size:11.5px;width:10px;flex:none;">${collapsed?'▸':'▾'}</span>
         <span style="width:9px;height:9px;border-radius:50%;background:${graphColor(t)};display:inline-block;flex:none;"></span>
         <span style="flex:1;font-size:13.5px;font-weight:600;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t)}</span>
@@ -645,7 +645,7 @@ function renderAttachBar(){
   if(!pendingAttachments.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   bar.style.display='flex';
   bar.innerHTML = pendingAttachments.map((a,i)=>`
-    <span class="attach-chip"${pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''})} onclick="pvOpenFromEl(this)" title="点击预览源文件：${esc(a.filename||'')}" style="cursor:pointer;">${a.is_image?`<img src="${esc(a.url)}" alt="">`:'📄'}<span class="an" title="${esc(a.filename)}">${esc(a.filename)}</span>${a.doc_id?'<span style="font-size:12px;color:var(--grn,#2f855a);flex:none;">已入库</span>':''}<span class="rm" onclick="event.stopPropagation();removeAttach(${i})" title="移除附件">✕</span></span>`).join('');
+    <span class="attach-chip"${pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''})} onclick="pvOpenFromEl(this)" title="点击预览源文件：${esc(a.filename||'')}" style="cursor:pointer;">${a.is_image?`<img src="${esc(a.url)}" alt="">`:'📄'}<span class="an" title="${esc(a.filename)}">${escQ(a.filename)}</span>${a.doc_id?'<span style="font-size:12px;color:var(--grn,#2f855a);flex:none;">已入库</span>':''}<span class="rm" onclick="event.stopPropagation();removeAttach(${i})" title="移除附件">✕</span></span>`).join('');
 }
 function removeAttach(i){ pendingAttachments.splice(i,1); renderAttachBar(); }
 let activeScopes = [];                 // 当前选择的多个建模范围 [{id,name,mode,doc_names}]
@@ -657,7 +657,7 @@ function renderScopeChip(){
   if(!bar) return;
   if(!activeScopes.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   bar.style.display='flex';
-  bar.innerHTML = activeScopes.map((s,i)=>`<span class="attach-chip"><span class="an">🎯 范围：${esc(s.name)}${s.mode!=='doc'?'（片段）':''}</span><span class="rm" onclick="scopeUnselect(${i})" title="取消该范围">✕</span></span>`).join('');
+  bar.innerHTML = activeScopes.map((s,i)=>`<span class="attach-chip"><span class="an">🎯 范围：${escQ(s.name)}${s.mode!=='doc'?'（片段）':''}</span><span class="rm" onclick="scopeUnselect(${i})" title="取消该范围">✕</span></span>`).join('');
 }
 function scopeUnselect(i){ activeScopes.splice(i,1); renderScopeChip(); }
 function scopeIsSel(id){ return activeScopes.some(s=>s.id===id); }
@@ -819,10 +819,10 @@ async function scopeLoadDoc(){
     if(!chunks.length){ tree.innerHTML = '<div style="color:var(--mut);font-size:13.5px;">该文档暂无分片（未完成解析/分块）</div>'; return; }
     const groups = {};
     chunks.forEach(c=>{ const k=c.section||'（无章节）'; (groups[k]=groups[k]||[]).push(c); });
-    let g = '<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>'+esc(fn)+'</b> <button class="btn sm" onclick="scopeSelectAll(true)">全选全部</button><button class="btn sm ghost" onclick="scopeSelectAll(false)">清空</button> <span id="scope-chunk-sel-n" style="color:var(--mut);font-size:12.5px;">已选 0 切片</span></div>';
+    let g = '<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>'+escQ(fn)+'</b> <button class="btn sm" onclick="scopeSelectAll(true)">全选全部</button><button class="btn sm ghost" onclick="scopeSelectAll(false)">清空</button> <span id="scope-chunk-sel-n" style="color:var(--mut);font-size:12.5px;">已选 0 切片</span></div>';
     Object.entries(groups).forEach(([sec,arr])=>{
       g += '<div class="scope-sec" style="margin-bottom:4px;">';
-      g += `<div style="margin:6px 0 2px;display:flex;align-items:center;gap:6px;"><b style="font-size:12.5px;">${esc(sec)}</b><button class="btn sm ghost" onclick="scopeSelectSection(this,true)">本节约</button><button class="btn sm ghost" onclick="scopeSelectSection(this,false)">本节清空</button></div>`;
+      g += `<div style="margin:6px 0 2px;display:flex;align-items:center;gap:6px;"><b style="font-size:12.5px;">${escQ(sec)}</b><button class="btn sm ghost" onclick="scopeSelectSection(this,true)">本节约</button><button class="btn sm ghost" onclick="scopeSelectSection(this,false)">本节清空</button></div>`;
       arr.forEach(c=>{
         const cc = c.content || '';
         g += `<label style="display:flex;gap:6px;align-items:flex-start;font-size:12.5px;padding:2px 4px;cursor:pointer;">

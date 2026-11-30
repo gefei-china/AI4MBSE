@@ -732,7 +732,7 @@ async function ontologyActionsLoad(tid){
           const badge = (p||q) ? ' <span style="color:var(--mut);font-size:11.5px;">['+(p.trim()+q.trim())+']</span>' : '';
           return '<span class="chip" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:12px;font-size:12.5px;">'
             + esc(a.tool_name) + badge
-            + '<a href="javascript:;" onclick="ontologyActionUnbind(\''+esc(a.tool_name)+'\')" title="解绑" style="color:var(--mut);">×</a></span>';
+            + '<a href="javascript:;" onclick="ontologyActionUnbind(\''+escQ(a.tool_name)+'\')" title="解绑" style="color:var(--mut);">×</a></span>';
         }).join('')
       : '<span style="color:var(--mut);font-size:12.5px;">未绑定任何动作（写类工具默认不受类型约束）</span>';
     if(sel){

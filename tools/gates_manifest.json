@@ -3418,6 +3418,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "下一批 W4 工具安全与配置保持 6 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md；前端 esc 引号的 P1 另作一批）：file_tools._resolve 原用 abspath，白名单目录内软链指向 ../mbse.db 时路径看起来仍在白名单内、关键点与后缀检查全放行，实际读写数据库；改 realpath。check_write_path 的 deny_roots 默认空串而 docstring 承诺默认含系统目录，调用方不传时一个都不拒；补 DEFAULT_DENY_ROOTS（Windows/ProgramData/AppData）。methodology_profile_tools 的 doc_ids 传字符串 123 时逐字符迭代成 [1,2,3] 读错文档；阶段切片 STAGE_SLICES 用点分子键，而渲染处用精确成员判断，N2 阶段整块规约丢失却提示已裁剪；改 _hit 支持顶层.子键。register_alternatives_tools 的默认策略行每次重跑无条件 UPDATE，运营在前端改过的维度/权重被重置成出厂值；差集清理把运维手工绑定也 DELETE；改为只 INSERT OR IGNORE、跳过 created_by 非空的绑定。job_queue 的 heartbeat 有定义但零调用方，长作业默认租约 300s 而实测工程入库 13.4 分钟，作业还在跑就被第二个 worker 合法领取双跑；_run_one 加后台心跳线程（60s 一跳）并在结束时回收。判据 14 项（含 4 条变异自证），实测 14/14。"
+},
+  {
+   "script": "verify_escq_inline.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "前端 P1 存储型 XSS 中央转义门禁（2026-11-30，rest 批 13 条 critical）：01-core.js 的 esc() 只转义 &<>，而 inline handler 里 onclick=\"f('${esc(x)}')\" 的 HTML 解析器会**先解码实体再喂给 JS 解析器**，故 escA 的 &#39; 也会被解码成 ' 而闭合 JS 字面量，存储型名称/术语含引号即可注入脚本。新增中央 escQ()：& 最先、再反斜杠、再单引号、双引号转 &quot;、<>、换行；node/vm 真跑 6 组注入串（单/双引号闭合、反斜杠绕过、混合字符、换行、可执行代码）做 HTML 解码→JS 求值的往返，全部还原原文且不执行；变异自证证明裸 esc 对同一串确实闭合。静态哨兵解析全仓 on* 属性，断言单引号 JS 字面量内无裸 esc/escA（27 文件 196 处收敛，HTML 属性上下文的 esc 已精确还原避免双重转义）；49-convnav 的恒等 fallback 改属性安全转义；回归确认 09-impact 的 window.__simState 与 58-alternatives 的中央 esc 未被破坏。另经真实浏览器（agent-browser）验证 escQ 在 DOM 里注入恶意名不触发 XSS、参数完整、页面零错误并出截图。实测 12/12。"
 }
  ]
 }

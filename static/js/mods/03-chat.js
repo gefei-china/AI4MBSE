@@ -43,7 +43,7 @@ function renderRecentPages(){
   // 保留一个只读的旧值兜底映射，避免「最近访问」出现裸英文标签
   const _legacy = {branch:'知识中心', modelcfg:'模型配置'};
   el.innerHTML = '<span style="color:var(--mut);font-size:12.5px;">🕘 最近访问：</span>' +
-    rp.map(p=>`<span class="tag" style="cursor:pointer;font-size:12.5px;" onclick="go('${p}')">${esc(TITLES[p]||_legacy[p]||p)}</span>`).join(' ');
+    rp.map(p=>`<span class="tag" style="cursor:pointer;font-size:12.5px;" onclick="go('${p}')">${escQ(TITLES[p]||_legacy[p]||p)}</span>`).join(' ');
 }
 
 // ── AI 建模 ──

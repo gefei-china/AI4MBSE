@@ -95,11 +95,11 @@ async function loadThinkSuggestions(){
     box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;">
       <tr style="color:var(--mut);"><td style="padding:3px 4px;">意图</td><td>样本</td><td>思考占比</td><td>平均产出</td><td></td></tr>
       ${list.map(s => `<tr style="border-top:1px solid var(--line);">
-        <td style="padding:3px 4px;">${s.intent}</td>
+        <td style="padding:3px 4px;">${esc(s.intent)}</td>
         <td>${s.n}</td>
         <td style="color:var(--warn);font-weight:500;">${(s.ratio*100).toFixed(1)}%</td>
         <td>${Math.round(s.avg_completion)} tok</td>
-        <td><button class="btn sm" onclick='addThinkOff("${s.intent}")'>加入 off 名单</button></td>
+        <td><button class="btn sm" onclick='addThinkOff("${escQ(s.intent)}")'>加入 off 名单</button></td>
       </tr>`).join('')}
     </table>
     <div style="font-size:12px;color:var(--mut);margin-top:5px;">

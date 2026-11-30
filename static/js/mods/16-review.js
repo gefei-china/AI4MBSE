@@ -37,7 +37,7 @@ async function loadReviewQueue() {
       ${segs.map(([k,l])=>`<span class="st ${_rev.seg===k?'b':'g'}" style="cursor:pointer;font-size:12.5px;${_rev.seg===k?'':'opacity:.7;'}" onclick="revSetSeg('${k}')">${l} <b>${k==='candidate'?_rev.list.length:k==='merge'?mergeN:k==='reviewed'?_rev.reviewed.length:_rev.deprecated.length}</b></span>`).join('')}
       <span style="flex:1"></span>
       <input id="rev-search" placeholder="🔍 搜索名称…" oninput="revApplyFilter()" style="border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:13.5px;width:130px;">
-      <select id="rev-type" onchange="revApplyFilter()" style="border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13.5px;"><option value="">全部类型</option>${types.map(t=>`<option>${esc(t)}</option>`).join('')}</select>
+      <select id="rev-type" onchange="revApplyFilter()" style="border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13.5px;"><option value="">全部类型</option>${types.map(t=>`<option>${escQ(t)}</option>`).join('')}</select>
       <label style="font-size:13.5px;color:var(--mut);display:flex;align-items:center;gap:3px;">置信度 ≥ <input id="rev-conf" type="number" min="0" max="1" step="0.05" onchange="revApplyFilter()" style="border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:13.5px;width:50px;"></label>
       <button class="btn sm ghost" onclick="loadReviewQueue()">刷新</button>
     </div>`;
@@ -237,7 +237,7 @@ async function loadRelReview() {
         <td style="white-space:nowrap;"><button class="btn sm grn" onclick="relReviewOne(${r.id},'confirm')">✅ 通过</button>
         <button class="btn sm red" onclick="relReviewOne(${r.id},'reject')">🚫 驳回</button>
         ${mergeBtn}
-        <button class="btn sm ghost" onclick="relFixEdge(${r.id},'${esc(r.relation_type)}')">✏️ 修正</button>
+        <button class="btn sm ghost" onclick="relFixEdge(${r.id},'${escQ(r.relation_type)}')">✏️ 修正</button>
         <button class="btn sm ghost" onclick="relEdgeDetail(${r.id})">📋 详情</button></td></tr>`;
       }
       return `<tr><td>${triple}</td><td>${srcSt} ${tgtSt}</td><td style="font-size:12.5px;color:var(--mut);">${esc(r.source_doc||'-')}</td>

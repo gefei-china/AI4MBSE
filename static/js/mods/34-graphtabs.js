@@ -331,11 +331,11 @@ function gwtReasoningRenderResults(){
           <div id="${esc(errId)}" style="margin-top:6px;border-top:1px dashed #E5B9B9;padding-top:5px;${many?'max-height:130px;overflow-y:auto;':''}">
             ${errs.map(e=>`<div style="font-size:12px;color:#8A3B3B;line-height:1.7;display:flex;gap:6px;align-items:baseline;padding:1px 0;">
               <span style="flex:1;">• ${esc(e.text||'')}</span>
-              <a style="color:var(--blue);cursor:pointer;font-size:12px;white-space:nowrap;" onclick="gwtLocateEntity('${esc(e.ent||'')}')" title="跳到图谱定位该实体">🕸 定位</a>
+              <a style="color:var(--blue);cursor:pointer;font-size:12px;white-space:nowrap;" onclick="gwtLocateEntity('${escQ(e.ent||'')}')" title="跳到图谱定位该实体">🕸 定位</a>
             </div>`).join('')}
             ${errs.length>=50?'<div style="font-size:12px;color:var(--mut);">（仅列出前 50 条）</div>':''}
           </div>
-          ${many?`<a style="display:inline-block;margin-top:3px;color:var(--blue);cursor:pointer;font-size:12px;" onclick="(function(b,a){var open=b.style.maxHeight==='none';b.style.maxHeight=open?'130px':'none';a.textContent=open?('▼ 展开全部 '+${errs.length}+' 条'):'▲ 收起';})(document.getElementById('${esc(errId)}'),this)">▼ 展开全部 ${errs.length} 条</a>`:''}
+          ${many?`<a style="display:inline-block;margin-top:3px;color:var(--blue);cursor:pointer;font-size:12px;" onclick="(function(b,a){var open=b.style.maxHeight==='none';b.style.maxHeight=open?'130px':'none';a.textContent=open?('▼ 展开全部 '+${errs.length}+' 条'):'▲ 收起';})(document.getElementById('${escQ(errId)}'),this)">▼ 展开全部 ${errs.length} 条</a>`:''}
         `:''}
         ${!c.pass && guide.fix?`<div style="font-size:12px;color:#7A5A10;background:#FBF3DC;border-radius:5px;padding:4px 6px;margin-top:6px;line-height:1.5;">🛠 怎么处理：${esc(guide.fix)}</div>`:''}
       </div>`;}).join('')}
@@ -787,7 +787,7 @@ if(typeof showGraphDetail==='function'){
       const n = (graphState.all.nodes||[]).find(x=>x.id===id);
       const nm = n ? n.name : '';
       sticky.insertAdjacentHTML('beforeend', `<div class="gv-xlinks" style="display:flex;gap:6px;margin-top:6px;">
-        <button class="btn sm ghost" style="font-size:12.5px;padding:2px 8px;" onclick="gwtGotoReasoning('${esc(nm)}')" title="跳推理面板执行推理，过滤该实体相关推断">🧠 推理</button>
+        <button class="btn sm ghost" style="font-size:12.5px;padding:2px 8px;" onclick="gwtGotoReasoning('${escQ(nm)}')" title="跳推理面板执行推理，过滤该实体相关推断">🧠 推理</button>
         ${(graphState._infEdges||[]).length?`<button class="btn sm ghost" style="font-size:12.5px;padding:2px 8px;color:#E8912D;" onclick="gwtClearInferred()" title="清除图谱上的推断边叠加">✕ 清除叠加</button>`:''}
       </div>`);
     }

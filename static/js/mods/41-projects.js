@@ -203,16 +203,16 @@ function _zpProjectRow(p, defId, convs){
       </div>`).join('');
   return `
   <div class="gp-blk ${pid === defId ? 'cur' : ''}">
-    <div class="gp-it" onclick="switchProject('${escA(pid)}','${escA(p.name || '')}')"
+    <div class="gp-it" onclick="switchProject('${escQ(pid)}','${escQ(p.name || '')}')"
       title="切换当前工程：${escA(p.name || pid)}\n${escA(srcText)}">
-      <span class="gp-arr" onclick="event.stopPropagation();prjToggle('${escA(pid)}')"
+      <span class="gp-arr" onclick="event.stopPropagation();prjToggle('${escQ(pid)}')"
         title="${open ? '收起任务列表' : '展开任务列表'}">${open ? '▾' : '▸'}</span>
       <span class="gp-name">${esc(p.name || pid)}</span>
       <span class="gp-cnt">${tasks.length}</span>
       <span class="gp-ops" onclick="event.stopPropagation()">
-        <button title="在此项目新建任务" onclick="prjNewTask('${escA(pid)}')">＋</button>
-        <button title="编辑名称 / 数据来源" onclick="openEditProjectModal('${escA(pid)}')">✏</button>
-        <button title="移除项目" onclick="prjDeleteProject('${escA(pid)}')">🗑</button>
+        <button title="在此项目新建任务" onclick="prjNewTask('${escQ(pid)}')">＋</button>
+        <button title="编辑名称 / 数据来源" onclick="openEditProjectModal('${escQ(pid)}')">✏</button>
+        <button title="移除项目" onclick="prjDeleteProject('${escQ(pid)}')">🗑</button>
       </span>
     </div>
     ${open ? `<div class="gnav-task-body gp-tasks">${rows || '<div class="gp-empty2">该项目暂无任务 — 点行内 ＋ 新建</div>'}</div>` : ''}

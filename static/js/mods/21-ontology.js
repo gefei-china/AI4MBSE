@@ -457,7 +457,7 @@ async function renderBatchConfirm(){
     <div style="font-size:12.5px;color:var(--mut);margin-top:8px;">确认语义：<b>align</b>=挂靠合并（别名并入+属性补齐+来源挂接，不新增重复实体）；create=强制新建。确认后生成待审三元组，经「三元组审核」通过并 commit 落图，全程 lineage 可撤销。</div>
     <div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
       ${canConfirm
-        ? `<button class="btn sm grn" onclick="fusConfirmBatch('${esc(bid)}','align')">✅ 一键重新确认（${items.length} 条·默认对齐）</button>`
+        ? `<button class="btn sm grn" onclick="fusConfirmBatch('${escQ(bid)}','align')">✅ 一键重新确认（${items.length} 条·默认对齐）</button>`
         : `<span class="tag a">存在 ${high+gray} 条重复候选未消歧——请先处理「重复消歧」队列再重新确认</span>`}
       ${high+gray > 0 ? `<button class="btn sm ghost" onclick="fusNav(Array.from(document.querySelectorAll('.fus-nav-btn')).find(b=>b.dataset.fpane==='gray'),'gray')">去处理 →</button>` : ''}
       <button class="btn sm ghost" onclick="loadCommitHistory()">📜 查看 lineage / 撤销</button>
@@ -891,7 +891,7 @@ async function openOntMigrations(){
         // P1-3（2026-10-15）：flag_violations 的违例明细已随 op 存档（payload.violations），人工裁决从这里看
         const _viol = (o.payload&&o.payload.violations)||[];
         const _violBtn = (_viol.length && o.op_type==='flag_violations')
-          ? `<button class="btn sm ghost" style="font-size:12px;padding:0 6px;" onclick="ontMigViolations('${esc(o.target)}',${p.plan_id},'${o.id||''}')" title="查看存档的违例明细（人工裁决依据）">📋 明细 ${_viol.length}</button>` : '';
+          ? `<button class="btn sm ghost" style="font-size:12px;padding:0 6px;" onclick="ontMigViolations('${escQ(o.target)}',${p.plan_id},'${o.id||''}')" title="查看存档的违例明细（人工裁决依据）">📋 明细 ${_viol.length}</button>` : '';
         return `<div style="display:flex;gap:6px;align-items:baseline;padding:4px 2px;border-bottom:1px dashed var(--line);font-size:12.5px;flex-wrap:wrap;">
           <span class="st ${st[0]}" style="font-size:11.5px;padding:0 5px;">${st[1]}</span>
           <b style="min-width:70px;">${_migOpLbl[o.op_type]||esc(o.op_type)}</b>
@@ -1629,7 +1629,7 @@ function renderOntTree(){
     box.innerHTML = attrs.length ? attrs.map(a=>{
       const sel=ontSelected && ontSelected.kind==='type' && ontSelected.name===a.name;
       const xsd=(a.constraints&&a.constraints.xsd_type)||'';
-      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(a.name)}" title="${esc(a.description||'')}"><span style="color:var(--mut);">◆</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</span><span style="color:var(--mut);font-size:12px;">${esc(xsd)}</span><span class="ont-del" title="删除该数据属性类型" onclick="event.stopPropagation();deleteOntType(${a.id})">✕</span></div>`;
+      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(a.name)}" title="${esc(a.description||'')}"><span style="color:var(--mut);">◆</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escQ(a.name)}</span><span style="color:var(--mut);font-size:12px;">${escQ(xsd)}</span><span class="ont-del" title="删除该数据属性类型" onclick="event.stopPropagation();deleteOntType(${a.id})">✕</span></div>`;
     }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无数据属性类型</div>';
     return;
   }
@@ -1639,7 +1639,7 @@ function renderOntTree(){
       const av=(r.constraints&&r.constraints.allowed_values)||{};
       const g=Array.isArray(av.tgt)?av.tgt.join('/'):(av.tgt||'—');
       const sel=ontSelected && ontSelected.kind==='type' && ontSelected.name===r.name;
-      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(r.name)}" title="${esc(r.name)}"><span style="color:var(--mut);">◇</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.name)}</span><span class="ont-del" title="删除该对象属性类型" onclick="event.stopPropagation();deleteOntType(${r.id})">✕</span></div>`;
+      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(r.name)}" title="${esc(r.name)}"><span style="color:var(--mut);">◇</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escQ(r.name)}</span><span class="ont-del" title="删除该对象属性类型" onclick="event.stopPropagation();deleteOntType(${r.id})">✕</span></div>`;
     }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无关系类型</div>';
     return;
   }
@@ -1655,7 +1655,7 @@ function renderOntTree(){
       else if(fsetT.ancestors.includes(t.name)) tag = ' <span style="color:var(--mut);font-size:11.5px;">↑祖先</span>';
       else tag = ' <span style="color:#A08B3C;font-size:11.5px;">·关联</span>';
     }
-    return `<div class="ont-tnd${sel?' on':''}${dim?' ont-dimmed':''}" style="padding-left:${depth*16+8}px" onclick="${clk(t.name)}" title="${esc(t.description||'')}${dim?'（非聚焦节点，点击可切换聚焦）':''}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth?'<span style="color:var(--mut);">⤷ </span>':''}${esc(t.name)}${tag}</span><span class="ont-tadd" title="新增子类（挂到「${esc(t.name)}」下）" onclick="event.stopPropagation();ontQuickCreate('entity','${ontJs(t.name)}')">＋</span><span class="ont-del" title="删除该类（子类挂靠父类型，实例不再受约束）" onclick="event.stopPropagation();deleteOntType(${t.id})">✕</span></div>`;
+    return `<div class="ont-tnd${sel?' on':''}${dim?' ont-dimmed':''}" style="padding-left:${depth*16+8}px" onclick="${clk(t.name)}" title="${esc(t.description||'')}${dim?'（非聚焦节点，点击可切换聚焦）':''}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth?'<span style="color:var(--mut);">⤷ </span>':''}${escQ(t.name)}${tag}</span><span class="ont-tadd" title="新增子类（挂到「${esc(t.name)}」下）" onclick="event.stopPropagation();ontQuickCreate('entity','${ontJs(t.name)}')">＋</span><span class="ont-del" title="删除该类（子类挂靠父类型，实例不再受约束）" onclick="event.stopPropagation();deleteOntType(${t.id})">✕</span></div>`;
   }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无类</div>';
 }
 // 写回：PUT 类型（constraints/parent 可变，其余保留原值）
@@ -1925,7 +1925,7 @@ function renderOntDesc(){
   if(t.type_kind==='attribute'){ box.innerHTML=renderOntDescAttr(t,cons); return; }
   // 2026-09-08 编辑整合：头部=名称行内编辑 + 类型 badge + 生命周期 badge；「✏️ 编辑」仅滑窗降级模式渲染
   let h=`<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-    <span style="font-size:20.5px;font-weight:600;cursor:text;border-bottom:1px dashed transparent;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${esc(t.name)}</span>
+    <span style="font-size:20.5px;font-weight:600;cursor:text;border-bottom:1px dashed transparent;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${escQ(t.name)}</span>
     <span class="ont-mono" style="font-size:12.5px;color:var(--mut);">${isRel?'owl:ObjectProperty':'owl:Class'}</span>
     ${ontStatusBadge(t)}
     <span style="flex:1"></span><span id="ont-flash" style="display:none;font-size:12.5px;color:var(--grn);">已写回</span>
@@ -1933,7 +1933,7 @@ function renderOntDesc(){
   // 四轮调整：中栏右上角「🗑 删除」已移除——删除统一走左栏树节点悬停 ✕ / 图谱右栏详情
   h+=`<div style="display:flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;color:var(--mut);">
     <span style="background:var(--blue-l);border:1px solid var(--line);padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;color:var(--blue-d);">IRI</span>
-    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${esc(t.iri||'—')}</span>
+    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${escQ(t.iri||'—')}</span>
     <button class="btn sm ghost" style="padding:0 6px;font-size:12.5px;" onclick="editEntityIri(${t.id})" title="修改 IRI">🔗</button>
   </div>`;
   if(isRel){
@@ -2019,7 +2019,7 @@ function renderOntSide(){
   if(!isRel){
     h+=`<div style="font-size:12.5px;color:var(--mut);letter-spacing:.4px;">实例 <span style="letter-spacing:0;">Instances</span></div>
       <div style="margin-top:6px;"><span class="ont-chip"><b>${b.total||0} 个</b></span>
-      <button class="btn sm ghost" style="margin-left:6px;padding:1px 8px;font-size:12.5px;" onclick="try{go('kb','kb-d')}catch(e){}" title="按当前工作分支加载实例子集（本体为全局 Schema，不随分支隔离）">在图谱工作区查看（${esc(getCurrentBranch())}）→</button></div>
+      <button class="btn sm ghost" style="margin-left:6px;padding:1px 8px;font-size:12.5px;" onclick="try{go('kb','kb-d')}catch(e){}" title="按当前工作分支加载实例子集（本体为全局 Schema，不随分支隔离）">在图谱工作区查看（${escQ(getCurrentBranch())}）→</button></div>
       <div style="font-size:12px;color:var(--mut);margin-top:4px;">已评 ${b.reviewed||0} · 待审 ${b.candidate||0} · 全分支合计</div>`;
   }
   h+=`<div style="font-size:12.5px;color:var(--mut);letter-spacing:.4px;margin-top:14px;">注释 <span style="letter-spacing:0;">Annotations</span></div>
@@ -2082,7 +2082,7 @@ async function loadOntAliases(t){
     if(box.dataset.t!==t.name) return;
     const items=r.items||[];
     box.innerHTML = items.length
-      ? items.map(a=>`<span class="ont-chip" title="${esc(a.kind)} · ${esc(a.user_term)} → ${esc(a.canonical_term)}"><b>${esc(a.user_term)}</b><span class="k">${esc(a.kind)}</span><span class="ont-x" onclick="ontAliasDel(${a.id},'${ontJs(a.user_term)}')" title="删除词条">×</span></span>`).join(' ')
+      ? items.map(a=>`<span class="ont-chip" title="${esc(a.kind)} · ${esc(a.user_term)} → ${esc(a.canonical_term)}"><b>${escQ(a.user_term)}</b><span class="k">${escQ(a.kind)}</span><span class="ont-x" onclick="ontAliasDel(${a.id},'${ontJs(a.user_term)}')" title="删除词条">×</span></span>`).join(' ')
       : '<span style="font-size:12.5px;color:var(--amb);">⚠ 零别名——抽取归一盲区，建议添加常用称呼</span>';
   }catch(e){ box.innerHTML='<span style="font-size:12.5px;color:var(--mut);">别名加载失败</span>'; }
 }
@@ -2192,7 +2192,7 @@ function renderOntDescAttr(t, cons){
   const xsd=cons.xsd_type||'';
   // 2026-09-08 编辑整合：头部=名称行内 + 生命周期 badge；「✏️ 编辑」仅滑窗降级模式渲染
   let h=`<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-    <span style="font-size:20.5px;font-weight:600;cursor:text;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${esc(t.name)}</span>
+    <span style="font-size:20.5px;font-weight:600;cursor:text;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${escQ(t.name)}</span>
     <span class="ont-mono" style="font-size:12.5px;color:var(--mut);">owl:DatatypeProperty</span>
     ${ontStatusBadge(t)}
     <span style="flex:1"></span><span id="ont-flash" style="display:none;font-size:12.5px;color:var(--grn);">已写回</span>
@@ -2200,7 +2200,7 @@ function renderOntDescAttr(t, cons){
   // 六轮调整：🗑 删除按钮移除——与类/对象属性统一，删除走左栏树节点悬停 ✕
   h+=`<div style="display:flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;color:var(--mut);">
     <span style="background:var(--blue-l);border:1px solid var(--line);padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;color:var(--blue-d);">IRI</span>
-    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${esc(t.iri||'—')}</span>
+    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${escQ(t.iri||'—')}</span>
     <button class="btn sm ghost" style="padding:0 6px;font-size:12.5px;" onclick="editEntityIri(${t.id})" title="修改 IRI">🔗</button>
   </div>`;
   // 六轮调整：段落顺序与对象属性统一为 WebProtégé 属性描述序：Equivalent To → SubProperty Of → Domain → Range → Characteristics → Disjoint With
@@ -2241,7 +2241,7 @@ function ontChangeSummary(log) {
 const ONT_ATTR_ESC = s => esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 function ontUsageChips(list){
   if(!list || !list.length) return '<span style="color:var(--mut);">无</span>';
-  return list.map(r=>'<span class="tag ont-usage-jump" style="margin:1px 2px;cursor:pointer;" data-nm="'+ONT_ATTR_ESC(r.name)+'" onclick="selectOntType(this.dataset.nm)">'+esc(r.name)+'</span>').join('');
+  return list.map(r=>'<span class="tag ont-usage-jump" style="margin:1px 2px;cursor:pointer;" data-nm="'+ONT_ATTR_ESC(r.name)+'" onclick="selectOntType(this.dataset.nm)">'+escQ(r.name)+'</span>').join('');
 }
 function ontUsageHtml(u){
   return [

@@ -844,12 +844,12 @@ function panelImpact(cd, gid) {
   window._lastImpactGid = graphKey;
   const epOf = id => ((cd.element_profile||{})[String(id)]||{}).profile;
   const profTag = p => p==='multiplier'?' <span class="tag" style="color:var(--red);">放大器</span>':(p==='absorber'?' <span class="tag">吸收</span>':(p==='carrier'?' <span class="tag">传递</span>':''));
-  const listRow = n=>`<tr style="cursor:pointer;" onclick="impactFocusNode('${graphKey}','${String(n.id).replace(/'/g,'')}','${esc(n.name).replace(/'/g,'')}')">
+  const listRow = n=>`<tr style="cursor:pointer;" onclick="impactFocusNode('${graphKey}','${String(n.id).replace(/'/g,'')}','${escQ(n.name)}')">
       <td>${esc(n.name)} <span class="tag">${esc(n.type)}</span>${profTag(epOf(n.id))}</td>
       <td style="text-align:center;color:#fff;background:${heatBg(n.score||0)};font-weight:700;">${n.score!==undefined?n.score:'-'}</td>
       <td style="text-align:center;">${n.depth}</td>
       <td style="text-align:center;">${n.impact==='direct'?'<span class="st r">直接</span>':'<span class="st a">间接</span>'}</td>
-      <td style="text-align:center;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" onclick="event.stopPropagation();impactFocusNode('${graphKey}','${String(n.id).replace(/'/g,'')}','${esc(n.name).replace(/'/g,'')}')">🎯</button></td></tr>`;
+      <td style="text-align:center;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" onclick="event.stopPropagation();impactFocusNode('${graphKey}','${String(n.id).replace(/'/g,'')}','${escQ(n.name)}')">🎯</button></td></tr>`;
   const listGrp = (lvl, label) => {
     const rows = affected.filter(n=>n.level===lvl).sort((a,b)=>-(a.score||0)+(b.score||0)).map(listRow).join('');
     return rows ? `<tr><td colspan="5" style="background:#f2f5f9;font-size:12.5px;font-weight:700;">${label}（${rows?affected.filter(n=>n.level===lvl).length:0}）</td></tr>${rows}` : '';
@@ -864,7 +864,7 @@ function panelImpact(cd, gid) {
       <td>${esc(it.name)} <span class="tag">${esc(it.type)}</span></td>
       <td style="font-size:12.5px;">${esc(it.reason)}${it.via?`（经由 ${esc(it.via)}）`:''}</td>
       <td style="text-align:center;color:#fff;background:${heatBg(it.score||0)};font-weight:700;">${it.score!==undefined&&it.score!==null?it.score:'-'}</td>
-      <td style="text-align:center;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" title="在网络图中定位该验证活动" onclick="impactFocusNode('${graphKey}','${String(it.id).replace(/'/g,'')}','${esc(it.name).replace(/'/g,'')}')">🎯</button></td></tr>`).join('');
+      <td style="text-align:center;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" title="在网络图中定位该验证活动" onclick="impactFocusNode('${graphKey}','${String(it.id).replace(/'/g,'')}','${escQ(it.name)}')">🎯</button></td></tr>`).join('');
   const ef = cd.effort_estimate||[];
   const effortRows = ef.map(r=>`<tr>
       <td>${esc(r.label)}</td>
@@ -1243,7 +1243,7 @@ async function oeConsistency(withInstances){
         <span style="flex:none;font-size:12px;font-weight:700;padding:2px 8px;border-radius:9px;background:${tn.fg};color:#fff;margin-top:1px;">${esc(sevLabel(x.severity))}</span>
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <b style="font-size:13.5px;cursor:pointer;color:var(--blue-d);" onclick="_locateOntType('${ontJs(x.name)}')" title="点击定位到该类型">${esc(kindIcon)} ${esc(x.name)}</b>
+            <b style="font-size:13.5px;cursor:pointer;color:var(--blue-d);" onclick="_locateOntType('${ontJs(x.name)}')" title="点击定位到该类型">${escQ(kindIcon)} ${escQ(x.name)}</b>
             <span class="tag" style="font-size:12px;">${esc(x.label||x.code||x.type||'问题')}</span>
           </div>
           <div style="font-size:12.5px;color:var(--txt,#222);margin-top:3px;">${esc(x.message)}</div>
@@ -1316,7 +1316,7 @@ function renderRefBar(){
   const bar = document.getElementById('ref-bar'); if(!bar) return;
   if(!chatRefs.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   bar.style.display='flex';
-  bar.innerHTML = chatRefs.map((r,i)=>'<span class="attach-chip"><span style="flex:none;">📄</span><span class="an" title="'+esc(r.text.slice(0,120))+'">'+esc(r.label)+'</span><span class="rm" onclick="removeChatRef('+i+')" title="移除引用">✕</span></span>').join('');
+  bar.innerHTML = chatRefs.map((r,i)=>'<span class="attach-chip"><span style="flex:none;">📄</span><span class="an" title="'+esc(r.text.slice(0,120))+'">'+escQ(r.label)+'</span><span class="rm" onclick="removeChatRef('+i+')" title="移除引用">✕</span></span>').join('');
 }
 function removeChatRef(i){ chatRefs.splice(i,1); renderRefBar(); }
 function pvFloatBarEnsure(){

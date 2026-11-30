@@ -219,7 +219,7 @@ function v2gRenderFilters() {
     el.innerHTML = '<span style="font-size:12.5px;color:var(--mut);flex:none;align-self:center;">类型：</span>' +
       entries.map(([t,n])=>{
         const on = _v2g.types.includes(t);
-        return `<span class="tag" style="cursor:pointer;font-size:12.5px;${on?'background:var(--blue-l);color:var(--blue-d);border-color:var(--blue);':''}" onclick="v2gToggleType('${esc(t)}')">${esc(t)} <small style="opacity:.7;">${n}</small></span>`;
+        return `<span class="tag" style="cursor:pointer;font-size:12.5px;${on?'background:var(--blue-l);color:var(--blue-d);border-color:var(--blue);':''}" onclick="v2gToggleType('${escQ(t)}')">${escQ(t)} <small style="opacity:.7;">${n}</small></span>`;
       }).join('') || '<span style="font-size:12.5px;color:var(--mut);">无类型</span>';
   }
 }
@@ -322,12 +322,12 @@ function v2gRenderTable() {
     const conf = (c.confidence!=null && c.confidence!=='') ? parseFloat(c.confidence||0).toFixed(2) : '-';
     const confTag = `<span style="font-size:12.5px;${parseFloat(conf)>=0.85?'color:var(--grn);':parseFloat(conf)>=0.7?'color:var(--blue-d);':'color:var(--amb);'}">${conf}</span>`;
     const src = c.source_doc
-      ? `<span style="cursor:pointer;color:var(--blue-d);font-size:12.5px;" onclick="v2gViewSource(${c.id})" title="查看来源片段">📄 ${esc((c.source_doc||'').slice(0,14))}</span>`
+      ? `<span style="cursor:pointer;color:var(--blue-d);font-size:12.5px;" onclick="v2gViewSource(${c.id})" title="查看来源片段">📄 ${escQ((c.source_doc||'').slice(0,14))}</span>`
       : '<span style="font-size:12.5px;color:var(--mut);">手动</span>';
     const errHint = c.errors ? `<div style="font-size:12px;color:var(--red);">${esc(c.errors)}</div>` : '';
     // P0-2：候选行内联证据（命中原文片段 + 来源类别），点击可打开完整来源面板
     const mention = c.chunk_content
-      ? `<div onclick="event.stopPropagation();v2gViewSource(${c.id})" title="点击查看完整来源片段" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mut);background:#f8fafc;border:1px solid var(--line);border-radius:5px;padding:2px 6px;margin-top:3px;cursor:pointer;">${esc(c.chunk_content)}</div>`
+      ? `<div onclick="event.stopPropagation();v2gViewSource(${c.id})" title="点击查看完整来源片段" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mut);background:#f8fafc;border:1px solid var(--line);border-radius:5px;padding:2px 6px;margin-top:3px;cursor:pointer;">${escQ(c.chunk_content)}</div>`
       : '';
     const srcType = /^(SYSM|ai_)/i.test(String(c.batch_id||'')) ? 'AI建模' : (/(reflow|conv|impact|review)-/i.test(String(c.batch_id||'')) ? '智能回流' : '抽取');
     const ops = c.status==='pending'

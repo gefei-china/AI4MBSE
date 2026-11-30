@@ -186,7 +186,7 @@ async function loadSkillCombined(){
         return `<div class="panel"><div class="ph">${esc(_skDispName(it))} <span class="st b">Skill</span></div>
         <div class="pb">
           <div style="font-size:12.5px;color:var(--mut);min-height:34px;max-height:60px;overflow:hidden;" title="${dispDescr(it)}">${dispDescr(it)}</div>${cardMeta(it)}
-          <div style="margin-top:8px;"><button class="btn sm" onclick="marketInstall('skill','${esc(String(it.name).replace(/'/g,"\\'"))}',this)">＋ 添加</button></div>
+          <div style="margin-top:8px;"><button class="btn sm" onclick="marketInstall('skill','${escQ(String(it.name).replace(/'/g,"\\'"))}',this)">＋ 添加</button></div>
         </div></div>`;
       }
       if(it.view==='builtin'){
@@ -217,11 +217,11 @@ async function loadSkillCombined(){
       let share = '';
       if(it.view==='personal' && it.plugin_id){
         if(it.share_status==='submitted')
-          share = `<span class="st amb">申请上架中</span><button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="cancelSharePlugin('${_sk}','${esc(it.plugin_id)}')">↩ 撤回申请</button>`;
+          share = `<span class="st amb">申请上架中</span><button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="cancelSharePlugin('${_sk}','${escQ(it.plugin_id)}')">↩ 撤回申请</button>`;
         else if(it.share_status==='rejected')
-          share = `<span class="st r">已驳回</span><button class="btn sm ghost" onclick="sharePlugin('${_sk}','${esc(it.plugin_id)}')">↻ 重新申请</button>`;
+          share = `<span class="st r">已驳回</span><button class="btn sm ghost" onclick="sharePlugin('${_sk}','${escQ(it.plugin_id)}')">↻ 重新申请</button>`;
         else if(it.scope !== 'public')
-          share = `<button class="btn sm ghost" onclick="sharePlugin('${_sk}','${esc(it.plugin_id)}')">⬆ 分享到市场</button>`;
+          share = `<button class="btn sm ghost" onclick="sharePlugin('${_sk}','${escQ(it.plugin_id)}')">⬆ 分享到市场</button>`;
       }
       // ★ 2026-11-20 修：这里原来调 editMCP / toggleMCPStatus / deleteMCP —— **全是 MCP 函数**，
       //   会打到 `/api/studio/mcp-servers/{id}`，而传进去的是 `plugins.id`。
@@ -322,7 +322,7 @@ async function loadMCPCombined(){
         return `<div class="panel"><div class="ph"> ${esc(_skDispName(it))} <span class="st" style="background:#e8f5e9;color:#2e7d32;">来自市场</span></div>
         <div class="pb">
           <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;" title="${dispDescr(it)}">${dispDescr(it)}</div>${cardMeta(it)}
-          <div style="margin-top:8px;"><button class="btn sm" onclick="marketInstall('mcp','${esc(String(it.name).replace(/'/g,"\\'"))}',this)">＋ 添加</button></div>
+          <div style="margin-top:8px;"><button class="btn sm" onclick="marketInstall('mcp','${escQ(String(it.name).replace(/'/g,"\\'"))}',this)">＋ 添加</button></div>
         </div></div>`;
       }
       if(it.view==='builtin'){
@@ -364,11 +364,11 @@ async function loadMCPCombined(){
       let share = '';
       if(it.view==='personal' && it.plugin_id){
         if(it.share_status==='submitted')
-          share = `<span class="st amb">申请上架中</span><button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="cancelSharePlugin('${_sk}','${esc(it.plugin_id)}')">↩ 撤回申请</button>`;
+          share = `<span class="st amb">申请上架中</span><button class="btn sm ghost" title="撤回后仅自己可见，能力照常可用" onclick="cancelSharePlugin('${_sk}','${escQ(it.plugin_id)}')">↩ 撤回申请</button>`;
         else if(it.share_status==='rejected')
-          share = `<span class="st r">已驳回</span><button class="btn sm ghost" onclick="sharePlugin('${_sk}','${esc(it.plugin_id)}')">↻ 重新申请</button>`;
+          share = `<span class="st r">已驳回</span><button class="btn sm ghost" onclick="sharePlugin('${_sk}','${escQ(it.plugin_id)}')">↻ 重新申请</button>`;
         else if(it.scope !== 'public')
-          share = `<button class="btn sm ghost" onclick="sharePlugin('${_sk}','${esc(it.plugin_id)}')">⬆ 分享到市场</button>`;
+          share = `<button class="btn sm ghost" onclick="sharePlugin('${_sk}','${escQ(it.plugin_id)}')">⬆ 分享到市场</button>`;
       }
       // ★ B5-3：内置项**不给删除按钮**（后端也会拒），避免"按钮在那儿点了必失败"
       let ops = _srvOps || `<button class="btn sm ghost" onclick="testMCP(${it.id})">🔌 测试</button>
@@ -741,8 +741,8 @@ async function loadShareManage(){
             <td>${esc(it.version||'-')}</td>
             <td>${esc((it.created_at||'').slice(0,19))}</td>
             <td style="white-space:nowrap;">
-              <button class="btn sm ok" onclick="shareReview('${esc(it.kind)}','${esc(it.plugin_id||it.id)}','approve')">✅ 通过</button>
-              <button class="btn sm red" onclick="shareReview('${esc(it.kind)}','${esc(it.plugin_id||it.id)}','reject')">❌ 驳回</button>
+              <button class="btn sm ok" onclick="shareReview('${escQ(it.kind)}','${escQ(it.plugin_id||it.id)}','approve')">✅ 通过</button>
+              <button class="btn sm red" onclick="shareReview('${escQ(it.kind)}','${escQ(it.plugin_id||it.id)}','reject')">❌ 驳回</button>
             </td>
           </tr>`).join('') + `</table>`
         : '<div style="padding:16px;color:var(--mut);font-size:13.5px;">暂无待审核的分享申请</div>';
@@ -757,7 +757,7 @@ async function loadShareManage(){
             <td>${esc(it.version||'-')}</td>
             <td style="white-space:nowrap;">
               <button class="btn sm ghost" title="编辑" onclick="marketEditPrivateItem('${it.kind}',${it.id})">✏️</button>
-              <button class="btn sm red" title="删除" onclick="deleteMarketItem('${it.kind}',${it.id},'${esc(String(it.name).replace(/'/g,"\\'"))}')">🗑</button>
+              <button class="btn sm red" title="删除" onclick="deleteMarketItem('${it.kind}',${it.id},'${escQ(String(it.name).replace(/'/g,"\\'"))}')">🗑</button>
             </td>
           </tr>`).join('') + `</table>`
         : '<div style="padding:16px;color:var(--mut);font-size:13.5px;">暂无驳回记录</div>';
@@ -926,9 +926,9 @@ function renderUnifiedPending(items){
         <td>${esc(it.author_name||'-')}</td>
         <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.description||'')}">${esc(it.description||'-')}</td>
         <td style="white-space:nowrap;">
-          <button class="btn sm" onclick="unifiedReview('${esc(it.plugin_id)}','approve')">✅ 通过</button>
-          <button class="btn sm ghost amb" onclick="unifiedReview('${esc(it.plugin_id)}','reject')">⛔ 驳回</button>
-          <button class="btn sm ghost" title="分配可见范围" onclick="unifiedGrant('${esc(it.plugin_id)}','${esc(it.name)}')">🎯 范围</button>
+          <button class="btn sm" onclick="unifiedReview('${escQ(it.plugin_id)}','approve')">✅ 通过</button>
+          <button class="btn sm ghost amb" onclick="unifiedReview('${escQ(it.plugin_id)}','reject')">⛔ 驳回</button>
+          <button class="btn sm ghost" title="分配可见范围" onclick="unifiedGrant('${escQ(it.plugin_id)}','${escQ(it.name)}')">🎯 范围</button>
         </td>
       </tr>`;
     }).join('') + `</table>`;

@@ -355,7 +355,7 @@ function renderPermMatrix(){
   for(const dom of UR_PERM_DOMAINS){
     const checked=perms[dom.key]||[];
     html+=`<tr><td style="white-space:nowrap;"><b>${esc(dom.label)}</b><br><small style="color:var(--mut);">${esc(dom.key)}</small></td>
-      <td>${dom.ops.map(o=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-size:13.5px;${readonly?'color:var(--mut);':''}"><input type="checkbox" data-dom="${esc(dom.key)}" data-op="${esc(o.key)}" ${checked.includes(o.key)?'checked':''} ${readonly?'disabled':''} onchange="onPermChange()"> ${esc(o.label)}</label>`).join('')}</td></tr>`;
+      <td>${dom.ops.map(o=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-size:13.5px;${readonly?'color:var(--mut);':''}"><input type="checkbox" data-dom="${esc(dom.key)}" data-op="${esc(o.key)}" ${checked.includes(o.key)?'checked':''} ${readonly?'disabled':''} onchange="onPermChange()"> ${escQ(o.label)}</label>`).join('')}</td></tr>`;
   }
   html+='</table>';
   el.innerHTML=html;
@@ -385,13 +385,13 @@ async function permDomMgrLoad(){
     const ops = (d.ops||[]).map(o=>
       `<span style="display:inline-flex;align-items:center;gap:3px;background:var(--bg2,#f5f5f5);border:1px solid var(--line);border-radius:12px;padding:1px 8px;margin:2px;font-size:12.5px;">
          ${esc(o.label)}<small style="color:var(--mut);">(${esc(o.key)})</small>
-         ${o.builtin?'':`<a style="color:var(--red);cursor:pointer;" title="删除操作项" onclick="permOpDel('${esc(d.key)}','${esc(o.key)}')">✕</a>`}
+         ${o.builtin?'':`<a style="color:var(--red);cursor:pointer;" title="删除操作项" onclick="permOpDel('${escQ(d.key)}','${escQ(o.key)}')">✕</a>`}
        </span>`).join('');
-    const addOp = `<span style="display:inline-flex;gap:3px;margin:2px;"><input id="pop-${esc(d.key)}" placeholder="操作key" style="width:86px;border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:12.5px;"><input id="popl-${esc(d.key)}" placeholder="显示名" style="width:64px;border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:12.5px;"><button class="btn sm ghost" style="padding:1px 8px;" onclick="permOpAdd('${esc(d.key)}')">＋</button></span>`;
+    const addOp = `<span style="display:inline-flex;gap:3px;margin:2px;"><input id="pop-${escQ(d.key)}" placeholder="操作key" style="width:86px;border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:12.5px;"><input id="popl-${escQ(d.key)}" placeholder="显示名" style="width:64px;border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:12.5px;"><button class="btn sm ghost" style="padding:1px 8px;" onclick="permOpAdd('${escQ(d.key)}')">＋</button></span>`;
     return `<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px;">
       <div style="display:flex;align-items:center;gap:6px;">
         <b>${esc(d.label)}</b><small style="color:var(--mut);">${esc(d.key)}</small>
-        ${d.builtin?'<span class="st b">🛡 内置</span>':`<button class="btn sm red" onclick="permDomDel('${esc(d.key)}')">🗑 删域</button>`}
+        ${d.builtin?'<span class="st b">🛡 内置</span>':`<button class="btn sm red" onclick="permDomDel('${escQ(d.key)}')">🗑 删域</button>`}
       </div>
       <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:2px;align-items:center;">${ops}${addOp}</div>
     </div>`;

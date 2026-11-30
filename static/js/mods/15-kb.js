@@ -117,7 +117,7 @@ function renderKBRedlines(d) {
     //    浅色 → 面板内"裸文本"会变成白底浅字（实测对比度仅 1.22:1，不可读）。
     //    故面板内文本必须显式使用**不随主题翻转的 token**（--mut / --blue-d），
     //    不得依赖继承 —— 与本仓既有面板（.tag=--mut / .asset .n=--blue-d / .l=--mut）同口径。
-    return `<div class="todo-item" style="color:var(--mut);" ${can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${esc(String(m.drill.value||''))}')"` : ''} title="${ttl}">
+    return `<div class="todo-item" style="color:var(--mut);" ${can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${escQ(String(m.drill.value||''))}')"` : ''} title="${ttl}">
       <span><span class="st ${kbStatusSt(m.status)}">${word}</span><b style="color:var(--blue-d);">${esc(m.name)}</b>${kbInfo(m)}
         <span class="tag">目标 ${esc(m.target || '')}</span>${kbScopeTag(m.scope)}</span>
       <span style="flex:1"></span>
@@ -143,7 +143,7 @@ function renderKBGov(d) {
     const val = (m.value === null || m.value === undefined) ? '—' : m.value;
     const can = m.drill && m.drill.page;
     const ttl = esc([m.threshold || '', m.detail || ''].filter(Boolean).join(' ｜ '));
-    const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${esc(String(m.drill.value||''))}')"` : '';
+    const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${escQ(String(m.drill.value||''))}')"` : '';
     return `<div class="asset" data-mkey="${esc(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${ttl}">
       <div class="l" style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}</span>${kbInfo(m)}
@@ -358,9 +358,9 @@ async function loadKBOverview() {
         <div style="font-size:12.5px;color:var(--mut);margin-bottom:4px;">${title} <span class="st w">${tot} 条</span></div>
         ${items.length ? items.map(itemFn).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:5px 0;">暂无待评审</div>'}
       </div>`;
-    const v2gItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${esc(c.name)}</b><span class="tag">${esc(c.entity_type || '候选')}</span></div>`;
-    const entItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${esc(c.name)}</b><span class="tag">${esc(c.entity_type)}</span></div>`;
-    const relItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往数据整理处理"><b>${esc(c.source_name)} → ${esc(c.relation_type)} → ${esc(c.target_name)}</b><span class="tag">关系</span></div>`;
+    const v2gItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${escQ(c.name)}</b><span class="tag">${escQ(c.entity_type || '候选')}</span></div>`;
+    const entItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${escQ(c.name)}</b><span class="tag">${escQ(c.entity_type)}</span></div>`;
+    const relItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往数据整理处理"><b>${escQ(c.source_name)} → ${escQ(c.relation_type)} → ${escQ(c.target_name)}</b><span class="tag">关系</span></div>`;
     const queueHtml = allZero
       ? `<div style="${SEC}">待评审队列</div>
          <div style="font-size:13.5px;color:var(--grn);">✅ 三类待评审队列均为 0（v2g 候选 / 实体候选 / 关系候选），无需处理。</div>`
@@ -418,7 +418,7 @@ async function loadCoverage() {
       <div style="margin-top:4px;line-height:1.9;">${empties.length ? empties.map(t=>`<span class="tag" style="border-color:var(--amb);color:var(--amb);" title="无已评审实例">${esc(t.name)}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--grn);">✅ 全部 SysML 元素类型均有已评审实例</span>'}</div>`;
     const topics = (r.fallback_topics||[]).slice(0,10);
     const topicHtml = `<div style="margin-top:10px;font-size:12.5px;color:var(--mut);">建议抽取主题（检索 fallback 高频词，点击直达 v2g 手动抽取）：</div>
-      <div style="margin-top:4px;line-height:1.9;">${topics.length ? topics.map(t=>`<span class="tag" style="border-color:var(--blue);color:var(--blue-d);cursor:pointer;" title="点击用该主题触发抽取" onclick="coverageExtractTopic('${esc(t.word).replace(/'/g,"\\'")}')">${esc(t.word)} ${t.count}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--mut);">暂无 fallback 检索记录</span>'}</div>`;
+      <div style="margin-top:4px;line-height:1.9;">${topics.length ? topics.map(t=>`<span class="tag" style="border-color:var(--blue);color:var(--blue-d);cursor:pointer;" title="点击用该主题触发抽取" onclick="coverageExtractTopic('${escQ(t.word).replace(/'/g,"\\'")}')">${escQ(t.word)} ${t.count}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--mut);">暂无 fallback 检索记录</span>'}</div>`;
     el.innerHTML = covBar2 + chunkHtml + emptyHtml + topicHtml;
   } catch(e) { el.innerHTML = `<div style="color:var(--red);font-size:13.5px;">完整度加载失败：${e.message}</div>`; }
 }
@@ -722,7 +722,7 @@ async function loadKBEntities() {
       <td><span class="st ${e.status==='reviewed'?'ok':e.status==='candidate'?'w':'g'}">${e.status}</span></td>
       <td>${e.branch}</td><td>${e.source_type||'-'}</td>
       <td><button class="btn sm ghost" onclick="viewEntity('${e.id}')">查看</button>
-          <button class="btn sm ghost" onclick="kbSetEntityCategory('${e.id}', '${esc(e.knowledge_category||'')}')" title="知识类别">🏷</button></td>
+          <button class="btn sm ghost" onclick="kbSetEntityCategory('${e.id}', '${escQ(e.knowledge_category||'')}')" title="知识类别">🏷</button></td>
     </tr>`).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--mut);padding:16px;">无匹配实体</td></tr>');
   renderPagerBar({
     el: document.getElementById('kb-ent-pager'), total, page: _kbEnt.page, size: _kbEnt.size,
@@ -775,7 +775,7 @@ async function viewEntity(id) {
     <div class="kv"><span>状态</span><b><span class="st ${e.status==='reviewed'?'ok':'w'}">${e.status}</span></b></div>
     <div class="kv"><span>分支</span><b>${e.branch}</b></div>
     <div class="kv"><span>知识类别</span><b>${kbCatLabel(e.knowledge_category)}
-      <button class="btn sm ghost" style="margin-left:6px;" onclick="kbSetEntityCategory('${e.id}', '${esc(e.knowledge_category||'')}')">🏷 打标</button></b></div>
+      <button class="btn sm ghost" style="margin-left:6px;" onclick="kbSetEntityCategory('${e.id}', '${escQ(e.knowledge_category||'')}')">🏷 打标</button></b></div>
     <div class="kv"><span>发布时间</span><b>${e.published_at?`<span class="st ok">已发布 ${e.published_at}</span>`:'<span style="color:var(--mut);">未发布（未进入 release 基线）</span>'}</b></div>
     <div class="kv"><span>来源</span><b>${e.source_doc||e.source_type||'-'}</b></div>
     <h4 style="margin:12px 0 6px;">属性</h4>
@@ -1005,7 +1005,7 @@ function kbRenderNorthstar(d){
   const hsWord = (hs===null||hs===undefined) ? '—' : (hs>=80?'良好':(hs>=60?'关注':'告警'));
   const cards = (ns.keys||[]).map(k=>(d.metrics||{})[k]).filter(Boolean).map(m=>{
     const can = m.drill && m.drill.page;
-    const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${esc(String(m.drill.value||''))}')"` : '';
+    const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${escQ(String(m.drill.value||''))}')"` : '';
     return `<div class="asset" data-mkey="${esc(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${esc(m.threshold||'')}">
       <div class="l" style="display:flex;justify-content:space-between;gap:6px;"><span>${esc(m.name)}${kbInfo(m)}</span><span class="st ${sc[m.status]||'g'}">${esc(m.status)}</span></div>
       <div class="n">${m.value===null?'—':m.value}<small style="font-size:12.5px;color:var(--mut);"> ${esc(m.unit||'')}</small><span class="kb-spark"></span></div>

@@ -328,7 +328,7 @@ function procRender(){
         + _procBadge('skill', s.skill || s.skillGuide)
         + _procBadge('mcp', s.mcp);
       h += `<div class="proc-block ${s.type}${degCls}${run?' running':''}${s.collapsed?' collapsed':''}${lvlCls}" data-depth="${dp}"${parentId} data-pid="${esc(s.id)}">
-        <div class="proc-head" onclick="toggleProc(this)" title="点击${s.collapsed?'展开':'收起'}详情">${guide}<span>${s.icon}</span><span class="proc-title">${esc(s.title)}${sub}${subHtml}</span>${badges}${elapsed}<span class="st ${statusCls}" style="margin-left:auto;">${spin}${esc(s.statusText)}</span><span class="chev">▾</span></div>
+        <div class="proc-head" onclick="toggleProc(this)" title="点击${s.collapsed?'展开':'收起'}详情">${guide}<span>${s.icon}</span><span class="proc-title">${escQ(s.title)}${sub}${subHtml}</span>${badges}${elapsed}<span class="st ${statusCls}" style="margin-left:auto;">${spin}${escQ(s.statusText)}</span><span class="chev">▾</span></div>
         ${s.detail?`<div class="proc-body">${s.detail}</div>`:''}
       </div>`;
     });
@@ -2291,8 +2291,8 @@ function clarifyCardInnerHtml(qs, title){
         <div class="cq-h"><span class="cq-n">第 ${qi+1} / ${n} 题</span>${q.allow_custom?'<span class="cq-tag">可补充输入</span>':''}</div>
         <div class="cq-q">${esc(q.question||'')}</div>
         <div class="clarify-opts">
-          ${(q.options||[]).map(o=>`<label class="cq-opt"><input type="radio" name="cq${seq}_${esc(q.id)}" value="${esc(o)}" onchange="clarifyToggleCustom(this)"><span>${esc(o)}</span></label>`).join('')}
-          <label class="cq-opt cq-opt-custom"><input type="radio" name="cq${seq}_${esc(q.id)}" value="__custom__" onchange="clarifyToggleCustom(this)"><span>其他 / 自定义<span class="cq-hint2">（选中后展开输入框）</span></span></label>
+          ${(q.options||[]).map(o=>`<label class="cq-opt"><input type="radio" name="cq${seq}_${escQ(q.id)}" value="${esc(o)}" onchange="clarifyToggleCustom(this)"><span>${escQ(o)}</span></label>`).join('')}
+          <label class="cq-opt cq-opt-custom"><input type="radio" name="cq${seq}_${escQ(q.id)}" value="__custom__" onchange="clarifyToggleCustom(this)"><span>其他 / 自定义<span class="cq-hint2">（选中后展开输入框）</span></span></label>
         </div>
         <div class="cq-custom-box" style="display:none;">
           <input class="cq-custom" data-qid="${esc(q.id)}" placeholder="✎ 请填写你的答案（填写后以此为准）">

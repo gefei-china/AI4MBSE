@@ -642,7 +642,7 @@ function gvSkeletonBanner(){
       : `<b>🦴 L1 类型骨架</b> ${graphState.nodes.length} 个类型 · 点击类型节点下钻实例`;
   const crumbs = [];
   if(sk.drill) crumbs.push(`<span style="cursor:pointer;text-decoration:underline;" onclick="gvSkHome()">类型骨架</span>`);
-  if(sk.focus) crumbs.push(`<span style="cursor:pointer;text-decoration:underline;" onclick="gvSkBack()">${esc(sk.drill)}</span>`);
+  if(sk.focus) crumbs.push(`<span style="cursor:pointer;text-decoration:underline;" onclick="gvSkBack()">${escQ(sk.drill)}</span>`);
   return `<div style="padding:5px 12px;font-size:12.5px;color:var(--blue-d);background:var(--blue-l,#E6F1FB);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;">
     ${crumbs.length?`<span style="color:var(--mut);">${crumbs.join(' / ')} /</span>`:''}${crumb}
     ${sk.drill?`<button class="btn sm ghost" style="padding:1px 8px;font-size:12.5px;" onclick="gvSkBack()">返回${sk.focus ? '实例' : '类型骨架'}</button>`:''}

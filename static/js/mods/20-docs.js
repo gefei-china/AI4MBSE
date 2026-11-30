@@ -692,7 +692,7 @@ function renderDocs() {
       let extCell;
       if(ex && (ex.pending+ex.confirmed+ex.rejected) > 0) {
         extCell = `<span style="font-size:12.5px;">
-            <span class="st w" style="cursor:pointer;font-size:12px;" onclick="gotoV2GBatch('${esc(ex.batch)}')" title="点击直达抽取治理中心（按批次过滤）">待审 ${ex.pending}</span>
+            <span class="st w" style="cursor:pointer;font-size:12px;" onclick="gotoV2GBatch('${escQ(ex.batch)}')" title="点击直达抽取治理中心（按批次过滤）">待审 ${ex.pending}</span>
             <span style="color:var(--grn);font-size:12px;">✓${ex.confirmed}</span>
             <span style="color:var(--red);font-size:12px;">✗${ex.rejected}</span></span>`;
       } else {
@@ -706,16 +706,16 @@ function renderDocs() {
       const isArc = lc === 'archived';
       return `<tr draggable="true" data-drag-doc="${d.id}" oncontextmenu="docContextMenu(event,${d.id})" style="cursor:context-menu;${isDep?'opacity:.55;':''}${isArc?'background:var(--color-bg-muted,#fafbfc);':''}" title="右键：加入会话 / 下载 / 追溯 / 元数据；拖到左栏目录可直接归类">
       <td><input type="checkbox" ${_docSelected.has(d.id)?'checked':''} onchange="toggleDocSelect(${d.id}, this.checked)" title="选中以批量操作"></td>
-      <td><div class="dhc-trigger" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseenter="docHoverEnter(event,${d.id})" onmousemove="docHoverMove(event)" onmouseleave="docHoverLeave()" title="${esc(d.title && d.title !== d.filename ? d.title + '\n' : '')}${esc(d.filename)}"><b>${esc(d.filename)}</b>${d.origin==='ai_generated'?'<span title="AI 建模产物收编（AI 建模检索默认不消费，可在建模范围中显式开启）" style="cursor:help;">🤖</span>':''}${docExtSuffix(d)}<small style="color:var(--mut);margin-left:5px;">${((d.file_size||0)/1024).toFixed(1)}KB</small></div></td>
+      <td><div class="dhc-trigger" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseenter="docHoverEnter(event,${d.id})" onmousemove="docHoverMove(event)" onmouseleave="docHoverLeave()" title="${esc(d.title && d.title !== d.filename ? d.title + '\n' : '')}${esc(d.filename)}"><b>${escQ(d.filename)}</b>${d.origin==='ai_generated'?'<span title="AI 建模产物收编（AI 建模检索默认不消费，可在建模范围中显式开启）" style="cursor:help;">🤖</span>':''}${docExtSuffix(d)}<small style="color:var(--mut);margin-left:5px;">${((d.file_size||0)/1024).toFixed(1)}KB</small></div></td>
       <td style="font-size:13.5px;">${esc(d.uploaded_by||'-')}</td>
       <td style="font-size:12.5px;color:var(--mut);white-space:nowrap;">${esc((d.created_at||'').slice(0,16))}</td>
-      <td style="cursor:pointer;" onclick="kbSetDocCategory(${d.id}, '${esc(d.knowledge_category||'')}')" title="点击设置知识类别（设计方法知识/设计资产）">${kbCatLabel(d.knowledge_category)}</td>
+      <td style="cursor:pointer;" onclick="kbSetDocCategory(${d.id}, '${escQ(d.knowledge_category||'')}')" title="点击设置知识类别（设计方法知识/设计资产）">${kbCatLabel(d.knowledge_category)}</td>
 
       <td style="font-size:12.5px;">${(()=>{
         // 所属目录（2026-09-21）：未归类显示为可点的兜底入口——「不整理也能被发现」是既有承诺
         const fid = d.folder_id || 0;
         return fid > 0
-          ? `<span style="cursor:pointer;color:var(--blue-d);" onclick="docSelectFolder(${fid})" title="点击查看该目录（右键可用「移动到…」改变归属）">📁 ${esc(docFolderName(fid) || ('#'+fid))}</span>`
+          ? `<span style="cursor:pointer;color:var(--blue-d);" onclick="docSelectFolder(${fid})" title="点击查看该目录（右键可用「移动到…」改变归属）">📁 ${escQ(docFolderName(fid) || ('#'+fid))}</span>`
           : `<span style="color:var(--mut);cursor:pointer;" onclick="docSelectFolder(0)" title="点击查看全部未归类文档">📥 未归类</span>`;
       })()}</td>
       <td>${d.version||'-'}</td>
@@ -1078,7 +1078,7 @@ async function viewDocTrace(id) {
       <small style="color:var(--mut);">chunk#${c.chunk_index} ${c.section?'· '+esc(c.section):''} · ${c.embed_version}</small>
       <div style="margin-top:3px;">${esc(c.content)}</div>
     </div>`).join('') || '<div style="color:var(--mut);font-size:13.5px;">无分块</div>';
-  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${e.id}')" style="cursor:pointer;">${esc(e.name)}(${e.entity_type})</span>`).join(' ') || '-';
+  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${e.id}')" style="cursor:pointer;">${escQ(e.name)}(${e.entity_type})</span>`).join(' ') || '-';
   openPanel(`📚 文档追溯：${d.filename}`, `
     <div class="kv"><span>标题</span><b>${esc(d.title||'-')}</b></div>
     <div class="kv"><span>作者 / 版本</span><b>${esc(d.author||'-')} / ${d.version}</b></div>
@@ -1219,7 +1219,7 @@ async function loadDataSources() {
         <button class="btn sm ghost" onclick="dsAction('test',${d.id})">测试</button>
         <button class="btn sm ghost" onclick="dsAction('preview',${d.id})">预览</button>
         <button class="btn sm" onclick="dsAction('ingest',${d.id})" ${d.enabled ? '' : 'disabled'}>抽取入库</button>
-        <button class="btn sm red" onclick="dsDelete(${d.id},'${esc(d.name)}')">删除</button>
+        <button class="btn sm red" onclick="dsDelete(${d.id},'${escQ(d.name)}')">删除</button>
       </div>`;
     }).join('');
   } catch (e) { el.innerHTML = `<span style="font-size:13.5px;color:var(--red,red);">加载失败：${esc(e.message)}</span>`; }

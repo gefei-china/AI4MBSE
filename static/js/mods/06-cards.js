@@ -706,7 +706,7 @@ function renderSummaryPanel(cd) {
     return '<div class="summary-panel summary-empty" data-mid="' + esc(mid) + '">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;">' +
       '<span style="font-size:12.5px;color:var(--mut);">💡 暂无结论速览</span>' +
-      '<button class="btn sm ghost" onclick="generateMessageSummary(' + "'" + esc(mid) + "'" + ', this)" title="根据本次输出的子任务/工具调用规则生成结论速览">📝 生成结论</button>' +
+      '<button class="btn sm ghost" onclick="generateMessageSummary(' + "'" +escQ(mid)+ "'" + ', this)" title="根据本次输出的子任务/工具调用规则生成结论速览">📝 生成结论</button>' +
       '</div></div>';
   }
   var s = summary;

@@ -218,18 +218,18 @@ async function cptSelect(cid, opt){
       <td style="padding:5px 8px;color:var(--mut);">${t.lang==='en'?'EN':'ZH'}</td>
       <td style="padding:5px 8px;">${_TERM_KIND_CN[t.term_kind]||t.term_kind}</td>
       <td style="padding:5px 8px;color:var(--mut);font-size:12.5px;">${esc(t.source||'')}</td>
-      <td style="padding:5px 8px;"><a style="color:#C53030;cursor:pointer;font-size:12.5px;" onclick="termRemove(${t.id},'${esc(t.term).replace(/'/g,'')}', '${escA(cid)}')">删</a></td>
+      <td style="padding:5px 8px;"><a style="color:#C53030;cursor:pointer;font-size:12.5px;" onclick="termRemove(${t.id},'${escQ(t.term)}', '${escQ(cid)}')">删</a></td>
     </tr>`).join('');
   const mapTxt = c.maps_to_class?'类':c.maps_to_prop?'属性':c.maps_to_inst?'关系':'';
   const head = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
       <b style="font-size:16.5px;">${esc(c.pref_label)}</b>${_cptBadge(c.concept_status)}
       <span style="color:var(--mut);font-size:12.5px;">ID <code>${esc(c.concept_id)}</code></span>
       <span style="color:var(--mut);font-size:12.5px;">v${c.version||1}</span>
-      ${c.homonym?`<span style="color:#C53030;font-size:12.5px;">🔴 同形异义 ×${r.homonym} <a style="cursor:pointer;text-decoration:underline;" onclick="conceptMergeModal('${escA(cid)}')">合并…</a></span>`:''}
+      ${c.homonym?`<span style="color:#C53030;font-size:12.5px;">🔴 同形异义 ×${r.homonym} <a style="cursor:pointer;text-decoration:underline;" onclick="conceptMergeModal('${escQ(cid)}')">合并…</a></span>`:''}
       <span style="flex:1"></span>
-      <button class="btn sm ghost" onclick="cptSelect('${escA(cid)}')" title="放弃未保存修改，重新加载">↺ 重置</button>
-      ${next?`<button class="btn sm" onclick="conceptFlow('${escA(cid)}','${next[0]}')" title="ISO 704 状态流转（弃用需指定替代概念）">${next[1]}</button>`:''}
-      <button class="btn sm" onclick="cptSave('${escA(cid)}')" style="min-width:74px;">💾 保存</button>
+      <button class="btn sm ghost" onclick="cptSelect('${escQ(cid)}')" title="放弃未保存修改，重新加载">↺ 重置</button>
+      ${next?`<button class="btn sm" onclick="conceptFlow('${escQ(cid)}','${next[0]}')" title="ISO 704 状态流转（弃用需指定替代概念）">${next[1]}</button>`:''}
+      <button class="btn sm" onclick="cptSave('${escQ(cid)}')" style="min-width:74px;">💾 保存</button>
     </div>`;
   const tabbar = `<div style="display:flex;gap:2px;border-bottom:1px solid var(--line);margin:2px 0 4px;">
       <button id="cpt-dt-info" class="cpt-dtab on" onclick="cptDetailTab('info')">详情</button>
@@ -253,7 +253,7 @@ async function cptSelect(cid, opt){
         <select id="new-term-lang" style="border:1px solid var(--line);border-radius:6px;padding:5px;font-size:13.5px;">
           <option value="">语(自动)</option><option value="zh">中文</option><option value="en">EN</option>
         </select>
-        <button class="btn sm" onclick="termBatchAdd('${escA(cid)}')">＋ 批量加</button>
+        <button class="btn sm" onclick="termBatchAdd('${escQ(cid)}')">＋ 批量加</button>
       </div>
       <table class="tbl" style="width:100%;font-size:13.5px;">
         <thead><tr style="color:var(--mut);text-align:left;"><th style="padding:5px 8px;">术语</th><th style="padding:5px 8px;">语</th><th style="padding:5px 8px;">类型</th><th style="padding:5px 8px;">来源</th><th></th></tr></thead>
@@ -265,7 +265,7 @@ async function cptSelect(cid, opt){
     + _frow('相关概念', `<select id="cf-related" multiple size="4" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:4px;font-size:13.5px;">
         ${cands.map(o=>`<option value="${escA(o.id)}"${(c.related||'').split(',').filter(Boolean).includes(o.id)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>
         <small style="color:var(--mut);font-size:12.5px;">Ctrl/Shift 多选，或点开面板搜索</small>`, 'related 表达横向关联')
-    + ((c.narrower||[]).length?_frow('下位概念（自动派生）', `<div>${c.narrower.map(n=>`<span class="tag" style="cursor:pointer;" onclick="cptSelect('${escA(n)}')">${esc(n.replace(/^C-/,'')||n)}</span>`).join(' ')}</div>`):'')
+    + ((c.narrower||[]).length?_frow('下位概念（自动派生）', `<div>${c.narrower.map(n=>`<span class="tag" style="cursor:pointer;" onclick="cptSelect('${escQ(n)}')">${escQ(n.replace(/^C-/,'')||n)}</span>`).join(' ')}</div>`):'')
     + _frow('关系图', '<div id="cpt-minigraph" style="font-size:12.5px;color:var(--mut);">📊 生成中…</div>')
     + _fsec('本体映射')
     + _frow('映射对象', _mapRow('cf', {cls:c.maps_to_class, prop:c.maps_to_prop, inst:c.maps_to_inst}), '挂接后术语命中可直连图谱查询')
