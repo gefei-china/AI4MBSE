@@ -80,9 +80,21 @@ def _entity_merge_thresholds(conn=None) -> dict:
             from services.staging_fuse import get_fuse_config  # type: ignore
 
             cfg = get_fuse_config(conn) or {}
-            if cfg.get("auto") is not None:
+            # ⚠️ get_fuse_config 会用 _DEFAULTS 补齐缺失项：未配置时仍返回
+            #    auto=0.9 / review=0.7。原写法只看 `cfg.get(...) is not None`
+            #    ⇒ core/config 里配好的阈值**恒被默认值覆盖**，改配置永远不生效。
+            #    只认 settings 表里确实写过的键（staging_fuse.<key>）。
+            _explicit = {}
+            try:
+                for _r in conn.execute(
+                        "SELECT key, value FROM settings WHERE key IN ('staging_fuse.auto_threshold',"
+                        "'staging_fuse.review_threshold')").fetchall():
+                    _explicit[str(_r["key"]).split(".")[-1]] = _r["value"]
+            except Exception as _se:      # noqa: BLE001
+                logger.debug("读取显式融合阈值失败（按 core/config 层处理）: %s", _se)
+            if "auto_threshold" in _explicit:
                 out["auto"] = float(cfg["auto"])
-            if cfg.get("review") is not None:
+            if "review_threshold" in _explicit:
                 out["flag"] = float(cfg["review"])
             if out["auto"] > 1.0:
                 out["auto_merge_enabled"] = False
@@ -113,11 +125,21 @@ def _insert_dup_candidate(conn, keep: dict, dup: dict, score: float,
     }
     if note:
         evidence["note"] = note
-    ex = conn.execute(
-        "SELECT id FROM entity_dup_candidates WHERE keep_id=? AND dup_id=?",
-        (keep["id"], dup["id"])).fetchone()
-    if ex:
-        return False
+    # ⚠️ 必须带 branch：entities 主键是 (id, branch)，同一对 id 在 dev/personal
+    #    是两条**不同的**候选。原判据只按 id ⇒ 先建分支的候选把另一分支整条挡掉，
+    #    evidence.branch 也只剩一个值，确认期 review_candidate 无法还原分支。
+    _branch = evidence.get("branch") or ""
+    _rows = conn.execute(
+        "SELECT evidence FROM entity_dup_candidates WHERE keep_id=? AND dup_id=?",
+        (keep["id"], dup["id"])).fetchall()
+    for _r in _rows:
+        try:
+            _eb = (json.loads(_r["evidence"] or "{}").get("branch") or "")
+        except Exception as _je:      # noqa: BLE001
+            logger.debug("候选 evidence 解析失败（按不重复处理）: %s", _je)
+            _eb = ""
+        if _eb == _branch:
+            return False
     conn.execute(
         "INSERT INTO entity_dup_candidates (keep_id,dup_id,entity_type,score,vec_score,fuzzy_score,method,evidence,status) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -383,9 +405,13 @@ def merge_entities(conn, keep_id: str, dup_id: str, operator: str = "知识工�
     if keep_id == dup_id:
         return {"ok": False, "error": "不能合并自身"}
 
-    in_tx = conn.in_transaction
-    if not in_tx:
-        conn.execute("BEGIN IMMEDIATE")
+    # ⚠️ 不能用 `if not in_tx: BEGIN / rollback`：调用方已开事务时（本仓服务层
+    #    普遍如此），异常分支不 rollback，函数返回 {"ok": False} 后调用方继续
+    #    commit ⇒ 半合并脏数据（属性已并、dup 还活着、别名已改）落盘且无法撤销。
+    #    SAVEPOINT 嵌套在调用方事务里，能把本函数的所有改动精确回滚而不动外层事务。
+    import uuid as _uuid
+    _sp = "sp_merge_%s" % _uuid.uuid4().hex[:12]
+    conn.execute("SAVEPOINT %s" % _sp)
     try:
         keep_props = json.loads(keep["properties"] or "{}")
         dup_props = json.loads(dup["properties"] or "{}")
@@ -441,11 +467,14 @@ def merge_entities(conn, keep_id: str, dup_id: str, operator: str = "知识工�
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (keep_id, dup_id, score, method, operator,
                  json.dumps(new_keys, ensure_ascii=False), total_rel, "merged"))
-        if not in_tx:
-            conn.commit()
+        conn.execute("RELEASE SAVEPOINT %s" % _sp)
     except Exception as e:
-        if not in_tx:
-            conn.rollback()
+        # 无论调用方是否已有事务，都回滚到保存点：外层事务保持可用
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT %s" % _sp)
+            conn.execute("RELEASE SAVEPOINT %s" % _sp)
+        except Exception as _re:      # noqa: BLE001
+            logger.warning("merge_entities 回滚保存点失败: %s", _re)
         logger.error("merge_entities 合并失败（已整体回滚）: keep=%s dup=%s err=%s",
                      keep_id, dup_id, e)
         return {"ok": False, "error": f"合并失败，已整体回滚: {e}"}

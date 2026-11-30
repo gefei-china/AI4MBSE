@@ -3406,6 +3406,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "下一批 W2b 本体迁移正确性 4 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：_xsd_convert 遇 None 不再用 str(None) 产出字符串 'None'（空值被判可转换，apply 把 NULL 改成字面量），并补 date/dateTime 分支（date.fromisoformat 校验真实日历日，datetime.fromisoformat 兼容 Z）。validate_relation_instances / validate_attribute_instances 改按 kind 分别截断：原 out[:limit_per_kind] 对合并清单切前 N，domain/range 先占满名额 ⇒ card_src/card_tgt 违例在报告里彻底消失。build_plan 的 convert_prop_values 与 tighten_allowed op payload 补 domain_classes：dry-run(_op_estimate) 从 ontology_types.constraints 读域、apply 从 payload 读，缺它时预览算域内 N 条、执行扫全表。save_plan 的重复判据排除 failed 状态：原 status!='dismissed' 把上次执行失败的行当已处理 ⇒ saved=0、plan_id 返回 0，计划丢失。判据 12 项（含 4 条变异自证），实测 12/12。"
+},
+  {
+   "script": "verify_scan_w3_fixes.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "下一批 W3 重规划/编排/身份 12 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：replan_confirm 的 confirm_id 用秒级时间戳生成，同秒两次 open_ 得到相同 id 且返回时在锁外重生成与入库不一致；resolve 不校验 confirm_id 无条件消费 arr[-1]（用户看到卡 A 却批了卡 B），且 pop 与 _DECIDED 留痕分两次加锁，空窗期 wait_for 见队列空直接报无决策；改为单调序号 + 只生成一次 + 校验 id + 同锁写回。replan_redraw 三入口的终态过滤只挡 done、漏 cancelled 与 canceled 两种拼写（用户取消的任务复活），改用 _no_redraw（不含 failed，failed 正是要重画的）；重派 context 先拼新原因再 [:1000] 截掉尾部新信息，改为先截旧再拼新。orch_supervisor 续跑线程闭包漏绑 mode（所有线程审计到最后的 mode）、每日预算在循环外取一次快照导致一轮可超额、工作线程在事务提交前启动看到旧检查点状态；改为绑 mode + 实时预算 + 提交后再起线程。entity_resolver 的阈值被 staging_fuse 默认值恒覆盖（未配置时 get_fuse_config 也返回 0.9/0.7）⇒ 只认 settings 显式键；候选幂等判据缺 branch ⇒ 同 id 对两分支只建一条；merge_entities 在调用方已开事务时异常不回滚⇒ 半合并落盘，改用 SAVEPOINT 精确回滚。判据 20 项（含 6 条变异自证），实测 20/20。"
 }
  ]
 }

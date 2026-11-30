@@ -708,8 +708,11 @@ def t_mutation():
 
     # M4：确认卡 TTL 过期改成"沿用请求动作"（自动批准）⇒ U5k2 必须红
     src_c = _read(CONF_SRC)
-    mc = src_c.replace('    if expired:\n        return {"ok": True, "action": ACTION_KEEP,',
-                       '    if expired:\n        return {"ok": True, "action": a,')
+    # 2026-11-30：resolve 的 expired 分支改为先构造 out 再统一写 _DECIDED
+    # （pop 与留痕必须同一把锁），语句形态从 `return {...}` 变成 `out = {...}`。
+    # 变异语义不变：把 TTL 过期的 ACTION_KEEP 换成请求动作 a（自动批准）。
+    mc = src_c.replace('        if expired:\n            out = {"ok": True, "action": ACTION_KEEP,',
+                       '        if expired:\n            out = {"ok": True, "action": a,')
     ok &= _rec("M4a 变异锚点存在（TTL 兜底分支）", mc != src_c)
     if mc != src_c:
         import types

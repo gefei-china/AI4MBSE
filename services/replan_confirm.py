@@ -29,6 +29,7 @@
 **纯函数纪律**：本模块**零 IO、零 DB**；落库与消费由调用方（stream.py）
 与 REST 层负责—— 这样 TTL/越权/超时的判定能被门禁逐格单测。
 """
+import itertools
 import threading
 import time
 
@@ -60,8 +61,21 @@ def _now():
     return time.time()
 
 
+#: 同秒多次 open_ 的单调序号（配合时间戳保证 confirm_id 唯一）。
+#: ⚠️ 用 itertools.count 而非自己加锁：open_ 调用 _fid 时**已经持有 _LOCK**，
+#:    Python 的 Lock 不可重入，函数内再拿同一把锁会把自己死锁。
+_SEQ = itertools.count(1)
+
+
 def _fid(conv_id, seq):
-    return "rr%d-%d" % (int(conv_id or 0), int(seq or 0))
+    """confirm_id：时间戳秒 + 会话内单调序号。
+
+    ⚠️ 原实现只有 `rr{conv}-{int(timestamp)}`：同一秒两次 open_（重画重试、
+    并发两路修改）得到**完全相同的 id** ⇒ 前端点的是第二张卡，`resolve`
+    却按 id 命中第一张的留痕，或者 `wait_for` 用 `_last_seen` 盯住旧卡导致
+    新应答被当成"别人的决策"忽略。加进程内单调序号即可，无需依赖高精度时钟。
+    """
+    return "rr%d-%d-%d" % (int(conv_id or 0), int(seq or 0), next(_SEQ))
 
 
 def build_payload(decision, *, run_id=0, round_no=1, ttl_sec=DEFAULT_TTL_SEC):
@@ -128,8 +142,9 @@ def open_(conv_id, payload, *, ttl_sec=DEFAULT_TTL_SEC):
             except Exception:
                 _PENDING.clear()
         seq = len(_PENDING.get(cid) or []) + 1
+        fid = _fid(cid, t)          # 只生成一次：存进去与返回给前端必须同一个 id
         _PENDING[cid] = [{
-            "id": _fid(cid, t),
+            "id": fid,
             "created": t,
             "expires": t + float(ttl_sec or DEFAULT_TTL_SEC),
             "level": str((payload or {}).get("level") or ""),
@@ -140,7 +155,7 @@ def open_(conv_id, payload, *, ttl_sec=DEFAULT_TTL_SEC):
             "remap": dict((payload or {}).get("remap") or {}),
             "round": int((payload or {}).get("round") or 1),
         }]
-    return _fid(cid, t)
+    return fid
 
 
 def get(conv_id, confirm_id=None):
@@ -179,18 +194,25 @@ def resolve(conv_id, confirm_id=None, action=ACTION_KEEP):
         if not arr:
             return {"ok": False, "action": a, "item": None, "reason": "无待确认决策"}
         it = dict(arr[-1])
+        # ⚠️ 必须校验 confirm_id：原实现无论前端传哪张卡的 id，都消费 arr[-1]。
+        #   用户看到的是卡 A，最新入队的是卡 B（并发重画/重试），一点就把 B 批了 ——
+        #   批的不是自己看到的内容。`get()` 早已做同样校验，`resolve` 漏了。
+        if confirm_id and str(confirm_id) != str(it["id"]):
+            return {"ok": False, "action": a, "item": None,
+                    "reason": "确认卡已更新，请按最新卡片操作"}
         _PENDING.pop(cid, None)
-    expired = _now() > float(it.get("expires") or 0)
-    if expired:
-        return {"ok": True, "action": ACTION_KEEP, "item": it, "expired": True,
-                "reason": "确认卡 TTL 过期 ⇒ 维持原计划（v1 R10）"}
-    out = {"ok": True, "action": a, "item": it, "expired": False,
-           "reason": "用户应答：%s" % a}
-    # ★ 决议留痕（供 `wait_for` 取回）：`resolve` 取走即清空队列，而等待方
-    #   下一次轮询只会看到"队列空了"—— 若不留痕，它只能报"无决策"，
-    #   于是用户点了"批准重画"却被静默当作没点（真实链路 100% 复现）。
-    #   保留期 = 一个 TTL：足够等待方取回，又不会让陈旧决议复活。
-    with _LOCK:
+        expired = _now() > float(it.get("expires") or 0)
+        if expired:
+            out = {"ok": True, "action": ACTION_KEEP, "item": it, "expired": True,
+                   "reason": "确认卡 TTL 过期 ⇒ 维持原计划（v1 R10）"}
+        else:
+            out = {"ok": True, "action": a, "item": it, "expired": False,
+                   "reason": "用户应答：%s" % a}
+        # ★ 决议留痕（供 `wait_for` 取回）：`resolve` 取走即清空队列，而等待方
+        #   下一次轮询只会看到"队列空了"—— 若不留痕，它只能报"无决策"，
+        #   于是用户点了"批准重画"却被静默当作没点（真实链路 100% 复现）。
+        # ⚠️ pop 与写回必须在**同一把锁**里完成：原实现解锁后再拿锁写 _DECIDED，
+        #   空窗期里 wait_for 看到队列空 + 无留痕 ⇒ 直接返回"无决策"，用户白点。
         _DECIDED[(cid, str(it["id"]))] = out
         if len(_DECIDED) > MAX_DECIDED:
             for _k in list(_DECIDED)[:len(_DECIDED) - MAX_DECIDED]:

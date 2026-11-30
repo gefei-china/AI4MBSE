@@ -100,6 +100,15 @@ def _terminal(status):
     return str(status or "") in ("done", "failed", "cancelled", "canceled")
 
 
+def _no_redraw(status):
+    """不可重画的终态：done / cancelled（双 L） / canceled（单 L）。
+
+    ⚠️ 不能复用 `_terminal`：它把 `failed` 也算"终态"（不再自行推进），
+    而 failed 恰恰是**要重画**的对象。原实现只挡 done，漏掉两种取消拼写。
+    """
+    return str(status or "") in ("done", "cancelled", "canceled")
+
+
 def _norm_error_text(text, _norm=None):
     if _norm is None:
         try:
@@ -200,8 +209,12 @@ def build_redraw_plan(tasks, failed_keys, *, reason_by_key=None, round_no=1,
         if not k:
             continue
         _t = by_key.get(k)
-        if _t is not None and str(_t.get("status") or "") == "done":
-            continue            # done ⇒ 绝不重画（幂等铁律）
+        # ⚠️ 必须用 _terminal 而不是只判 "done"：_terminal 同时认
+        #   cancelled（TaskQueue.cancel 写双 L）与 canceled（STATUSES 用单 L）。
+        #   原写法只挡 done ⇒ 用户**已取消**的任务被当成失败重新画出来重跑，
+        #   这是"取消"语义被直接推翻（比重复执行更糟：用户明确不要的活又回来了）。
+        if _t is not None and _no_redraw(_t.get("status")):
+            continue            # 不可重画态 ⇒ 绝不重画（幂等铁律）
         failed.add(k)
     invalid = propagation_set(tasks, failed)
     skips = skip_candidates(tasks, failed)
@@ -217,8 +230,14 @@ def build_redraw_plan(tasks, failed_keys, *, reason_by_key=None, round_no=1,
             ctx = str(t.get("context") or "")
             inject = _inject(reason_by_key.get(k), round_no=round_no,
                              level=LEVEL_LIGHT, old_key=k)
+            # ⚠️ 必须先截旧 context、再拼新原因：原写法拼完再 [:1000]，
+            #    旧 context 长时截掉的是**尾部新注入的失败原因**，下游拿到的
+            #    还是上一轮的老指令，重派等于换了个 key 重复上次做法（正是
+            #    _inject 开头写的"换一条实现路径"要防的事）。
+            _budget = max(0, 1000 - len(inject) - (1 if ctx else 0))
             updates.append({"id": t.get("id"), "key": k,
-                            "context": ((ctx + "\n" + inject) if ctx else inject)[:1000]})
+                            "context": ((ctx[:_budget] + "\n" + inject)
+                                        if ctx else inject)[:1000]})
         # 图拓扑完全不动 ⇒ dropped 为空，kept = 全部未执行任务（deps 原样）
         kept = []
         for t in (tasks or []):
@@ -414,7 +433,19 @@ def plan_redraw(tasks, failed_keys, *, reason_by_key=None, round_no=1,
         `{"action", "level", "signals", "reason", "updates", "new_tasks",
           "kept", "dropped", "skip", "gates", "retry_keys"}`
     """
-    failed = set(str(k) for k in (failed_keys or []) if str(k))
+    # ⚠️ 入口必须自己先做终态过滤：下面 `if not failed` 与"无进展检测"都读这个
+    #    集合，而 build_redraw_plan 的兜底在那之后才跑 —— 只靠下游挡，取消态
+    #    在这里就已经被当成 failed（触发重画判定、甚至烧钱做无进展检测）。
+    _by_key = {_key(t): t for t in (tasks or []) if isinstance(t, dict)}
+    failed = set()
+    for _k in (failed_keys or []):
+        _k = str(_k or "")
+        if not _k:
+            continue
+        _t = _by_key.get(_k)
+        if _t is not None and _no_redraw(_t.get("status")):
+            continue
+        failed.add(_k)
 
     # 0. 总闸关 ⇒ none（**零行为变更铁律**：默认关必须与 P1 完全一致）
     if not enabled:
@@ -542,7 +573,19 @@ def plan_llm_redraw(tasks, failed_keys, *, llm_raw="", parse=None, enabled=False
     `skipped`（T1.5/LLM skip 清单），便于 stream.py 走同一套应用分支与
     span 装配。
     """
-    failed = set(str(k) for k in (failed_keys or []) if str(k))
+    # ⚠️ 与 plan_redraw 的本地兜底同款终态过滤：LLM 入口原样收下 failed_keys，
+    #    已取消/已完成任务也被当作"失效集"喂给解析器 ⇒ LLM 会为它们产出替代任务，
+    #    用户取消的活借 LLM 通道复活。
+    _by_key = {_key(t): t for t in (tasks or []) if isinstance(t, dict)}
+    failed = set()
+    for _k in (failed_keys or []):
+        _k = str(_k or "")
+        if not _k:
+            continue
+        _t = _by_key.get(_k)
+        if _t is not None and _no_redraw(_t.get("status")):
+            continue
+        failed.add(_k)
     allow = {str(a) for a in (allow_actions or ("replace",))}
 
     if not enabled:

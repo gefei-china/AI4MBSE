@@ -226,6 +226,8 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
         res["daily_budget"] = _daily
         res["resumed_today"] = _used
         res["budget_exhausted"] = bool(_daily and _used >= _daily)
+        #: 本轮已实际触发数（决定每日闸的实时判定，不能用循环外的 _used 快照）
+        _resumed_this_scan = 0
         for it in cands:
             rid = int(it.get("run_id") or 0)
             if rid in (_state.get("inflight") or {}):
@@ -280,7 +282,13 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
             # 成本闸之二（每日上限）。**预演（_budget==0）不受此闸约束** ——
             # 预演本来就不触发任何执行，"预算是否用完"对它没有意义，
             # 若也拦，会让运维看不到"今天还会投哪些批次"。
-            if _budget > 0 and res.get("budget_exhausted"):
+            # ⚠️ 每日预算必须**实时**判定：原写法 _used 在循环外取一次快照，
+            #    一轮内触发 N 个批次时 _used 不变 ⇒ 一次守护扫描能投满 max_runs
+            #    个再说"今日已用完"，实际已超额（默认每日 5 次可被一轮 20 次吃穿）。
+            _live_used = int(_used) + _resumed_this_scan
+            _live_exhausted = bool(_daily and _live_used >= _daily)
+            res["budget_exhausted"] = _live_exhausted
+            if _budget > 0 and _live_exhausted:
                 res["skipped"].append({"run_id": rid, "why": "daily_budget_exhausted"})
                 continue
 
@@ -293,9 +301,20 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
             # ⚠️ touch 必须在触发**之前**：prepare_resume 的 is_alive 只看心跳，
             #    不 touch 的话下一个守护轮次会把同一批次再投一次（双跑）。
             touch(conn, rid, "executing")
+            # ⚠️ 必须在启动工作线程**之前**提交：原实现 touch/apply_resume 写入
+            #    还在本连接事务里，线程立刻去读检查点 ⇒ 看到的是旧状态
+            #    （仍是 pending/queued），要么重复领取、要么按过期数据续跑。
+            #    提交失败则本批次不触发（失败原因可见），而不是把半成品丢给线程。
+            try:
+                conn.commit()
+            except Exception as _ce:      # noqa: BLE001
+                res["unrecoverable"].append({"run_id": rid, "why": "commit_failed",
+                                             "error": str(_ce)[:160]})
+                continue
 
             _state["inflight"][rid] = time.time()
             _state["resumed"] += 1
+            _resumed_this_scan += 1
             # 进程内当日计数（成本闸之二的另一半；审计是事后写的 ⇒ 滞后）
             if _state.get("resumed_date") != _utc_day():
                 _state["resumed_date"] = _utc_day()
@@ -304,7 +323,10 @@ def _scan_conn(conn, res: dict, *, max_runs: int, stale_s: int | None,
             res["resumed"].append(rid)
             _record("triggered", rid, "mode=%s conv=%s" % (mode, conv_id))
 
-            def _target(rid=rid, conv_id=conv_id, ck=ck):
+            # ⚠️ 闭包必须把 mode 也绑进默认参数：rid/conv_id/ck 都绑了，唯独
+            #    mode 没绑 ⇒ 所有线程的 _audit 拿到的是循环结束时最后一次的 mode
+            #    （或异常分支残留值），审计口径整体错位，而触发时的 res 里是对的。
+            def _target(rid=rid, conv_id=conv_id, ck=ck, mode=mode):
                 # ★ 2026-11-03：续跑线程**显式**绑定归属（不是 copy_context）——
                 #   本线程由守护循环发起，发起点是"常驻后台"，没有活的请求上下文可继承；
                 #   归属只能从**检查点**推出来（`_ck_load` 给了 conv_id）。
