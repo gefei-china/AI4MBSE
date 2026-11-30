@@ -325,18 +325,19 @@ class SWRLEngine:
             summary.finished_at = datetime.utcnow().isoformat() + "Z"
             return summary
 
-        if not _HAS_JPYPE:
-            msg = ("JPype 未安装，Pellet 推理不可用。"
+        # ⚠️ JPype 缺失只能证明 **Pellet 不可用**，不能证明"规则不可执行"。
+        #   本引擎有两条独立通道：Pellet（OWL DL / 内置语义）+ 确定性 SQL 物化器。
+        #   原实现在这里提前 return，把后面的 SQL 回退整个禁掉 ⇒ 没装 JPype 的机器
+        #   上规则一条都跑不了，即便那些规则完全落在物化器支持的子集里。
+        #   改为：只跳过 Pellet 相关步骤，继续走物化器。
+        _pellet_ready = _HAS_JPYPE and _HAS_OWLREADY2
+        if not _pellet_ready:
+            msg = ("JPype/owlready2 未就绪，Pellet 推理不可用；改用确定性 SQL 物化器。"
                    "修复：" + str(dependency_status()["install_hint"]))
             if mode == "enforce":
                 summary.errors.append(msg)
             else:
                 summary.warnings.append(msg)
-            summary.finished_at = datetime.utcnow().isoformat() + "Z"
-            return summary
-
-        # P1-①：推理前确保能定位 JVM（捆绑便携 JRE / JAVA_HOME / PATH）
-        ensure_jvm_home()
 
         # D4（2026-10-15）：不再「先清空未裁决再重插」——那是 id churn 的根源
         # （实测每次推理 fact id 27→39 全换，历史轨迹被冲掉）。
@@ -352,35 +353,38 @@ class SWRLEngine:
             if r["is_active"] and (target_ids is None or r["id"] in target_ids)
         ]
 
-        from owlready2 import Imp
+        if _pellet_ready:
+            # P1-①：推理前确保能定位 JVM（捆绑便携 JRE / JAVA_HOME / PATH）
+            ensure_jvm_home()
+            try:
+                from owlready2 import Imp
+                with self._onto:
+                    for r in rules:
+                        try:
+                            body_str, head_str = self._split_body_head(r)
+                            self._register_imp(r, body_str, head_str)
+                            summary.rules_run += 1
+                        except Exception as e:
+                            msg = "规则 " + str(r["name"]) + "(id=" + str(r["id"]) + ") 注册失败: " + str(e)
+                            if mode == "enforce":
+                                summary.errors.append(msg)
+                            else:
+                                summary.warnings.append(msg)
+                            summary.rules_skipped += 1
+            except Exception as e:
+                summary.errors.append("Imp 注册阶段失败: " + str(e))
 
-        with self._onto:
-            for r in rules:
-                try:
-                    body_str, head_str = self._split_body_head(r)
-                    self._register_imp(r, body_str, head_str)
-                    summary.rules_run += 1
-                except Exception as e:
-                    msg = "规则 " + str(r["name"]) + "(id=" + str(r["id"]) + ") 注册失败: " + str(e)
-                    if mode == "enforce":
-                        summary.errors.append(msg)
-                    else:
-                        summary.warnings.append(msg)
-                    summary.rules_skipped += 1
-
-        try:
-            import owlready2 as _owl
-            with self._onto:
-                _owl.sync_reasoner_pellet(
-                    infer_property_values=True,
-                    infer_data_property_values=True,
-                    debug=False,
-                )
-        except Exception as e:
-            summary.errors.append("Pellet 推理失败: " + str(e))
-            summary.finished_at = datetime.utcnow().isoformat() + "Z"
-            if mode == "enforce":
-                return summary
+            try:
+                import owlready2 as _owl
+                with self._onto:
+                    _owl.sync_reasoner_pellet(
+                        infer_property_values=True,
+                        infer_data_property_values=True,
+                        debug=False,
+                    )
+            except Exception as e:
+                summary.errors.append("Pellet 推理失败: " + str(e))
+        # SQL 物化通道与 Pellet 无关，无论上面成功与否都继续。
 
         # P1-①/②：确定性物化器（Python/SQL 评估 SWRL 规则）——本环境 bundled Pellet
         # 无法把 SWRL 头 materialize 回实体，用它保障"规则可执行"可落地可验证。
@@ -394,11 +398,14 @@ class SWRLEngine:
             materialize_ok = False
             summary.warnings.append("SQL 物化器异常（已跳过）: " + str(_me))
 
-        # 去重（按 subject|predicate|object）
+        # ⚠️ 去重 key 必须含 rule_id：两条不同规则推出同一三元组是**两条独立的
+        #   推理结论**（来源不同、可分别裁决/停用）。旧 key 只含 s|p|o ⇒ 后一条
+        #   规则的事实被吞，`last_inferred_count` 与 keep_keys 都按第一条规则记账，
+        #   停用第一条规则后清理口径随之失真。
         seen = set()
         new_facts = []
         for f in materialized or []:
-            key = (f["subject"], f["predicate"], f["object"])
+            key = (f["rule_id"], f["subject"], f["predicate"], f["object"])
             if key not in seen:
                 seen.add(key)
                 new_facts.append(f)
@@ -436,12 +443,17 @@ class SWRLEngine:
         if not materialize_ok:
             summary.warnings.append("物化器失败，跳过陈旧事实清理（避免误删未裁决事实）")
         else:
-            if target_ids:
-                _ph = ",".join("?" * len(target_ids))
+            # ⚠️ 清理范围只能用**实际执行**的规则 id。原写法用请求参数 target_ids：
+            #   若请求 [1,2] 而 id=2 已停用（被 rules 过滤掉、根本没跑），
+            #   keep_keys 只含规则 1 的产出，清理却扫 rule_id IN (1,2) ⇒
+            #   规则 2 既有的待审事实被当成"本轮不再产出"误删。
+            executed_ids = {r["id"] for r in rules} if target_ids is not None else None
+            if executed_ids:
+                _ph = ",".join("?" * len(executed_ids))
                 _rows = self.conn.execute(
                     "SELECT id, rule_id, fact_type, subject, predicate, object "
                     "FROM inferred_facts WHERE is_accepted=0 AND rule_id IN (" + _ph + ")",
-                    tuple(target_ids)).fetchall()
+                    tuple(executed_ids)).fetchall()
             else:
                 _rows = self.conn.execute(
                     "SELECT id, rule_id, fact_type, subject, predicate, object "

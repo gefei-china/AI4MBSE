@@ -531,6 +531,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_w1_fixes.py
 
+      - name: Guard W2a SWRL 规则执行修复（17 项 + 8 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_w2a_fixes.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

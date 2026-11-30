@@ -57,12 +57,49 @@ _OPS = {
 }
 
 
+def split_args(text: str) -> list:
+    """按顶层逗号切分**谓词参数**，引号内的逗号不算分隔符。
+
+    ⚠️ 旧实现是 `raw_args.split(",")`：`hasLabel(?x,"a,b")` 被切成 3 段
+    (`?x` / `"a` / `b"`)，谓词从 2 元变 3 元 ⇒ 常量端点读取的是 `"a`
+    这种半截字面量，规则永远匹配不上（且是静默的：只是没产出事实）。
+    这里跟踪单/双引号与反斜杠转义，保证 `hasLabel(?x,"a,b")` 仍是 2 元。
+    """
+    parts, cur, quote, escaped = [], "", "", False
+    for ch in (text or ""):
+        if escaped:
+            cur += ch
+            escaped = False
+            continue
+        if ch == "\\" and quote:
+            cur += ch
+            escaped = True
+            continue
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            cur += ch
+            continue
+        if ch == ",":
+            parts.append(cur.strip())
+            cur = ""
+            continue
+        cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+    return [p for p in parts if p]
+
+
 def parse_atom(atom: str):
     m = _ATOM_RE.match(atom)
     if not m:
         return None
     swrlb, pred, raw_args = m.group(1), m.group(2), m.group(3)
-    args = [a.strip() for a in raw_args.split(",") if a.strip()]
+    args = split_args(raw_args)
     pred_low = pred.split("#")[-1].lower()
     is_builtin = bool(swrlb) or (pred_low in _OPS)
     return {"builtin": is_builtin, "pred": pred, "args": args}
@@ -203,10 +240,19 @@ def _apply_atom(conn, a, bindings):
                 v2_cur = b.get(v2, None) if is_var(v2) else None
                 for rel in _relations(conn, pred):
                     src, tgt = rel["source_id"], rel["target_id"]
-                    src_ok = (not is_var(v1)) or (v1_cur is None) or (
-                        (v1_cur.get("id") if isinstance(v1_cur, dict) else str(v1_cur)) == str(src))
-                    tgt_ok = (not is_var(v2)) or (v2_cur is None) or (
-                        (v2_cur.get("id") if isinstance(v2_cur, dict) else str(v2_cur)) == str(tgt))
+                    # ⚠️ 常量端点必须参与过滤：旧写法 `(not is_var(v1))` 直接返回 True，
+                    #   于是 `objectProp(SomeConstant, ?x)` 会匹配**所有**同谓词关系，
+                    #   把无关实体的 target 绑定到 ?x ⇒ 推出一批伪事实。
+                    if not is_var(v1):
+                        src_ok = strip_literal(v1) == str(src)
+                    else:
+                        src_ok = (v1_cur is None) or (
+                            (v1_cur.get("id") if isinstance(v1_cur, dict) else str(v1_cur)) == str(src))
+                    if not is_var(v2):
+                        tgt_ok = strip_literal(v2) == str(tgt)
+                    else:
+                        tgt_ok = (v2_cur is None) or (
+                            (v2_cur.get("id") if isinstance(v2_cur, dict) else str(v2_cur)) == str(tgt))
                     if not (src_ok and tgt_ok):
                         continue
                     nb = dict(b)
@@ -219,11 +265,22 @@ def _apply_atom(conn, a, bindings):
         # 数据属性
         for b in bindings:
             v1_cur = b.get(v1, None) if is_var(v1) else None
+            v2_cur = b.get(v2, None) if is_var(v2) else None
             for e in entities:
+                # 常量主语：`dataProp(SomeConstant, ?v)` 只允许匹配该实体，
+                # 旧写法只在 is_var(v1) 时校验，常量形态遍历全部实体 ⇒ 跨实体串味。
+                if not is_var(v1) and strip_literal(v1) != str(e["id"]):
+                    continue
                 for k, val in (e.get("_props") or {}).items():
                     if k == pred:
                         if is_var(v1) and v1_cur is not None:
                             if (v1_cur.get("id") if isinstance(v1_cur, dict) else str(v1_cur)) != str(e["id"]):
+                                continue
+                        # 已绑定的变量必须参与 join 判据：旧写法无条件 `nb[v2] = val`
+                        # 覆盖前序 atom 的绑定，第二条 atom 拿到的不是同一个 ?v，
+                        # 于是笛卡尔式伪事实被推出（多变量规则尤甚）。
+                        if is_var(v2) and v2_cur is not None:
+                            if str(v2_cur) != str(val):
                                 continue
                         nb = dict(b)
                         if is_var(v1):
@@ -247,8 +304,11 @@ def _apply_head(conn, rule_id, h, b):
     if kind == "relation":
         if len(args) < 2:
             return None
-        subj = b.get(args[0], args[0]) if is_var(args[0]) else args[0]
-        obj = b.get(args[1], args[1]) if is_var(args[1]) else args[1]
+        # ⚠️ 未绑定变量必须让本条事实不成立，而不是回退成原始文本 '?x'。
+        #   旧写法 `b.get(args[0], args[0])` 在 body 没绑定该变量时返回字面量 '?x'，
+        #   于是 inferred_facts 里出现 subject='?x' 的伪事实，计数与清理口径一起失真。
+        subj = b.get(args[0]) if is_var(args[0]) else args[0]
+        obj = b.get(args[1]) if is_var(args[1]) else args[1]
         if subj is None or obj is None:
             return None
         subj_id = subj["id"] if isinstance(subj, dict) else subj

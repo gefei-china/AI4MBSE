@@ -3394,6 +3394,12 @@
     "tier": "pr",
     "timeout": 180,
     "reason": "下一批 W1 写入审批链 11 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：knowledge_service 发布闸门异常不再伪装成 off 并在 v2g_confirm 显式回执失败；project_ingest_commit 只批准成功版本的三元组；content_ingest_commit 用本批 ID 水位界定自动批准范围（triples 表无 batch_id 列），避免并发入库误批他人 pending。hil_service 批次项保存自身 idem_key 并参与去重，batch_items 超出 8000 字符时丢最旧项而非按字符截断成半截 JSON，合并写库失败返回 batch_merge_failed 可见标记，decide/decide_items 异常路径不再无条件 UPDATE 覆盖并发决策。triple_commit 实体身份键改为 (name, entity_type) 且限定 personal 分支，跨批次属性从早前 type 三元组的 graph_entity_id 回退，无法解析的行标 blocked 不再饿死窗口，事务提交/回滚由 own_tx 决定。判据 22 项（含闸门失败真跑、批次 JSON 完整性与三组变异自证），实测 22/22。"
-  }
+  },
+  {
+   "script": "verify_scan_w2a_fixes.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "下一批 W2a SWRL 规则执行 8 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：物化器 parse_atom 改引号感知切分（原 raw_args.split(',') 把 hasLabel(?x,\"a,b\") 切成 3 段，谓词从 2 元变 3 元）；关系原子的常量端点参与过滤（原 not is_var 恒 True ⇒ objectProp(SomeConstant,?x) 匹配所有同谓词关系）；数据属性原子的常量主语参与过滤（原仅 is_var 时校验 ⇒ 遍历全部实体）；已绑定变量参与 join 判据（原无条件 nb[v2]=val 覆盖前序绑定 ⇒ 多变量规则推伪事实）；头变量未绑定时不回退成 '?x' 字面量（原 b.get(k,k) ⇒ inferred_facts 出现 subject='?x'）。引擎侧：缺 JPype 不再提前 return（本引擎有 Pellet 与确定性 SQL 物化两条独立通道，原写法把 SQL 回退整个禁掉）；跨规则去重 key 含 rule_id（原按 s|p|o ⇒ 后一条规则结论被吞，last_inferred_count 与清理口径失真）；陈旧清理范围取实际执行的 rules id（原取请求 target_ids ⇒ 请求 [1,2] 而规则 2 已停用时，其既有待审事实被误删）。判据 17 项：内存库真跑物化器与引擎、无 JPype 场景注入、8 条变异自证证明旧写法确实判红。实测 17/17。"
+}
  ]
 }
