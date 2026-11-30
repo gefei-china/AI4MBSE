@@ -198,16 +198,25 @@ async function loadArtifacts(convId){
   if(!convId) return;
   _artConv = convId;
   // V3: 不再强制展开 art-side，产物列表独立
+  // ★ 2026-11-30：await 之后必须确认「目标会话仍是当前会话」。切会话/切筛选时
+  //   旧请求可能后到，用上一会话的数据覆盖 _artList/_artFiles，而 _artConv 已指向新会话。
+  const _wantConv = String(convId), _wantKind = _artKind || '';
   try{
     const [items, stats, msgRes] = await Promise.all([
       api('/api/artifacts?conversation_id='+convId+(_artKind?'&kind='+encodeURIComponent(_artKind):'')),
       api('/api/artifacts/stats?conversation_id='+convId),
       api(`/api/conversations/${convId}/messages?limit=50`),
     ]);
+    if(String(_artConv) !== _wantConv || String(_artKind || '') !== _wantKind) return;   // 过期响应丢弃
     _artList = items || [];
     _artFiles = collectAttachFiles(msgRes && msgRes.messages);
     renderArtV3List(stats || {total:0});
-  }catch(e){ /* 静默：文件分栏不阻断会话 */ }
+  }catch(e){
+    // 静默：文件分栏不阻断会话。但必须清空，否则界面上留着上一个会话的清单（更像是"这些是本会话的"）。
+    if(String(_artConv) !== _wantConv) return;
+    _artList = []; _artFiles = [];
+    try{ renderArtV3List({total:0}); }catch(x){}
+  }
 }
 // 2026-09-01：会话消息附件 → 文件清单项（url 去重；AI 建模导入的文件也进文件清单）
 function collectAttachFiles(msgs){

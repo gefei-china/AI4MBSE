@@ -37,8 +37,18 @@ async function uxFlush(){
         new Blob([JSON.stringify({events: batch})], {type: 'application/json'}));
       if(ok) return;
     }
-    if(typeof api === 'function'){
-      await api('/api/ux-metrics', {method: 'POST', body: JSON.stringify({events: batch})});
+    // ★ 2026-11-30：这里**不能**复用 api()。api() 在收到 401 时会清登录态并
+    //   location.href 跳登录页；埋点是「不打扰」链路，绝不能因为一次遥测请求
+    //   把正在使用的用户踢走（不支持 sendBeacon 的浏览器才会走到这条分支，但风险真实）。
+    //   裸 fetch + keepalive + 静默失败，符合遥测三不。
+    if(typeof fetch === 'function'){
+      await fetch('/api/ux-metrics', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({events: batch}),
+        credentials: 'same-origin',
+        keepalive: true,
+      }).catch(()=>{});
     }
   }catch(e){ /* 静默丢批（遥测纪律） */ }
 }

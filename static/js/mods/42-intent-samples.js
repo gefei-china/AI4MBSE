@@ -63,6 +63,10 @@ function _isErrMsg(r) {
   if (!r) return '无响应';
   return r.message || r.error || r.reason || '未知原因';
 }
+/* ★ 2026-11-30：api() 在非 2xx 时 resolve {error}（不抛异常），
+   所以「只看 ok===false」会把错误 payload 当成功（评测/导入/补建议都会渲染假结果）。
+   所有写操作统一用 _isFail 判定。 */
+function _isFail(r){ return !r || r.ok === false || !!r.error; }
 
 // ── 加载与渲染 ─────────────────────────────────────────────────────────────
 async function loadIntentSamples() {
@@ -180,8 +184,15 @@ function isRow(s) {
   //   为什么不做成"下拉里直接输入"：canonical 名是路由/历史样本的键，随手输入的
   //   自由文本会立刻造成同义分裂（"需求分析" vs "需求解析" vs "requirement_analysis"）。
   //   走字典新增 = 强制填中文名/别名/示例说法，从源头避免分裂。
+  const _inList = !!label && _isIntents.indexOf(label) >= 0;
   const opts = _isIntents.map(k =>
-    `<option value="${escA(k)}"${k === label ? ' selected' : ''}>${esc(isIntentLabel(k))}</option>`).join('');
+    `<option value="${escA(k)}"${k === label ? ' selected' : ''}>${esc(isIntentLabel(k))}</option>`).join('')
+    // ★ 2026-11-30：存量标签可能不在当前意图字典里（意图下线/自定义）。旧实现不渲染
+    //   任何 selected 项，浏览器默认选中第一项 ⇒ 用户不动下拉直接点「确认」，
+    //   就会把存储的标签静默改成列表里的第一个意图。这里显式补一项并标为选中。
+    + ((label && !_inList)
+        ? `<option value="${escA(label)}" selected>${esc(isIntentLabel(label))}（不在当前意图表中）</option>`
+        : '');
   const ph = label ? '' : '<option value="" selected disabled>（未标注）</option>';
   // 真实次数（后端 real 字段）；缺失时回落 seen_count 并标注为"含回填"
   const _real = (s.real !== undefined && s.real !== null) ? Number(s.real) : null;
@@ -218,7 +229,7 @@ async function isSetIntent(id, v) {
   if (!v) return;
   try {
     const r = await api('/api/intent-samples/' + id, { method: 'PUT', body: JSON.stringify({ intent: v }) });
-    if (r && r.ok === false) { toast.error('改标签失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('改标签失败：' + _isErrMsg(r)); return; }
     toast.success('标签已更新：' + isIntentLabel(v));
     loadIntentSamples();
   } catch (e) { toast.error('改标签失败：' + (e.message || e)); }
@@ -236,7 +247,7 @@ async function isConfirm(id) {
   try {
     // 只传非空 intent：后端 update() 把 intent='' 也当有效赋值，传空会把已有标注清掉
     const r = await api('/api/intent-samples/' + id, { method: 'PUT', body: JSON.stringify({ status: 'confirmed', intent: v }) });
-    if (r && r.ok === false) { toast.error('确认失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('确认失败：' + _isErrMsg(r)); return; }
     toast.success('已确认「' + isIntentLabel(v) + '」，进评测集');
     loadIntentSamples();
   } catch (e) { toast.error('确认失败：' + (e.message || e)); }
@@ -245,7 +256,7 @@ async function isConfirm(id) {
 async function isReject(id) {
   try {
     const r = await api('/api/intent-samples/' + id, { method: 'PUT', body: JSON.stringify({ status: 'rejected' }) });
-    if (r && r.ok === false) { toast.error('驳回失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('驳回失败：' + _isErrMsg(r)); return; }
     toast.success('已驳回（该说法不进评测集）');
     loadIntentSamples();
   } catch (e) { toast.error('驳回失败：' + (e.message || e)); }
@@ -255,7 +266,7 @@ async function isDelete(id) {
   if (!(await confirmDialog('确认删除这条样本？\n删除后不可恢复（同一说法再次被采集时会重新进池）。'))) return;
   try {
     const r = await api('/api/intent-samples/' + id, { method: 'DELETE' });
-    if (r && r.ok === false) { toast.error('删除失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('删除失败：' + _isErrMsg(r)); return; }
     toast.success('已删除');
     loadIntentSamples();
   } catch (e) { toast.error('删除失败：' + (e.message || e)); }
@@ -293,7 +304,7 @@ async function isImport(src) {
   _isBtn(btnId, true, isBuiltin ? '⏳ 导入中…' : '⏳ 回填中…');
   try {
     const r = await api('/api/intent-samples/import', { method: 'POST', body: JSON.stringify(body) });
-    if (!r || r.ok === false) { toast.error('导入失败：' + _isErrMsg(r) + (r && r.path ? '（' + r.path + '）' : '')); return; }
+    if (_isFail(r)) { toast.error('导入失败：' + _isErrMsg(r) + (r && r.path ? '（' + r.path + '）' : '')); return; }
     const extra = isBuiltin ? ''
       : `，扫描 ${r.scanned || 0} 条，命中历史判定 ${r.hint_hit || 0} 条`;
     toast.success(`${isBuiltin ? '内置 29 例' : '历史回填（' + body.source + '）'}：新增 ${r.added || 0} / 更新 ${r.updated || 0}${extra}`);
@@ -311,7 +322,7 @@ async function isSuggest() {
   _isBtn('is-btn-suggest', true, '⏳ 正在识别…');
   try {
     const r = await api('/api/intent-samples/suggest', { method: 'POST', body: JSON.stringify({ limit: n }) });
-    if (!r || r.ok === false) { toast.error('补建议失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('补建议失败：' + _isErrMsg(r)); return; }
     const k = r.updated || 0;
     if (k) toast.success(`本次为 ${k} 条样本给出建议标注（还需人工确认才进评测）`);
     else toast('没有待补建议的样本（缺标签的行已清空）—— 可先「从历史回填」再补建议');
@@ -328,9 +339,9 @@ async function isRunEval() {
     + '<div class="pb" style="font-size:13.5px;color:var(--mut);">⏳ 正在用「已确认」样本逐条真实识别（并绕开意图缓存，避免测到历史结论）…请稍候。</div></div>';
   try {
     const m = await api('/api/intent-samples/run-eval', { method: 'POST', body: '{}' });
-    if (!m || m.ok === false) {
+    if (_isFail(m)) {
       if (box) box.innerHTML = isEvalHtml(m);
-      toast.warn((m && m.message) || '评测未执行');
+      toast.warn(_isErrMsg(m));
       return;
     }
     if (box) box.innerHTML = isEvalHtml(m);
@@ -342,9 +353,9 @@ async function isRunEval() {
 }
 
 function isEvalHtml(m) {
-  if (!m || m.ok === false) {
+  if (_isFail(m)) {
     return `<div class="panel"><div class="ph">评测结果</div>
-      <div class="pb" style="font-size:13.5px;color:var(--amb);">⚠️ ${esc((m && m.message) || '评测未执行')}
+      <div class="pb" style="font-size:13.5px;color:var(--amb);">⚠️ ${esc(_isErrMsg(m))}
         <div style="color:var(--mut);font-size:12.5px;margin-top:6px;line-height:1.65;">
           评测只消费「已确认」样本。可先点「从内置 29 例导入」—— 那 29 例本就是人工整理的标注，入库即 confirmed、直接可评测；
           或给列表里的待确认样本选好标签后逐条「确认」。</div></div></div>`;
@@ -433,7 +444,7 @@ let _isTaxEditName = ''; // 正在编辑的 canonical 名（空=新增）
 async function isLoadTaxonomy() {
   try {
     const d = await api('/api/intent-taxonomy');
-    if (!d || d.ok === false) { toast.error('加载意图字典失败：' + _isErrMsg(d)); return; }
+    if (_isFail(d)) { toast.error('加载意图字典失败：' + _isErrMsg(d)); return; }
     _isTax = d.items || [];
     isRenderTaxonomy(d.missing || []);
   } catch (e) { toast.error('加载意图字典失败：' + (e.message || e)); }
@@ -525,7 +536,7 @@ async function isSaveTax() {
       ? await api('/api/intent-taxonomy/' + encodeURIComponent(_isTaxEditName),
                   { method: 'PUT', body: JSON.stringify(p) })
       : await api('/api/intent-taxonomy', { method: 'POST', body: JSON.stringify(p) });
-    if (!r || r.ok === false) { toast.error('保存失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('保存失败：' + _isErrMsg(r)); return; }
     toast.success(_isTaxEditName ? '已更新意图' : '已新增意图：' + p.name);
     isCloseTaxForm();
     await isLoadTaxonomy();
@@ -537,7 +548,7 @@ async function _isSetTaxStatus(name, status) {
   try {
     const r = await api('/api/intent-taxonomy/' + encodeURIComponent(name),
                         { method: 'PUT', body: JSON.stringify({ status }) });
-    if (!r || r.ok === false) { toast.error('操作失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('操作失败：' + _isErrMsg(r)); return; }
     toast.success(status === 'active' ? '已启用' : '已停用（历史样本仍可解析）');
     await isLoadTaxonomy();
     loadIntentSamples();
@@ -561,7 +572,7 @@ async function isLoadTaxCoverage() {
   if (box) { box.style.display = ''; box.innerHTML = '<div class="loading">统计中…</div>'; }
   try {
     const d = await api('/api/intent-taxonomy/coverage');
-    if (!d || d.ok === false) { toast.error('取覆盖度失败：' + _isErrMsg(d)); return; }
+    if (_isFail(d)) { toast.error('取覆盖度失败：' + _isErrMsg(d)); return; }
     isRenderTaxCoverage(d);
   } catch (e) { toast.error('取覆盖度失败：' + (e.message || e)); }
 }
@@ -622,7 +633,7 @@ async function isTaxSync() {
   _isBtn('is-btn-taxsync', true, '⏳ 计算中…');
   try {
     const p = await api('/api/intent-taxonomy/sync', { method: 'POST', body: JSON.stringify({ apply: false }) });
-    if (!p || p.ok === false) { toast.error('计算派生计划失败：' + _isErrMsg(p)); return; }
+    if (_isFail(p)) { toast.error('计算派生计划失败：' + _isErrMsg(p)); return; }
     const n = Number(p.planned || 0);
     const gaps = (p.gaps || []).length, drift = (p.drift || []).length;
     if (!n) {
@@ -641,7 +652,7 @@ async function isTaxSync() {
       + `缺口 ${gaps} 条 / 漂移 ${drift} 条不会被处理（需人工或后续流量）。\n\n继续写入？`);
     if (!ok) return;
     const r = await api('/api/intent-taxonomy/sync', { method: 'POST', body: JSON.stringify({ apply: true }) });
-    if (!r || r.ok === false) { toast.error('补齐失败：' + _isErrMsg(r)); return; }
+    if (_isFail(r)) { toast.error('补齐失败：' + _isErrMsg(r)); return; }
     toast.success(`已补齐：计划 ${r.planned || 0} 条 / 实改 ${r.changed || 0} 行；剩余缺口 ${r.gaps || 0} 条`);
     await isLoadTaxonomy();
     await isLoadTaxCoverage();

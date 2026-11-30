@@ -45,9 +45,12 @@ function _thinkRow(f, v){
   const val = (v===undefined||v===null) ? '' : v;
   let ctrl;
   if(f.type === 'bool'){
+    // ★ 2026-11-30：只认字符串 '1' 会把服务端返回的真布尔 true 渲染成「关闭」，
+    //   用户一保存就写 0，静默把功能关掉。归一化口径与 35-ctxconfig 保持一致。
+    const _on = (val === true || val === 'true' || val === 1 || val === '1');
     ctrl = `<select id="${id}" data-k="${f.key}" data-t="bool">
-      <option value="1"${String(val)==='1'?' selected':''}>启用</option>
-      <option value="0"${String(val)!=='1'?' selected':''}>关闭</option></select>`;
+      <option value="1"${_on?' selected':''}>启用</option>
+      <option value="0"${_on?'':' selected'}>关闭</option></select>`;
   } else {
     ctrl = `<input id="${id}" data-k="${f.key}" data-t="${f.type}" value="${String(val).replace(/"/g,'&quot;')}"
              placeholder="${f.ph||''}" style="${f.type==='str'?'width:100%;':'width:110px;'}">`;
@@ -129,7 +132,14 @@ async function saveThinkCfg(){
     const el = document.getElementById(id);
     if(!el) return;
     let v = el.value;
-    if(f.type === 'bool') v = (v === '1') ? 1 : 0;
+    if(f.type === 'bool'){ v = (v === '1') ? 1 : 0; }
+    else {
+      // ★ 2026-11-30：留空 = 不修改该项。旧实现把 '' 也提交，后端强制转换后
+      //   会把 thinking_budget / *_max_tokens / autotune_* 写坏（或整批 400）。
+      //   口径对齐 35-ctxconfig 的 saveCtxConfig。
+      v = String(v == null ? '' : v).trim();
+      if(v === '') return;
+    }
     updates[f.key] = v;
   });
   if(!Object.keys(updates).length){ toast('没有修改的配置项'); return; }

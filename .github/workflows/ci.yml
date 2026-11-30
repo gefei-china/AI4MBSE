@@ -579,6 +579,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_frontend_bug5.py
 
+      - name: Guard 前端 bug 第六波修复（18 项 + 4 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_frontend_bug6.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

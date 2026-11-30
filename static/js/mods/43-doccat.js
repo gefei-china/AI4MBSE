@@ -62,7 +62,13 @@ async function kbCategoryPicker(current) {
     document.querySelectorAll('#lbx input[name="kcp-cat"]').forEach(i => i.addEventListener('change', sync));
     document.getElementById('kcp-ok').onclick = () => {
       const r = document.querySelector('#lbx input[name="kcp-cat"]:checked');
-      done(r ? r.value : '');
+      // ★ 2026-11-30：「没选」≠「明确清除」。旧实现无选中时返回 ''，
+      //   上层 kbSetDocCategory 把 '' 当「清除分类」直接 PUT —— 当文档当前类别
+      //   不在列表里（类别被删改 / KB_CATS 拉取失败 / 值不匹配）时，用户只是
+      //   打开弹窗点「保存」，就把该文档的类别标签静默删掉了。
+      //   明确清除有独立按钮（🗑 清除分类），这里保持弹窗并提示。
+      if(!r){ try{ toast('请选择一个类别；如需删除当前分类，请点「🗑 清除分类」'); }catch(e){} return; }
+      done(r.value);
     };
     document.getElementById('kcp-clear').onclick = () => done('');
     document.getElementById('kcp-cancel').onclick = () => done(null);

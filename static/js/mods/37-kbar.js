@@ -80,6 +80,8 @@
       _kbar = document.getElementById('kbar');
       _kinput = document.getElementById('kbar-input');
       _klist = document.getElementById('kbar-list');
+      // 某些布局/页面不渲染命令面板：缺元素时安静退出，不要在这里抛 TypeError
+      if(!_kbar || !_kinput || !_klist) return;
       _kinput.addEventListener('input', e=>_render(e.target.value));
       _kinput.addEventListener('keydown', e=>{
         if(e.key === 'ArrowDown'){ e.preventDefault(); _move(1); }
@@ -112,9 +114,13 @@
   window.closeKbar = closeKbar;
 
   // 命令面板外部点击关闭
-  document.getElementById('kbar').addEventListener('click', e=>{
-    if(e.target.id === 'kbar') closeKbar();
-  });
+  // ★ 2026-11-30：这里在 IIFE 里、且位于主题初始化的**前面**。元素缺失时
+  //   getElementById(...).addEventListener 抛 TypeError 会静默中断整个 IIFE，
+  //   导致后面的 setTheme/showShortcutsHelp 全都没挂上（主题切换直接失效）。
+  { const _kb = document.getElementById('kbar');
+    if(_kb) _kb.addEventListener('click', e=>{
+      if(e.target.id === 'kbar') closeKbar();
+    }); }
 
   // 启动时恢复主题偏好（来自 P1-3 暗色主题）
   try {

@@ -478,10 +478,21 @@ function loadPage(p, tabId) {
 
 // ── 工作台 ──
 async function loadHome() {
-  const d = await api('/api/dashboard');
+  // ★ 2026-11-30：整段兜底。旧实现裸 await + kpis[0]/kpis[1] 无条件解引用：
+  //   接口失败是未捕获 rejection、节点缺失是 TypeError，二者都会中断后续
+  //   「问候 / 资产 / 活动 / 报告」等整块工作台渲染，且控制台之外无任何提示。
+  let d = null;
+  try{
+    d = await api('/api/dashboard');
+    if(!d || d.error) throw new Error((d && d.error) || '工作台数据为空');
+  }catch(e){
+    const box = document.getElementById('home-kpis');
+    if(box) box.innerHTML = `<div style="padding:10px 12px;font-size:13px;color:#C53030;">工作台数据加载失败：${esc(String((e && e.message) || '未知错误'))}（可稍后刷新重试）</div>`;
+    return;
+  }
   const kpis = document.querySelectorAll('#home-kpis .kpi .n');
-  kpis[0].textContent = d.active_conversations;
-  kpis[1].textContent = d.conflicts;
+  if(kpis[0]) kpis[0].textContent = d.active_conversations;
+  if(kpis[1]) kpis[1].textContent = d.conflicts;
   // 2026-09-04 v2：消息通知 chip 已从 UI 移除；如页面里仍存在 todo-count（如旧缓存页），则安全更新；否则静默忽略
   const tc = document.getElementById('todo-count');
   if(tc) tc.textContent = d.conflicts;
