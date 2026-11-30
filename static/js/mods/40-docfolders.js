@@ -127,11 +127,11 @@ function renderDocFolders() {
       : `本目录挂 ${cnt} 份文档`;
     return `<div class="ont-tnd dft-row${sel?' on':''}" data-fid="${f.id}" data-act="select" data-dftkey="f:${f.id}"
         tabindex="-1" draggable="true" style="padding-left:${depth*14+22}px"
-        title="${esc(f.path)}&#10;单击选中 · 双击/F2 重命名 · 拖拽可移动/排序 · Delete 删除 · 行尾 ⋮ 更多操作">`
+        title="${escA(f.path)}&#10;单击选中 · 双击/F2 重命名 · 拖拽可移动/排序 · Delete 删除 · 行尾 ⋮ 更多操作">`
       + arrow
       + `<span class="dft-ico">${hasKids && !collapsed ? '📂' : '📁'}</span>`
       + `<span class="dft-name">${esc(f.name)}</span>`
-      + `<span class="dft-cnt" title="${esc(cntTitle)}">${cnt}</span>`
+      + `<span class="dft-cnt" title="${escA(cntTitle)}">${cnt}</span>`
       // 行尾统一为「⋮」更多按钮（2026-09-28）：此前是 ＋/✕ 两个图标 + 右键菜单三套入口，
       // 同一批动作散在三处（＋ 建子目录 / ✕ 删目录 / 右键全集），既要记两套交互又不能发现全集。
       // 现在收敛为**唯一入口 ⋮**（hover 才显形），菜单里含全部动作。
@@ -172,7 +172,7 @@ function renderDocFolders() {
     <div class="ont-tnd dft-row${allSel?' on':''}" data-fid="" data-act="select" data-dftkey="a" tabindex="-1"
         style="padding-left:22px" title="显示全部文档（不按目录筛选）">
       <span class="dft-ico">📚</span><span class="dft-name">全部文档</span>
-      <span class="dft-cnt" title="${esc(allCntTitle)}">${allTotal}${allMismatch?'<sup style="color:var(--amb);">*</sup>':''}</span>
+      <span class="dft-cnt" title="${escA(allCntTitle)}">${allTotal}${allMismatch?'<sup style="color:var(--amb);">*</sup>':''}</span>
       <span class="dft-more" data-act="more" data-fid="" title="更多操作">⋮</span>
     </div>
     <div class="ont-tnd dft-row${uncSel?' on':''}" data-fid="0" data-act="select" data-dftkey="f:0" tabindex="-1"
@@ -707,7 +707,7 @@ function _dftCtxMenu(anchor, items) {
     if(it.sep) return '<div style="border-top:1px solid var(--line);margin:3px 2px;"></div>';
     const cls = 'rm-item' + (it.red ? ' red' : '');
     const st = it.disabled ? ' style="opacity:.45;cursor:not-allowed;"' : '';
-    const ti = it.disabled ? ` title="${esc(it.why || '当前不可用')}"` : '';
+    const ti = it.disabled ? ` title="${escA(it.why || '当前不可用')}"` : '';
     return `<div class="${cls}" data-dftmi="${i}"${st}${ti}>${esc(it.label)}</div>`;
   }).join('');
   m.addEventListener('click', e=>{

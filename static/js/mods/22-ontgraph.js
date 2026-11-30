@@ -566,8 +566,8 @@ function renderOntGraph() {
       eoF = Math.max(eo, hlBase ? 1 : 0.85);   // 匹配边稍显著（选中仍橙色高亮）
     }
     // 边可点击：点哪条高亮哪条（selectOntEdge 单边选中）
-    s += `<path id="og-edge-${e.idx}" class="og-edge${hlV?' og-flow':''}" data-rel="${esc(e.rel)}" data-src="${esc(e.src)}" data-tgt="${esc(e.tgt)}" d="${p.d}" fill="none" stroke="${hlV?'#D85A30':e.color}" stroke-width="${hlV?2.4:1.2}" opacity="${eoF}"${dashA} style="cursor:pointer;" onclick="selectOntEdge(${e.idx})" marker-end="url(#${hlV?'og-arrow-hl':'og-arrow'})"/>`;
-    s += `<text id="og-lbl-${e.idx}" x="${p.lx}" y="${p.ly-7}" font-size="${dimProps?11:10}" fill="${hlV?'#D85A30':'#5F5E5A'}" font-weight="${hlV?'700':'400'}" text-anchor="middle" opacity="${eoF}" style="cursor:pointer;" onclick="selectOntEdge(${e.idx})">${escQ(e.rel)}</text>`;
+    s += `<path id="og-edge-${e.idx}" class="og-edge${hlV?' og-flow':''}" data-rel="${escA(e.rel)}" data-src="${escA(e.src)}" data-tgt="${escA(e.tgt)}" d="${p.d}" fill="none" stroke="${hlV?'#D85A30':e.color}" stroke-width="${hlV?2.4:1.2}" opacity="${eoF}"${dashA} style="cursor:pointer;" onclick="selectOntEdge(${e.idx})" marker-end="url(#${hlV?'og-arrow-hl':'og-arrow'})"/>`;
+    s += `<text id="og-lbl-${e.idx}" x="${p.lx}" y="${p.ly-7}" font-size="${dimProps?11:10}" fill="${hlV?'#D85A30':'#5F5E5A'}" font-weight="${hlV?'700':'400'}" text-anchor="middle" opacity="${eoF}" style="cursor:pointer;" onclick="selectOntEdge(${e.idx})">${esc(e.rel)}</text>`;
   });
   ents.forEach(n=>{
     const isSel = selName===n.name;
@@ -606,7 +606,7 @@ function renderOntGraph() {
         }
       }
     }
-    s += `<g class="og-node" data-name="${esc(n.name)}" transform="translate(${n.x},${n.y})" style="cursor:grab;opacity:${no};" onmousedown="ogNodeDown(event,'${escQ(n.name)}')" onclick="selectOntType('${escQ(n.name)}',true)" ondblclick="ontGotoEdit('${escQ(n.name)}')" onmouseenter="ogNodeHover('${escQ(n.name)}')" onmouseleave="ogNodeHoverEnd()">
+    s += `<g class="og-node" data-name="${escA(n.name)}" transform="translate(${n.x},${n.y})" style="cursor:grab;opacity:${no};" onmousedown="ogNodeDown(event,'${escQ(n.name)}')" onclick="selectOntType('${escQ(n.name)}',true)" ondblclick="ontGotoEdit('${escQ(n.name)}')" onmouseenter="ogNodeHover('${escQ(n.name)}')" onmouseleave="ogNodeHoverEnd()">
       <circle r="${r.toFixed(1)}" fill="${fill}" stroke="${nstrk}" stroke-width="${sw}"${dashN} style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.16));"/>
       <text y="3.5" font-size="11" text-anchor="middle">${esc(n.icon)}</text>
       <text y="${(r+11).toFixed(1)}" font-size="9.5" fill="#444441" text-anchor="middle" font-weight="500">${esc(n.name.length>7?n.name.slice(0,7)+'…':n.name)}</text>
@@ -665,7 +665,7 @@ let ontTypeEditId = null;
 function populateEntityTypeSelects() {
   // 仅取 type_kind==='entity' 的本体类型（不含实例），Set 去重防重复数据；多选=多域/多值域
   const names = [...new Set((ontData.types||[]).filter(t=>t.type_kind==='entity').map(t=>t.name))];
-  const opts = names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  const opts = names.map(n=>`<option value="${escA(n)}">${esc(n)}</option>`).join('');
   const dom = document.getElementById('ot-domain');
   const rng = document.getElementById('ot-range');
   if(dom) dom.innerHTML = opts;
@@ -680,7 +680,7 @@ function populateOntParentSelect(editId, editName, kind) {
     .filter(t=>t.type_kind===kind && t.name!==editName)
     .map(t=>t.name))];
   el.innerHTML = '<option value="">— 无父类型（顶层）—</option>'
-    + names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    + names.map(n=>`<option value="${escA(n)}">${esc(n)}</option>`).join('');
   if(editId) {
     const t = (ontData.types||[]).find(x=>x.id===editId);
     if(t && t.parent_id) {
@@ -722,8 +722,8 @@ function addPropRow(target, kv) {
   div.style.cssText = 'display:flex;gap:4px;align-items:center;background:#fafafa;border:1px solid var(--line);border-radius:6px;padding:4px 6px;';
   div.innerHTML = `
     <span style="color:var(--mut);font-size:13.5px;cursor:grab;">⠿</span>
-    <input class="pr-k" value="${esc(k)}" placeholder="属性名" style="border:none;background:transparent;width:90px;font-size:13.5px;font-weight:600;">
-    <input class="pr-v" value="${esc(typeof v==='object'?JSON.stringify(v):v)}" placeholder="说明/示例" style="border:none;background:transparent;flex:1;font-size:13.5px;">
+    <input class="pr-k" value="${escA(k)}" placeholder="属性名" style="border:none;background:transparent;width:90px;font-size:13.5px;font-weight:600;">
+    <input class="pr-v" value="${escA(typeof v==='object'?JSON.stringify(v):v)}" placeholder="说明/示例" style="border:none;background:transparent;flex:1;font-size:13.5px;">
     <select class="pr-t" style="border:none;background:transparent;font-size:12.5px;color:var(--mut);">
       <option value="string" ${typ==='string'||typ==='xsd:string'?'selected':''}>string</option>
       <option value="int" ${typ==='int'||typ==='xsd:int'?'selected':''}>int</option>

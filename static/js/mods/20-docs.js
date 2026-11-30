@@ -370,7 +370,7 @@ function fillDocFilterOptions(docs) {
   // 保持既有 option 中已选但本次未出现的上传人（否则筛选态会被静默重置）
   if(upCur) ups.add(upCur);
   upSel.innerHTML = '<option value="">全部上传人</option>'
-    + [...ups].sort().map(u=>`<option value="${esc(u)}">${esc(u)}</option>`).join('');
+    + [...ups].sort().map(u=>`<option value="${escA(u)}">${esc(u)}</option>`).join('');
   upSel.value = upCur;
   // 格式下拉按「分组」组织，共 23 种内置能力 + 数据中发现的额外扩展名
   const groups = [];
@@ -384,12 +384,12 @@ function fillDocFilterOptions(docs) {
     // ⚠️ 分组名字段是 g.name（构建时 {name:c.group, items:[]}）—— 写成 g.group 会得到
     //    esc(undefined)='' → label 静默变空串（实测踩过：下拉分组标题全部消失但不报错）。
     fmHtml += `<optgroup label="${esc(g.name)}">`
-      + g.items.map(c=>`<option value="${esc(c.ext)}" title="${esc(c.note)}">${esc(c.label)}</option>`).join('')
+      + g.items.map(c=>`<option value="${escA(c.ext)}" title="${escA(c.note)}">${esc(c.label)}</option>`).join('')
       + '</optgroup>';
   });
   if(extra.length) {
     fmHtml += '<optgroup label="其他（数据中出现）">'
-      + extra.map(e=>`<option value="${esc(e)}">${esc(e.toUpperCase())}</option>`).join('')
+      + extra.map(e=>`<option value="${escA(e)}">${esc(e.toUpperCase())}</option>`).join('')
       + '</optgroup>';
   }
   fmSel.innerHTML = fmHtml;
@@ -706,7 +706,7 @@ function renderDocs() {
       const isArc = lc === 'archived';
       return `<tr draggable="true" data-drag-doc="${d.id}" oncontextmenu="docContextMenu(event,${d.id})" style="cursor:context-menu;${isDep?'opacity:.55;':''}${isArc?'background:var(--color-bg-muted,#fafbfc);':''}" title="右键：加入会话 / 下载 / 追溯 / 元数据；拖到左栏目录可直接归类">
       <td><input type="checkbox" ${_docSelected.has(d.id)?'checked':''} onchange="toggleDocSelect(${d.id}, this.checked)" title="选中以批量操作"></td>
-      <td><div class="dhc-trigger" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseenter="docHoverEnter(event,${d.id})" onmousemove="docHoverMove(event)" onmouseleave="docHoverLeave()" title="${esc(d.title && d.title !== d.filename ? d.title + '\n' : '')}${esc(d.filename)}"><b>${escQ(d.filename)}</b>${d.origin==='ai_generated'?'<span title="AI 建模产物收编（AI 建模检索默认不消费，可在建模范围中显式开启）" style="cursor:help;">🤖</span>':''}${docExtSuffix(d)}<small style="color:var(--mut);margin-left:5px;">${((d.file_size||0)/1024).toFixed(1)}KB</small></div></td>
+      <td><div class="dhc-trigger" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onmouseenter="docHoverEnter(event,${d.id})" onmousemove="docHoverMove(event)" onmouseleave="docHoverLeave()" title="${escA(d.title && d.title !== d.filename ? d.title + '\n' : '')}${escA(d.filename)}"><b>${esc(d.filename)}</b>${d.origin==='ai_generated'?'<span title="AI 建模产物收编（AI 建模检索默认不消费，可在建模范围中显式开启）" style="cursor:help;">🤖</span>':''}${docExtSuffix(d)}<small style="color:var(--mut);margin-left:5px;">${((d.file_size||0)/1024).toFixed(1)}KB</small></div></td>
       <td style="font-size:13.5px;">${esc(d.uploaded_by||'-')}</td>
       <td style="font-size:12.5px;color:var(--mut);white-space:nowrap;">${esc((d.created_at||'').slice(0,16))}</td>
       <td style="cursor:pointer;" onclick="kbSetDocCategory(${d.id}, '${escQ(d.knowledge_category||'')}')" title="点击设置知识类别（设计方法知识/设计资产）">${kbCatLabel(d.knowledge_category)}</td>
@@ -715,10 +715,10 @@ function renderDocs() {
         // 所属目录（2026-09-21）：未归类显示为可点的兜底入口——「不整理也能被发现」是既有承诺
         const fid = d.folder_id || 0;
         return fid > 0
-          ? `<span style="cursor:pointer;color:var(--blue-d);" onclick="docSelectFolder(${fid})" title="点击查看该目录（右键可用「移动到…」改变归属）">📁 ${escQ(docFolderName(fid) || ('#'+fid))}</span>`
+          ? `<span style="cursor:pointer;color:var(--blue-d);" onclick="docSelectFolder(${fid})" title="点击查看该目录（右键可用「移动到…」改变归属）">📁 ${esc(docFolderName(fid) || ('#'+fid))}</span>`
           : `<span style="color:var(--mut);cursor:pointer;" onclick="docSelectFolder(0)" title="点击查看全部未归类文档">📥 未归类</span>`;
       })()}</td>
-      <td>${d.version||'-'}</td>
+      <td>${esc(d.version||'-')}</td>
       <td><b>${d.chunk_count||0}</b></td>
 
       ${_fileExtractEnabled?'<td>'+extCell+'</td>':''}
@@ -1078,7 +1078,7 @@ async function viewDocTrace(id) {
       <small style="color:var(--mut);">chunk#${c.chunk_index} ${c.section?'· '+esc(c.section):''} · ${c.embed_version}</small>
       <div style="margin-top:3px;">${esc(c.content)}</div>
     </div>`).join('') || '<div style="color:var(--mut);font-size:13.5px;">无分块</div>';
-  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${e.id}')" style="cursor:pointer;">${escQ(e.name)}(${e.entity_type})</span>`).join(' ') || '-';
+  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${e.id}')" style="cursor:pointer;">${esc(e.name)}(${e.entity_type})</span>`).join(' ') || '-';
   openPanel(`📚 文档追溯：${d.filename}`, `
     <div class="kv"><span>标题</span><b>${esc(d.title||'-')}</b></div>
     <div class="kv"><span>作者 / 版本</span><b>${esc(d.author||'-')} / ${d.version}</b></div>

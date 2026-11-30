@@ -449,7 +449,7 @@ function renderMessage(m) {
   html += `<div class="body" style="min-width:0;">`;   // ② 正文
   if(_userFold){
     // 折叠容器：默认只显示 USER_FOLD_LINES 行高度，点「展开」看全文
-    html += `<div class="user-fold collapsed" id="uf-${esc(String(m.id||Math.random().toString(36).slice(2,8)))}"`
+    html += `<div class="user-fold collapsed" id="uf-${escA(String(m.id||Math.random().toString(36).slice(2,8)))}"`
           + ` data-lines="${_userFold.lines}">${contentHtml}</div>`
           + `<div class="uf-bar"><button class="uf-btn" onclick="toggleUserFold(this)">`
           + `展开全部（共约 ${_userFold.lines} 行，${_raw_len_hint(_raw)} 字）</button></div>`;
@@ -508,8 +508,8 @@ function renderMessage(m) {
       html += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">' + atts.map(a=>{
         const _at = pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''});
         const _tip = '点击预览源文件：' + esc(a.filename||'附件');
-        if(a.is_image) return `<img src="${esc(a.url)}" alt="${esc(a.filename||'image')}"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="max-width:160px;max-height:120px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;">`;
-        return `<span class="attach-chip"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="cursor:pointer;"><span class="an">📄 ${escQ(a.filename||'附件')}</span></span>`;
+        if(a.is_image) return `<img src="${escA(a.url)}" alt="${escA(a.filename||'image')}"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="max-width:160px;max-height:120px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;">`;
+        return `<span class="attach-chip"${_at} onclick="pvOpenFromEl(this)" title="${_tip}" style="cursor:pointer;"><span class="an">📄 ${esc(a.filename||'附件')}</span></span>`;
       }).join('') + '</div>';
     }
   }

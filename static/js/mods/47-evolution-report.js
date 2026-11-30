@@ -63,11 +63,11 @@
     // ★真闭环：引擎给了 action 才渲染按钮
     if (it.action) {
       const alts = (it.action.alt || []).map(a =>
-        `<button class="btn sm" data-ev-act="${esc(a.payload.decision)}" data-ev-path="${esc(it.action.path)}">${esc(a.label)}</button>`).join('');
+        `<button class="btn sm" data-ev-act="${escA(a.payload.decision)}" data-ev-path="${escA(it.action.path)}">${esc(a.label)}</button>`).join('');
       return `<div style="padding:8px 0;border-bottom:1px solid var(--line);">
         ${head('')}
         <div style="display:flex;align-items:center;gap:8px;">
-          <button class="btn sm pri" data-ev-act="${esc(it.action.payload.decision)}" data-ev-path="${esc(it.action.path)}">${esc(it.action.label)}</button>
+          <button class="btn sm pri" data-ev-act="${escA(it.action.payload.decision)}" data-ev-path="${escA(it.action.path)}">${esc(it.action.label)}</button>
           ${alts}
         </div>
         ${it.detail ? `<div style="font-size:12.5px;color:var(--mut);padding:0 0 8px;">${esc(it.detail)}</div>` : ''}

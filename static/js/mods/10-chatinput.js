@@ -293,7 +293,7 @@ function renderAttachProjectList(){
     const icon = d.is_image ? '🖼' : (isArt ? (d.art_kind === 'sysml' ? '🧩' : d.art_kind === 'code' ? '💻' : '📦') : fileIcon(d.filename || ''));
     const src = isArt ? ('会话产物 · ' + (d.file_type || '产物'))
                       : ('会话附件' + (d.doc_id ? ' · 已入库' : ''));
-    return `<div onclick="attachConvFile(${gi})" style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:background .12s;" title="${esc(d.filename||'')}">
+    return `<div onclick="attachConvFile(${gi})" style="display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:background .12s;" title="${escA(d.filename||'')}">
       <span style="font-size:19.5px;">${icon}</span>
       <div style="flex:1;min-width:0;">
         <div style="font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.filename || '未命名')}</div>
@@ -645,7 +645,7 @@ function renderAttachBar(){
   if(!pendingAttachments.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   bar.style.display='flex';
   bar.innerHTML = pendingAttachments.map((a,i)=>`
-    <span class="attach-chip"${pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''})} onclick="pvOpenFromEl(this)" title="点击预览源文件：${esc(a.filename||'')}" style="cursor:pointer;">${a.is_image?`<img src="${esc(a.url)}" alt="">`:'📄'}<span class="an" title="${esc(a.filename)}">${escQ(a.filename)}</span>${a.doc_id?'<span style="font-size:12px;color:var(--grn,#2f855a);flex:none;">已入库</span>':''}<span class="rm" onclick="event.stopPropagation();removeAttach(${i})" title="移除附件">✕</span></span>`).join('');
+    <span class="attach-chip"${pvDataAttrs({doc_id:a.doc_id, filename:a.filename||'', url:a.url||''})} onclick="pvOpenFromEl(this)" title="点击预览源文件：${escA(a.filename||'')}" style="cursor:pointer;">${a.is_image?`<img src="${escA(a.url)}" alt="">`:'📄'}<span class="an" title="${escA(a.filename)}">${esc(a.filename)}</span>${a.doc_id?'<span style="font-size:12px;color:var(--grn,#2f855a);flex:none;">已入库</span>':''}<span class="rm" onclick="event.stopPropagation();removeAttach(${i})" title="移除附件">✕</span></span>`).join('');
 }
 function removeAttach(i){ pendingAttachments.splice(i,1); renderAttachBar(); }
 let activeScopes = [];                 // 当前选择的多个建模范围 [{id,name,mode,doc_names}]
@@ -657,7 +657,7 @@ function renderScopeChip(){
   if(!bar) return;
   if(!activeScopes.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   bar.style.display='flex';
-  bar.innerHTML = activeScopes.map((s,i)=>`<span class="attach-chip"><span class="an">🎯 范围：${escQ(s.name)}${s.mode!=='doc'?'（片段）':''}</span><span class="rm" onclick="scopeUnselect(${i})" title="取消该范围">✕</span></span>`).join('');
+  bar.innerHTML = activeScopes.map((s,i)=>`<span class="attach-chip"><span class="an">🎯 范围：${esc(s.name)}${s.mode!=='doc'?'（片段）':''}</span><span class="rm" onclick="scopeUnselect(${i})" title="取消该范围">✕</span></span>`).join('');
 }
 function scopeUnselect(i){ activeScopes.splice(i,1); renderScopeChip(); }
 function scopeIsSel(id){ return activeScopes.some(s=>s.id===id); }
@@ -797,7 +797,7 @@ function scopeSelectSection(btn, on){
 async function scopeBuildChunkPane(){
   const el = document.getElementById('scope-pane-chunk'); if(!el) return;
   let _opts = '<option value="">选择文档…</option>';
-  try{ const _dd = (await api('/api/documents')) || []; _scopeDocChunks = []; _opts += _dd.map(d=>`<option value="${d.id}::${esc(d.filename)}">${esc(d.filename)}</option>`).join(''); }catch(_e){}
+  try{ const _dd = (await api('/api/documents')) || []; _scopeDocChunks = []; _opts += _dd.map(d=>`<option value="${d.id}::${escA(d.filename)}">${esc(d.filename)}</option>`).join(''); }catch(_e){}
   el.innerHTML = `<div style="margin-bottom:6px;"><b>范围名称</b></div>
 <input id="scope-chunk-name" placeholder="范围名称（默认=文档名）" style="border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:14.5px;width:100%;box-sizing:border-box;margin-bottom:8px;">
 <div style="margin-bottom:6px;"><b>文档切片</b><span style="color:var(--mut);font-size:12.5px;"> 选文档→加载分片→勾选切片（可「全选全部」）</span></div>
@@ -822,7 +822,7 @@ async function scopeLoadDoc(){
     let g = '<div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>'+escQ(fn)+'</b> <button class="btn sm" onclick="scopeSelectAll(true)">全选全部</button><button class="btn sm ghost" onclick="scopeSelectAll(false)">清空</button> <span id="scope-chunk-sel-n" style="color:var(--mut);font-size:12.5px;">已选 0 切片</span></div>';
     Object.entries(groups).forEach(([sec,arr])=>{
       g += '<div class="scope-sec" style="margin-bottom:4px;">';
-      g += `<div style="margin:6px 0 2px;display:flex;align-items:center;gap:6px;"><b style="font-size:12.5px;">${escQ(sec)}</b><button class="btn sm ghost" onclick="scopeSelectSection(this,true)">本节约</button><button class="btn sm ghost" onclick="scopeSelectSection(this,false)">本节清空</button></div>`;
+      g += `<div style="margin:6px 0 2px;display:flex;align-items:center;gap:6px;"><b style="font-size:12.5px;">${esc(sec)}</b><button class="btn sm ghost" onclick="scopeSelectSection(this,true)">本节约</button><button class="btn sm ghost" onclick="scopeSelectSection(this,false)">本节清空</button></div>`;
       arr.forEach(c=>{
         const cc = c.content || '';
         g += `<label style="display:flex;gap:6px;align-items:flex-start;font-size:12.5px;padding:2px 4px;cursor:pointer;">

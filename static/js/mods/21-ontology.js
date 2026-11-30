@@ -433,7 +433,7 @@ async function renderBatchConfirm(){
   batches = (batches || []).filter(b=>(b.pending_n||0) > 0);
   if(sel.options.length === 0){
     sel.innerHTML = '<option value="">— 选择待确认批次 —</option>' +
-      batches.map(b=>`<option value="${esc(b.batch_id)}">${esc(String(b.batch_id).slice(0,12))}…（待审 ${b.pending_n}${b.source_docs&&b.source_docs[0]?' · 来源 '+esc(String(b.source_docs[0]).slice(0,16)):''}）</option>`).join('');
+      batches.map(b=>`<option value="${escA(b.batch_id)}">${esc(String(b.batch_id).slice(0,12))}…（待审 ${b.pending_n}${b.source_docs&&b.source_docs[0]?' · 来源 '+esc(String(b.source_docs[0]).slice(0,16)):''}）</option>`).join('');
   }
   const bid = sel.value;
   if(!bid){ bodyEl.innerHTML = '<div style="font-size:13.5px;color:var(--mut);">选择批次后查看分档统计，按消歧策略重新确认（生成待审三元组）。</div>'; return; }
@@ -694,7 +694,7 @@ async function openOntSettings(){
     openPanel('⚙ 本体设置（Project Settings）', `
       <div style="max-width:520px;">
         ${row('命名空间 Namespace IRI','新建实体 IRI 的前缀',
-          `<input id="ont-set-ns" value="${esc(m.namespace||'')}" placeholder="http://www.example.org/ontology#" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13.5px;font-family:ui-monospace,Consolas,monospace;">`)}
+          `<input id="ont-set-ns" value="${escA(m.namespace||'')}" placeholder="http://www.example.org/ontology#" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13.5px;font-family:ui-monospace,Consolas,monospace;">`)}
         ${row('IRI 生成策略','hash-name=命名空间+实体名（推荐，可读）；uuid=随机 UUID；user-supplied=新建时人工填写',
           `<select id="ont-set-strategy" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13.5px;">
             <option value="hash-name"${m.iri_strategy==='hash-name'?' selected':''}>hash-name — 命名空间 + 实体名（可读，Protégé 默认）</option>
@@ -702,7 +702,7 @@ async function openOntSettings(){
             <option value="user-supplied"${m.iri_strategy==='user-supplied'?' selected':''}>user-supplied — 新建时人工填写</option>
           </select>`)}
         ${row('默认前缀 prefix','RDF/XML / Turtle 导出时的 @prefix 名（如 mbse）',
-          `<input id="ont-set-prefix" value="${esc(m.default_prefix||'')}" placeholder="留空则与命名空间保持一致" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13.5px;">`)}
+          `<input id="ont-set-prefix" value="${escA(m.default_prefix||'')}" placeholder="留空则与命名空间保持一致" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:13.5px;">`)}
         <div style="font-size:12.5px;color:var(--mut);line-height:1.7;background:var(--blue-l);border:1px solid var(--line);border-radius:6px;padding:8px 10px;">
           策略仅影响<b>后续新建</b>实体的 IRI；已有实体 IRI 不变。实体改名时，自动生成的 IRI 跟随新名，人工改过的 IRI 保留。
         </div>
@@ -755,8 +755,8 @@ async function openOntVersionHistory(){
       const d = r.diff;
       if(!d) return '';
       const p = [];
-      if(d.added && d.added.length) p.push(`<span class="st ok" title="新增：${esc(d.added.slice(0,8).join('、'))}${d.added.length>8?' …':''}">+${d.added.length} 新增</span>`);
-      if(d.removed && d.removed.length) p.push(`<span class="st r" title="删除：${esc(d.removed.slice(0,8).join('、'))}${d.removed.length>8?' …':''}">−${d.removed.length} 删除</span>`);
+      if(d.added && d.added.length) p.push(`<span class="st ok" title="新增：${escA(d.added.slice(0,8).join('、'))}${d.added.length>8?' …':''}">+${d.added.length} 新增</span>`);
+      if(d.removed && d.removed.length) p.push(`<span class="st r" title="删除：${escA(d.removed.slice(0,8).join('、'))}${d.removed.length>8?' …':''}">−${d.removed.length} 删除</span>`);
       if(d.dom_changed) p.push(`<span class="st b">${d.dom_changed} 域值域变更</span>`);
       return p.join(' ');
     };
@@ -773,7 +773,7 @@ async function openOntVersionHistory(){
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <b style="color:var(--blue-d);min-width:64px;">${esc(r.version_label)}</b>
           <span class="st ok" title="已发布（稳定基线）">✅ 已发布</span>
-          ${_rs(r) ? '' : `<span class="st r" title="${esc(_rsReason(r))}">⛔ 不可回滚</span>`}
+          ${_rs(r) ? '' : `<span class="st r" title="${escA(_rsReason(r))}">⛔ 不可回滚</span>`}
           ${_compatBadge(r)}
           ${r.active?'<span class="tag" style="border:1px solid var(--grn,#2f855a);color:var(--grn,#2f855a);" title="当前消费基线：AI 语义注入/图谱/导出以该版本为准">📌 消费基线（启用中）</span>':''}
           <span style="flex:1;"></span>
@@ -782,7 +782,7 @@ async function openOntVersionHistory(){
             ? `<button class="btn sm" style="padding:1px 8px;font-size:12.5px;" onclick="activateOntVersion(${r.id})" title="启用该版本为消费基线（快照不删，版本不可变）">▶ 启用</button>`
             : ''}
           ${!r.active && _ontVerPerm && !_rs(r)
-            ? `<button class="btn sm ghost" disabled style="padding:1px 8px;font-size:12.5px;cursor:not-allowed;opacity:.6;" title="${esc(_rsReason(r))}">▶ 启用（不可用）</button>`
+            ? `<button class="btn sm ghost" disabled style="padding:1px 8px;font-size:12.5px;cursor:not-allowed;opacity:.6;" title="${escA(_rsReason(r))}">▶ 启用（不可用）</button>`
             : ''}
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:3px;">
@@ -806,8 +806,8 @@ async function openOntVersionHistory(){
               const[_la,_lc]=_logAct[l.action]||[l.action,'g'];
               return `<div style="display:flex;gap:6px;align-items:center;padding:3px 2px;font-size:12.5px;color:var(--mut);">
               <span class="st ${_lc}" style="font-size:11.5px;padding:0 5px;">${_la}</span>
-              <b style="color:var(--blue-d);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;" title="${esc(nm)}">${esc(nm)}</b>
-              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ontChangeSummary({action:l.action,before:b,after:a}))}">${esc(ontChangeSummary({action:l.action,before:b,after:a}))}</span>
+              <b style="color:var(--blue-d);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;" title="${escA(nm)}">${esc(nm)}</b>
+              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(ontChangeSummary({action:l.action,before:b,after:a}))}">${esc(ontChangeSummary({action:l.action,before:b,after:a}))}</span>
               <span style="color:#aaa;flex:none;">${esc((l.created_at||'').slice(0,16))} · ${esc(l.operator||'')}</span>
             </div>`;}).join('')}
           </div>
@@ -820,7 +820,7 @@ async function openOntVersionHistory(){
             ${draftRows.map(r=>`<div style="display:flex;gap:6px;align-items:center;padding:3px 2px;font-size:12.5px;color:var(--mut);">
               <span style="min-width:52px;color:#888;">${esc(r.version_label)}</span>
               <span class="st ${_typeCls[r.change_type]||'g'}" style="font-size:11.5px;padding:0 5px;">${_typeLbl[r.change_type]||esc(r.change_type)}</span>
-              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.summary||'')}">${esc(r.summary||'')}</span>
+              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(r.summary||'')}">${esc(r.summary||'')}</span>
               <span style="color:#aaa;flex:none;">${esc((r.created_at||'').slice(0,16))} · ${esc(r.operator||'')}</span>
             </div>`).join('')}
           </div>
@@ -831,7 +831,7 @@ async function openOntVersionHistory(){
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
         <b style="color:var(--blue-d);font-size:14.5px;">${releasedRows.length ? '已发布 '+esc(_activeRel.version_label||'') : '尚未发布'}</b>
         ${v.dirty?`<span class="st w" title="最近 ${v.pending} 条编辑留痕晚于当前基线发布时间——编辑只记录不升版本，点「发布当前数据」生成新版本">🟡 ${v.pending} 条未发布变更</span>`:''}
-        ${v.publish_gate?`<span class="st ${v.publish_gate==='warn'?'r':v.publish_gate==='high'?'b':''}" title="发布门禁档位（设置页 ontology.publish_gate 可调）：${esc(v.publish_gate_desc||'')}——发布前按「待发布编辑态数据」跑一致性体检，未过档位即拦截">🚦 门禁 ${esc(v.publish_gate)}（${esc(v.publish_gate_desc||'')}）</span>`:''}
+        ${v.publish_gate?`<span class="st ${v.publish_gate==='warn'?'r':v.publish_gate==='high'?'b':''}" title="发布门禁档位（设置页 ontology.publish_gate 可调）：${escA(v.publish_gate_desc||'')}——发布前按「待发布编辑态数据」跑一致性体检，未过档位即拦截">🚦 门禁 ${esc(v.publish_gate)}（${esc(v.publish_gate_desc||'')}）</span>`:''}
         ${_ontVerPerm
           ? `<button class="btn sm" style="padding:3px 12px;font-size:13.5px;" onclick="publishOntology()" title="将当前编辑的本体数据发布为新版本（按变更 diff 自动定 SemVer：破坏性=major/新增=minor，生成不可变快照并设为消费基线；发布前过门禁档位检查）">🚀 发布当前数据</button>
              <button class="btn sm ghost" style="padding:3px 10px;font-size:13.5px;" onclick="openOntMigrations()" title="本体变更→实例迁移计划列表（发布时自动生成，支持预演与确认执行；也可手动扫描历史悬空实例）">🧩 实例迁移</button>`
@@ -898,7 +898,7 @@ async function openOntMigrations(){
           <span style="color:var(--blue-d);">${esc(o.target)}</span>
           <span style="color:var(--mut);">影响 ${o.affected} 条</span>
           ${_violBtn}
-          <span style="flex:1;min-width:120px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;" title="${esc(o.note||'')}">${esc(o.note||esc((o.payload||{}).reason||''))}</span>
+          <span style="flex:1;min-width:120px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;" title="${escA(o.note||'')}">${esc(o.note||esc((o.payload||{}).reason||''))}</span>
         </div>`;
       }).join('');
       const act = p.pending
@@ -998,7 +998,7 @@ async function viewOntVersionSnapshot(vid){
     const children = {};
     types.forEach(t=>{ if(t.parent_id && byId[t.parent_id]) (children[t.parent_id]=children[t.parent_id]||[]).push(t); });
     const roots = types.filter(t=>t.type_kind==='entity' && !(t.parent_id && byId[t.parent_id]));
-    const walk = (t, d) => `<div style="padding:2px 0 2px ${d*14}px;font-size:13.5px;${d?'color:var(--mut);':''}" title="${esc(t.description||'')}">${d?'⤷ ':''}${esc(t.icon||'🛰')} ${esc(t.name)}</div>` + (children[t.id]||[]).map(c=>walk(c,d+1)).join('');
+    const walk = (t, d) => `<div style="padding:2px 0 2px ${d*14}px;font-size:13.5px;${d?'color:var(--mut);':''}" title="${escA(t.description||'')}">${d?'⤷ ':''}${esc(t.icon||'🛰')} ${esc(t.name)}</div>` + (children[t.id]||[]).map(c=>walk(c,d+1)).join('');
     const entsHtml = roots.map(t=>walk(t,0)).join('') || '<div style="color:var(--mut);font-size:13.5px;">无</div>';
     // 关系：域 → 值域
     const relsHtml = byKind.relation.map(t=>{
@@ -1439,13 +1439,13 @@ function ontPropsRefHtml(t){
     const al=avMap[a.name]||[];
     const inhFrom=src==='inherit'?(ontEntParentChain(t.name).find(cn=>ontAttrDomains(a).includes(cn))||'父类'):'';
     return `<div class="ent-ref-row" style="display:flex;gap:6px;align-items:center;background:#fafafa;border:1px solid var(--line);border-radius:6px;padding:4px 8px;">
-      <span style="width:96px;flex:none;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(a.name)}">${esc(a.name)}</span>
+      <span style="width:96px;flex:none;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(a.name)}">${esc(a.name)}</span>
       ${badge(esc(xsd),'#E6F1FB','#185FA5')}
       ${src==='own'?badge('本类','#E5F6E8','#1B7A2F'):badge('继承 · '+esc(inhFrom),'#F2EDFB','#6B46B8')}
       <span style="flex:1;"></span>
       <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;" title="创建实例时必填（缺则校验报错）"><input type="checkbox" ${req.has(a.name)?'checked':''} onchange="ontEntToggleRestr('required','${ontJs(a.name)}',this.checked)">必填</label>
       <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;" title="值在所有实例中唯一（防重）"><input type="checkbox" ${uniq.has(a.name)?'checked':''} onchange="ontEntToggleRestr('unique','${ontJs(a.name)}',this.checked)">唯一</label>
-      <input title="允许值，逗号分隔；留空=不约束（失焦/回车写回）" value="${esc(Array.isArray(al)?al.join(', '):'')}" placeholder="允许值…" style="flex:2;min-width:100px;border:1px solid var(--line);border-radius:5px;padding:2px 6px;font-size:12.5px;" onchange="ontEntSetAllowed('${ontJs(a.name)}',this.value)">
+      <input title="允许值，逗号分隔；留空=不约束（失焦/回车写回）" value="${escA(Array.isArray(al)?al.join(', '):'')}" placeholder="允许值…" style="flex:2;min-width:100px;border:1px solid var(--line);border-radius:5px;padding:2px 6px;font-size:12.5px;" onchange="ontEntSetAllowed('${ontJs(a.name)}',this.value)">
       ${src==='own'?`<span title="解绑：从该数据属性的 适用类型(domain) 移除本类" style="flex:none;color:var(--mut);cursor:pointer;font-size:14.5px;padding:0 2px;" onclick="ontEntUnbindAttr('${ontJs(a.name)}')">✕</span>`:''}
     </div>`;
   };
@@ -1496,7 +1496,7 @@ function ontBindAttrModal(){
     <div style="font-size:13.5px;color:var(--mut);margin:4px 0 8px;line-height:1.6;">勾选要挂到「${esc(t.name)}」的数据属性，确定后<b>立即写入</b>其 适用类型（rdfs:domain）。</div>
     <div style="display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto;margin-bottom:4px;">
       ${cands.map(a=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;font-size:13.5px;cursor:pointer;">
-        <input type="checkbox" class="bd-chk" value="${esc(a.name)}">
+        <input type="checkbox" class="bd-chk" value="${escA(a.name)}">
         <b>${esc(a.name)}</b>
         <span style="color:var(--mut);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(String(_asObj(a.constraints).xsd_type||'string').replace(/^xsd:/,''))}${a.description?' · '+esc(String(a.description).slice(0,40)):''}</span>
       </label>`).join('')}
@@ -1629,7 +1629,7 @@ function renderOntTree(){
     box.innerHTML = attrs.length ? attrs.map(a=>{
       const sel=ontSelected && ontSelected.kind==='type' && ontSelected.name===a.name;
       const xsd=(a.constraints&&a.constraints.xsd_type)||'';
-      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(a.name)}" title="${esc(a.description||'')}"><span style="color:var(--mut);">◆</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escQ(a.name)}</span><span style="color:var(--mut);font-size:12px;">${escQ(xsd)}</span><span class="ont-del" title="删除该数据属性类型" onclick="event.stopPropagation();deleteOntType(${a.id})">✕</span></div>`;
+      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(a.name)}" title="${escA(a.description||'')}"><span style="color:var(--mut);">◆</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</span><span style="color:var(--mut);font-size:12px;">${esc(xsd)}</span><span class="ont-del" title="删除该数据属性类型" onclick="event.stopPropagation();deleteOntType(${a.id})">✕</span></div>`;
     }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无数据属性类型</div>';
     return;
   }
@@ -1639,7 +1639,7 @@ function renderOntTree(){
       const av=(r.constraints&&r.constraints.allowed_values)||{};
       const g=Array.isArray(av.tgt)?av.tgt.join('/'):(av.tgt||'—');
       const sel=ontSelected && ontSelected.kind==='type' && ontSelected.name===r.name;
-      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(r.name)}" title="${esc(r.name)}"><span style="color:var(--mut);">◇</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escQ(r.name)}</span><span class="ont-del" title="删除该对象属性类型" onclick="event.stopPropagation();deleteOntType(${r.id})">✕</span></div>`;
+      return `<div class="ont-tnd${sel?' on':''}" onclick="${clk(r.name)}" title="${escA(r.name)}"><span style="color:var(--mut);">◇</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.name)}</span><span class="ont-del" title="删除该对象属性类型" onclick="event.stopPropagation();deleteOntType(${r.id})">✕</span></div>`;
     }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无关系类型</div>';
     return;
   }
@@ -1655,7 +1655,7 @@ function renderOntTree(){
       else if(fsetT.ancestors.includes(t.name)) tag = ' <span style="color:var(--mut);font-size:11.5px;">↑祖先</span>';
       else tag = ' <span style="color:#A08B3C;font-size:11.5px;">·关联</span>';
     }
-    return `<div class="ont-tnd${sel?' on':''}${dim?' ont-dimmed':''}" style="padding-left:${depth*16+8}px" onclick="${clk(t.name)}" title="${esc(t.description||'')}${dim?'（非聚焦节点，点击可切换聚焦）':''}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth?'<span style="color:var(--mut);">⤷ </span>':''}${escQ(t.name)}${tag}</span><span class="ont-tadd" title="新增子类（挂到「${esc(t.name)}」下）" onclick="event.stopPropagation();ontQuickCreate('entity','${ontJs(t.name)}')">＋</span><span class="ont-del" title="删除该类（子类挂靠父类型，实例不再受约束）" onclick="event.stopPropagation();deleteOntType(${t.id})">✕</span></div>`;
+    return `<div class="ont-tnd${sel?' on':''}${dim?' ont-dimmed':''}" style="padding-left:${depth*16+8}px" onclick="${clk(t.name)}" title="${escA(t.description||'')}${dim?'（非聚焦节点，点击可切换聚焦）':''}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${depth?'<span style="color:var(--mut);">⤷ </span>':''}${esc(t.name)}${tag}</span><span class="ont-tadd" title="新增子类（挂到「${escA(t.name)}」下）" onclick="event.stopPropagation();ontQuickCreate('entity','${ontJs(t.name)}')">＋</span><span class="ont-del" title="删除该类（子类挂靠父类型，实例不再受约束）" onclick="event.stopPropagation();deleteOntType(${t.id})">✕</span></div>`;
   }).join('') : '<div style="color:var(--mut);font-size:12.5px;padding:6px;">暂无类</div>';
 }
 // 写回：PUT 类型（constraints/parent 可变，其余保留原值）
@@ -1768,7 +1768,7 @@ function ontInlineAdd(kind, anchorEl){
   const wrap=document.createElement('span');
   wrap.style.cssText='display:inline-flex;gap:4px;align-items:center;vertical-align:middle;';
   const entOpts=(ontData.types||[]).filter(x=>x.type_kind==='entity')
-    .map(x=>`<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('');
+    .map(x=>`<option value="${escA(x.name)}">${esc(x.name)}</option>`).join('');
   const _dlId='ont-dl-'+kind+'-'+Date.now();
   const _dlHtml='<datalist id="'+_dlId+'">'+entOpts+'</datalist>';
   if(kind==='parent'){
@@ -1925,7 +1925,7 @@ function renderOntDesc(){
   if(t.type_kind==='attribute'){ box.innerHTML=renderOntDescAttr(t,cons); return; }
   // 2026-09-08 编辑整合：头部=名称行内编辑 + 类型 badge + 生命周期 badge；「✏️ 编辑」仅滑窗降级模式渲染
   let h=`<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-    <span style="font-size:20.5px;font-weight:600;cursor:text;border-bottom:1px dashed transparent;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${escQ(t.name)}</span>
+    <span style="font-size:20.5px;font-weight:600;cursor:text;border-bottom:1px dashed transparent;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${esc(t.name)}</span>
     <span class="ont-mono" style="font-size:12.5px;color:var(--mut);">${isRel?'owl:ObjectProperty':'owl:Class'}</span>
     ${ontStatusBadge(t)}
     <span style="flex:1"></span><span id="ont-flash" style="display:none;font-size:12.5px;color:var(--grn);">已写回</span>
@@ -1933,7 +1933,7 @@ function renderOntDesc(){
   // 四轮调整：中栏右上角「🗑 删除」已移除——删除统一走左栏树节点悬停 ✕ / 图谱右栏详情
   h+=`<div style="display:flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;color:var(--mut);">
     <span style="background:var(--blue-l);border:1px solid var(--line);padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;color:var(--blue-d);">IRI</span>
-    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${escQ(t.iri||'—')}</span>
+    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${esc(t.iri||'—')}</span>
     <button class="btn sm ghost" style="padding:0 6px;font-size:12.5px;" onclick="editEntityIri(${t.id})" title="修改 IRI">🔗</button>
   </div>`;
   if(isRel){
@@ -2019,7 +2019,7 @@ function renderOntSide(){
   if(!isRel){
     h+=`<div style="font-size:12.5px;color:var(--mut);letter-spacing:.4px;">实例 <span style="letter-spacing:0;">Instances</span></div>
       <div style="margin-top:6px;"><span class="ont-chip"><b>${b.total||0} 个</b></span>
-      <button class="btn sm ghost" style="margin-left:6px;padding:1px 8px;font-size:12.5px;" onclick="try{go('kb','kb-d')}catch(e){}" title="按当前工作分支加载实例子集（本体为全局 Schema，不随分支隔离）">在图谱工作区查看（${escQ(getCurrentBranch())}）→</button></div>
+      <button class="btn sm ghost" style="margin-left:6px;padding:1px 8px;font-size:12.5px;" onclick="try{go('kb','kb-d')}catch(e){}" title="按当前工作分支加载实例子集（本体为全局 Schema，不随分支隔离）">在图谱工作区查看（${esc(getCurrentBranch())}）→</button></div>
       <div style="font-size:12px;color:var(--mut);margin-top:4px;">已评 ${b.reviewed||0} · 待审 ${b.candidate||0} · 全分支合计</div>`;
   }
   h+=`<div style="font-size:12.5px;color:var(--mut);letter-spacing:.4px;margin-top:14px;">注释 <span style="letter-spacing:0;">Annotations</span></div>
@@ -2027,8 +2027,8 @@ function renderOntSide(){
     <div style="margin-top:4px;"><span class="ont-mono" style="color:var(--mut);font-size:12.5px;">rdfs:comment</span>
     <textarea id="ont-desc-edit" title="类型描述（失焦自动保存）" placeholder="类型用途/定义说明…" style="width:100%;min-height:64px;margin-top:3px;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:13.5px;font-family:inherit;outline:none;resize:vertical;background:#fff;">${esc(t.description||'')}</textarea></div>
     <div style="margin-top:8px;font-size:12.5px;color:var(--mut);">外部映射 <span style="letter-spacing:0;">Profile</span></div>
-    <input id="ont-prof-src" title="来源 Profile，如 SysML V2（失焦自动保存）" placeholder="来源，如 SysML V2" value="${esc(t.profile_source||'')}" style="width:100%;margin-top:3px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;outline:none;background:#fff;">
-    <input id="ont-prof-ref" title="引用元素，如 Part::PartDefinition / ISO 15288 条款（失焦自动保存）" placeholder="引用，如 Part::PartDefinition" value="${esc(t.profile_ref||'')}" style="width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;outline:none;background:#fff;">`;
+    <input id="ont-prof-src" title="来源 Profile，如 SysML V2（失焦自动保存）" placeholder="来源，如 SysML V2" value="${escA(t.profile_source||'')}" style="width:100%;margin-top:3px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;outline:none;background:#fff;">
+    <input id="ont-prof-ref" title="引用元素，如 Part::PartDefinition / ISO 15288 条款（失焦自动保存）" placeholder="引用，如 Part::PartDefinition" value="${escA(t.profile_ref||'')}" style="width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12.5px;outline:none;background:#fff;">`;
   if(!isRel && (relAsSrc.length||relAsTgt.length)){
     h+=`<div style="font-size:12.5px;color:var(--mut);letter-spacing:.4px;margin-top:14px;">引用 <span style="letter-spacing:0;">Usage · 关系引用</span></div>
       <div style="font-size:13.5px;line-height:1.9;margin-top:6px;">作为定义域：${relAsSrc.map(r=>`<span class="ont-chip"><b>${esc(r)}</b></span>`).join(' ')||'—'}<br>作为值域：${relAsTgt.map(r=>`<span class="ont-chip"><b>${esc(r)}</b></span>`).join(' ')||'—'}</div>`;
@@ -2082,7 +2082,7 @@ async function loadOntAliases(t){
     if(box.dataset.t!==t.name) return;
     const items=r.items||[];
     box.innerHTML = items.length
-      ? items.map(a=>`<span class="ont-chip" title="${esc(a.kind)} · ${esc(a.user_term)} → ${esc(a.canonical_term)}"><b>${escQ(a.user_term)}</b><span class="k">${escQ(a.kind)}</span><span class="ont-x" onclick="ontAliasDel(${a.id},'${ontJs(a.user_term)}')" title="删除词条">×</span></span>`).join(' ')
+      ? items.map(a=>`<span class="ont-chip" title="${escA(a.kind)} · ${escA(a.user_term)} → ${escA(a.canonical_term)}"><b>${esc(a.user_term)}</b><span class="k">${esc(a.kind)}</span><span class="ont-x" onclick="ontAliasDel(${a.id},'${ontJs(a.user_term)}')" title="删除词条">×</span></span>`).join(' ')
       : '<span style="font-size:12.5px;color:var(--amb);">⚠ 零别名——抽取归一盲区，建议添加常用称呼</span>';
   }catch(e){ box.innerHTML='<span style="font-size:12.5px;color:var(--mut);">别名加载失败</span>'; }
 }
@@ -2122,7 +2122,7 @@ function ontInlineAddList(key, anchorEl){
     // 2026-09-07 组件优化：可搜索 input+datalist
     const dlId='ont-dl-'+key+'-'+Date.now();
     const entOpts=(ontData.types||[]).filter(x=>x.type_kind==='entity')
-      .map(x=>`<option value="${esc(x.name)}">`).join('');
+      .map(x=>`<option value="${escA(x.name)}">`).join('');
     wrap.innerHTML='<input list="'+dlId+'" placeholder="输入/选择类…" class="ont-inline-inp" title="支持输入过滤"><datalist id="'+dlId+'">'+entOpts+'</datalist>';
   } else {
     const ph = key==='axioms' ? '公理表达式，如：毁伤半径 some "8m"' : '类表达式，如： :hasAttr exactly 1 "编号"';
@@ -2192,7 +2192,7 @@ function renderOntDescAttr(t, cons){
   const xsd=cons.xsd_type||'';
   // 2026-09-08 编辑整合：头部=名称行内 + 生命周期 badge；「✏️ 编辑」仅滑窗降级模式渲染
   let h=`<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-    <span style="font-size:20.5px;font-weight:600;cursor:text;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${escQ(t.name)}</span>
+    <span style="font-size:20.5px;font-weight:600;cursor:text;" id="ont-name-wrap" title="点击修改名称" onclick="ontInlineRename(this)">${esc(t.name)}</span>
     <span class="ont-mono" style="font-size:12.5px;color:var(--mut);">owl:DatatypeProperty</span>
     ${ontStatusBadge(t)}
     <span style="flex:1"></span><span id="ont-flash" style="display:none;font-size:12.5px;color:var(--grn);">已写回</span>
@@ -2200,7 +2200,7 @@ function renderOntDescAttr(t, cons){
   // 六轮调整：🗑 删除按钮移除——与类/对象属性统一，删除走左栏树节点悬停 ✕
   h+=`<div style="display:flex;align-items:center;gap:6px;margin-top:14px;font-size:12.5px;color:var(--mut);">
     <span style="background:var(--blue-l);border:1px solid var(--line);padding:1px 6px;border-radius:4px;font-size:12px;font-weight:600;color:var(--blue-d);">IRI</span>
-    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${escQ(t.iri||'—')}</span>
+    <span class="ont-mono" style="color:var(--blue-d);cursor:pointer;word-break:break-all;" onclick="copyIri(${t.id})" title="点击复制 IRI">${esc(t.iri||'—')}</span>
     <button class="btn sm ghost" style="padding:0 6px;font-size:12.5px;" onclick="editEntityIri(${t.id})" title="修改 IRI">🔗</button>
   </div>`;
   // 六轮调整：段落顺序与对象属性统一为 WebProtégé 属性描述序：Equivalent To → SubProperty Of → Domain → Range → Characteristics → Disjoint With
@@ -2438,7 +2438,7 @@ function _cqFreshBar(f){
       : '拿不到图库状态；严格档下 CQ 会 skip（降级不是通过）';
   const nums = (f.expected_base!=null)
     ? `（base 应 ${f.expected_base} 条 / 实际 ${f.actual} 条${f.mode ? ' · '+esc(f.mode)+' 档' : ''}）` : '';
-  return `<div style="${base}${tone}" title="${esc(f.reason||'')}">`
+  return `<div style="${base}${tone}" title="${escA(f.reason||'')}">`
     + `<span style="font-weight:700;flex:none;">图库新鲜度 ${label}</span>`
     + `<span style="flex:1;min-width:0;">${tail}${esc(nums)}</span></div>`;
 }

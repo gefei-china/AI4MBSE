@@ -457,31 +457,31 @@ function _nrInstanceHtml(r) {
         <span style="flex:none;font-size:11.5px;color:#0C447C;background:#E6F1FB;border:1px solid #B5D4F4;
           padding:0 5px;border-radius:3px;" title="所属实体">${esc(ent||'—')}</span>
         <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
-          title="属性名：${esc(nm)}">${esc(nm)}</span>
+          title="属性名：${escA(nm)}">${esc(nm)}</span>
         <span style="flex:none;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;"
-          title="属性值：${esc(val||'—')}">${val?('= '+esc(val)):'—'}</span>
+          title="属性值：${escA(val||'—')}">${val?('= '+esc(val)):'—'}</span>
       </div></div>`;
   }
   if(r.kind === 'relation'){
     return `<div style="min-width:0;line-height:1.45;">
       <div style="display:flex;gap:4px;align-items:baseline;min-width:0;">
         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;"
-          title="源端：${esc(r.rel_source||'')}">${esc(r.rel_source||'—')}</span>
+          title="源端：${escA(r.rel_source||'')}">${esc(r.rel_source||'—')}</span>
         <span style="flex:none;font-size:12px;color:#c98a2e;font-weight:600;white-space:nowrap;"
-          title="关系类型：${esc(r.rel_type||'')}">—[${esc(r.rel_type||'?')}]→</span>
+          title="关系类型：${escA(r.rel_type||'')}">—[${esc(r.rel_type||'?')}]→</span>
         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;"
-          title="目标端：${esc(r.rel_target||'')}">${esc(r.rel_target||'—')}</span>
+          title="目标端：${escA(r.rel_target||'')}">${esc(r.rel_target||'—')}</span>
       </div></div>`;
   }
   // 实体：改名决策后 原名(删除线) → 新名（绿色），直观呈现改名去向
   if(d && d.action === 'rename' && d.new_name && d.new_name !== r.instance_name){
-    return `<div style="min-width:0;line-height:1.45;" title="改名：${esc(r.instance_name||'')} → ${esc(d.new_name)}">
+    return `<div style="min-width:0;line-height:1.45;" title="改名：${escA(r.instance_name||'')} → ${escA(d.new_name)}">
       <s style="color:var(--mut);font-weight:400;">${esc(r.instance_name||'')}</s>
       <span style="color:#1e7e34;font-weight:600;">→ ${esc(d.new_name)}</span></div>`;
   }
   return `<div style="min-width:0;line-height:1.45;">
     <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
-      title="实例名称：${esc(r.instance_name||'')}">${esc(r.instance_name||'')}</div></div>`;
+      title="实例名称：${escA(r.instance_name||'')}">${esc(r.instance_name||'')}</div></div>`;
 }
 /* ── P3-1（2026-10-11）：逐维度评分卡（归一校验版）────────────────────
    与治理中心 19-governance.js 的 dupScoreCard 同源思路、异源实现
@@ -518,7 +518,7 @@ function _nrScoreCardHtml(r){
     const bar  = has ? Math.max(2, Math.round(v * 100)) : 0;
     const col  = !has ? 'var(--mut)' : pass ? '#1e7e34' : '#b91c1c';
     const bg   = !has ? 'var(--line)' : pass ? '#f0fdf4' : '#fef2f2';
-    return `<tr title="${esc(tip)}">
+    return `<tr title="${escA(tip)}">
       <td style="padding:2px 6px;font-size:12px;color:var(--mut);white-space:nowrap;">${label}</td>
       <td style="padding:2px 4px;width:80px;"><div style="background:${bg};border-radius:3px;height:11px;overflow:hidden;">
         <div style="width:${bar}%;height:100%;background:${col};opacity:.75;"></div></div></td>
@@ -584,13 +584,13 @@ function _nrRowHtml(r) {
       padding:4px 8px;border-top:1px solid var(--line);font-size:12.5px;background:${decBg};">
     <input type="checkbox" class="nr-cb" value="${i}" onchange="_nrUpdateSel()" style="cursor:pointer;">
     <div style="min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;"
-      title="本体类型：${esc(ontoDisp)}（${esc(_nrOntoKindLabel(r.ontology_type_kind))}）${ontoOk?'':' · 类型名未在本体模型中命中（实例名与词典/图库的对齐不受影响）'}">
+      title="本体类型：${escA(ontoDisp)}（${escA(_nrOntoKindLabel(r.ontology_type_kind))}）${ontoOk?'':' · 类型名未在本体模型中命中（实例名与词典/图库的对齐不受影响）'}">
       <span style="font-weight:600;color:${ontoOk?'var(--ink)':'var(--mut)'};">${esc(ontoDisp)}</span></div>
     ${_nrInstanceHtml(r)}
     ${_nrTargetCellHtml(r)}
     <span><span style="font-size:12px;padding:1px 6px;border-radius:9px;border:1px solid ${sg.bd};background:${sg.bg};color:${sg.c};">${sg.l}</span></span>
     <span style="font-size:12.5px;color:${confColor};">${conf}</span>
-    <div title="${esc(evTitle)}" style="min-width:0;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;${(r.attr_type_check==='mismatch')?'color:#b91c1c;':''}">${evSrcs.length?`<span onclick="_nrScoreToggle(${i});event.stopPropagation();" style="cursor:pointer;color:var(--blue-d);border-bottom:1px dotted var(--blue-bd,#B5D4F4);">${_nrScoreBtnHtml(r)}</span>`:(evFirst ? esc(evFirst) : '—')}</div>    <div style="display:flex;gap:3px;align-items:center;white-space:nowrap;">
+    <div title="${escA(evTitle)}" style="min-width:0;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45;${(r.attr_type_check==='mismatch')?'color:#b91c1c;':''}">${evSrcs.length?`<span onclick="_nrScoreToggle(${i});event.stopPropagation();" style="cursor:pointer;color:var(--blue-d);border-bottom:1px dotted var(--blue-bd,#B5D4F4);">${_nrScoreBtnHtml(r)}</span>`:(evFirst ? esc(evFirst) : '—')}</div>    <div style="display:flex;gap:3px;align-items:center;white-space:nowrap;">
       ${_nrRelateBtnHtml(r, i)}
       <button style="padding:1px 6px;font-size:12px;border:1px solid #1e7e34;color:#fff;background:#1e7e34;border-radius:4px;cursor:pointer;"
         onclick="_nrDecide(${i},'accept')" title="接纳：按 AI 建议处理">✓</button>

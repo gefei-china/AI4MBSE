@@ -27,8 +27,8 @@ async function renderEntityTree(){
     const vts = graphState.view.types || [];
     const focused = graphState.sk.on ? graphState.sk.drill===t.name
       : (vts.length>0 && fam.every(x=>vts.includes(x)) && vts.every(x=>fam.includes(x)));
-    html += `<div class="ont-tnd" style="padding-left:8px;${focused?'background:var(--blue-l,#E6F1FB);font-weight:600;':''}" onclick="gvTreeTypeFocus('${escQ(t.name)}')" title="类型 ${esc(t.name)}：点击行在图上查看该类型（含子类型）${focused?'（当前已聚焦，再点恢复全图）':''}；点击 ▸/▾ 展开或折叠实体列表">
-      <span style="cursor:pointer;color:var(--mut);font-size:11.5px;width:12px;display:inline-block;flex:none;text-align:center;border-radius:3px;" onclick="event.stopPropagation();gvTreeToggle('${escQ(t.name)}')" title="展开/折叠「${esc(t.name)}」下的实体列表">${collapsed?'▸':'▾'}</span>
+    html += `<div class="ont-tnd" style="padding-left:8px;${focused?'background:var(--blue-l,#E6F1FB);font-weight:600;':''}" onclick="gvTreeTypeFocus('${escQ(t.name)}')" title="类型 ${escA(t.name)}：点击行在图上查看该类型（含子类型）${focused?'（当前已聚焦，再点恢复全图）':''}；点击 ▸/▾ 展开或折叠实体列表">
+      <span style="cursor:pointer;color:var(--mut);font-size:11.5px;width:12px;display:inline-block;flex:none;text-align:center;border-radius:3px;" onclick="event.stopPropagation();gvTreeToggle('${escQ(t.name)}')" title="展开/折叠「${escA(t.name)}」下的实体列表">${collapsed?'▸':'▾'}</span>
       <span style="width:9px;height:9px;border-radius:50%;background:${graphColor(t.name)};display:inline-block;flex:none;"></span>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.name)}</span>
       <span class="tag" style="font-size:12px;" title="直接实例 ${hit.length}${agg>hit.length?'（含子类型共 '+agg+'）':''}">${hit.length}</span></div>`;
@@ -43,8 +43,8 @@ async function renderEntityTree(){
     const vts = graphState.view.types || [];
     const focused = graphState.sk.on ? graphState.sk.drill===t
       : (vts.length>0 && vts.length===1 && vts[0]===t);
-    html += `<div class="ont-tnd" style="padding-left:8px;${focused?'background:var(--blue-l,#E6F1FB);font-weight:600;':''}" onclick="gvTreeTypeFocus('${escQ(t)}')" title="分组 ${esc(t)}：点击行在图上查看该类型${focused?'（当前已聚焦，再点恢复全图）':''}；点击 ▸/▾ 展开或折叠">
-      <span style="cursor:pointer;color:var(--mut);font-size:11.5px;width:12px;display:inline-block;flex:none;text-align:center;border-radius:3px;" onclick="event.stopPropagation();gvTreeToggle('${escQ(t)}')" title="展开/折叠「${esc(t)}」下的实体列表">${collapsed?'▸':'▾'}</span>
+    html += `<div class="ont-tnd" style="padding-left:8px;${focused?'background:var(--blue-l,#E6F1FB);font-weight:600;':''}" onclick="gvTreeTypeFocus('${escQ(t)}')" title="分组 ${escA(t)}：点击行在图上查看该类型${focused?'（当前已聚焦，再点恢复全图）':''}；点击 ▸/▾ 展开或折叠">
+      <span style="cursor:pointer;color:var(--mut);font-size:11.5px;width:12px;display:inline-block;flex:none;text-align:center;border-radius:3px;" onclick="event.stopPropagation();gvTreeToggle('${escQ(t)}')" title="展开/折叠「${escA(t)}」下的实体列表">${collapsed?'▸':'▾'}</span>
       <span style="width:9px;height:9px;border-radius:50%;background:${graphColor(t)};display:inline-block;flex:none;"></span>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t)}</span>
       <span class="tag" style="font-size:12px;" title="实例数">${hit.length}</span></div>`;
@@ -238,7 +238,7 @@ function renderProvenancePanel(data, kind) {
 
   // 同源节点（仅节点）
   const siblingHtml = siblings.length
-    ? siblings.map(s => `<span class="tag" style="cursor:pointer;margin:2px;" onclick="showGraphDetail('${escQ(s.id)}')" title="${esc(s.id)} · ${esc(s.created_by||'')}">${escQ(s.name)} <small style="color:var(--mut);">(${escQ(s.entity_type||'-')})</small></span>`).join('')
+    ? siblings.map(s => `<span class="tag" style="cursor:pointer;margin:2px;" onclick="showGraphDetail('${escQ(s.id)}')" title="${escA(s.id)} · ${escA(s.created_by||'')}">${esc(s.name)} <small style="color:var(--mut);">(${esc(s.entity_type||'-')})</small></span>`).join('')
     : '<div style="color:var(--mut);font-size:12.5px;">同源文档无其他节点</div>';
 
   // 边两端节点引用
@@ -350,8 +350,8 @@ function showGraphDetail(id) {
           <!-- 本体类型标签（2026-09-10 米爸）：名称下方标签，点击跳本体模型查看该类型定义；类型名直接取实体数据，保证一致 -->
           <!-- 2026-09-10 状态机收口：画布实体全为 reviewed（入图即确认），状态徽章退化为常量 → 移除 -->
           <div style="font-size:12.5px;color:var(--mut);margin-top:1px;">
-            ${n.entity_type?`<span class="tag" style="cursor:pointer;background:var(--blue-l);color:var(--blue-d);font-weight:600;" onclick="ontGotoType('${ontJs(n.entity_type)}')" title="本体类型：点击跳转本体模型，查看「${esc(n.entity_type)}」的定义、属性与公理">🧬 ${escQ(n.entity_type)}</span>`:'<span class="tag" title="未标注本体类型">未标注类型</span>'}
-            · <span class="tag" title="${esc(n.id)}">${esc(n.id).slice(0,14)}${n.id.length>14?'…':''}</span>
+            ${n.entity_type?`<span class="tag" style="cursor:pointer;background:var(--blue-l);color:var(--blue-d);font-weight:600;" onclick="ontGotoType('${ontJs(n.entity_type)}')" title="本体类型：点击跳转本体模型，查看「${escA(n.entity_type)}」的定义、属性与公理">🧬 ${esc(n.entity_type)}</span>`:'<span class="tag" title="未标注本体类型">未标注类型</span>'}
+            · <span class="tag" title="${escA(n.id)}">${esc(n.id).slice(0,14)}${n.id.length>14?'…':''}</span>
           </div>
         </div>
         <button class="btn sm ghost" style="padding:1px 7px;font-size:12.5px;" onclick="gvShowProvenance('${escQ(n.id)}')" title="查看数据来源（FR-KG-11 一键追溯）">🔍</button>
@@ -370,7 +370,7 @@ function showGraphDetail(id) {
         <div>跨分支状态 <span style="float:right;" id="ent-brn-status">检测中…</span></div>
         <div>创建人 / 时间 <span style="float:right;color:var(--mut);">${esc(n.created_by||'-')} · ${esc((n.created_at||'').slice(0,16)||'-')}</span></div>
         <div>审核人 / 时间 <span style="float:right;color:var(--mut);">${esc(n.reviewed_by||'-')} · ${esc((n.reviewed_at||'').slice(0,16)||'-')}</span></div>
-        <div>来源文档 <span style="float:right;color:var(--mut);">${n.source_doc?`<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" data-doc="${docAttr}" onclick="gvTraceSource(this.getAttribute('data-doc'))">📄 ${escQ(n.source_doc)}</a>`:'-'}</span></div>
+        <div>来源文档 <span style="float:right;color:var(--mut);">${n.source_doc?`<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" data-doc="${docAttr}" onclick="gvTraceSource(this.getAttribute('data-doc'))">📄 ${esc(n.source_doc)}</a>`:'-'}</span></div>
         <div>来源类型 <span style="float:right;color:var(--mut);">${esc(n.source_type||'-')}</span></div>
         <div>置信度 <span style="float:right;color:var(--mut);">${n.confidence!=null?Math.round(n.confidence*100)+'%':'-'}</span></div>
         <div style="clear:both;"></div>
@@ -412,8 +412,8 @@ function showGraphDetail(id) {
           return `<div style="margin-bottom:4px;line-height:1.6;">
             <span class="tag" style="font-size:12px;">${esc(r.relation_type)}</span>
             ${isOut
-              ? `<span style="color:var(--mut);">${escQ(sName)} →</span> <a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" onclick="showGraphDetail('${escQ(r.target_id)}')">${escQ(tName)}</a>`
-              : `<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" onclick="showGraphDetail('${escQ(r.source_id)}')">${escQ(sName)}</a> <span style="color:var(--mut);">→ ${escQ(tName)}</span>`}
+              ? `<span style="color:var(--mut);">${esc(sName)} →</span> <a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" onclick="showGraphDetail('${escQ(r.target_id)}')">${esc(tName)}</a>`
+              : `<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" onclick="showGraphDetail('${escQ(r.source_id)}')">${esc(sName)}</a> <span style="color:var(--mut);">→ ${esc(tName)}</span>`}
           </div>`;
         }).join(''):'<div style="padding:8px 0;color:var(--mut);">该实体暂无关联关系</div>'}
       </div>
@@ -467,14 +467,14 @@ async function gvRenderOntProps(id, type, currentProps){
 function gvRenderOntPropRow(p, val, ro){
   const required = p.required ? '<span style="color:var(--amb);margin-left:2px;">*</span>' : '';
   const choices = p.allowed_values && p.allowed_values.length;
-  const typeLabel = p.type && p.type!=='xsd:string' ? `<span title="本体类型 ${esc(p.type)}" style="font-size:12px;color:var(--blue-d);margin-left:2px;">${esc(p.type.replace('xsd:',''))}</span>` : '';
+  const typeLabel = p.type && p.type!=='xsd:string' ? `<span title="本体类型 ${escA(p.type)}" style="font-size:12px;color:var(--blue-d);margin-left:2px;">${esc(p.type.replace('xsd:',''))}</span>` : '';
   // 2026-09-10 修复：unitSuffix 此前定义在 else 块作用域内、return 模板在外层引用 → ReferenceError
   // （潜伏 bug：domain 全空时走不到渲染分支，绑定后首次渲染即爆）
-  const unitSuffix = p.unit ? `<span title="单位 ${esc(p.unit)}" style="font-size:12px;color:var(--amber-d,#8a5a00);margin-left:3px;white-space:nowrap;">${esc(p.unit)}</span>` : '';
+  const unitSuffix = p.unit ? `<span title="单位 ${escA(p.unit)}" style="font-size:12px;color:var(--amber-d,#8a5a00);margin-left:3px;white-space:nowrap;">${esc(p.unit)}</span>` : '';
   let input;
   if(choices){
-    input = `<select class="ip-ont-val" data-name="${esc(p.name)}" ${ro?'disabled':''} style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
-      ${(p.allowed_values||[]).map(v=>`<option value="${esc(v)}" ${String(v)===String(val)?'selected':''}>${esc(v)}</option>`).join('')}
+    input = `<select class="ip-ont-val" data-name="${escA(p.name)}" ${ro?'disabled':''} style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
+      ${(p.allowed_values||[]).map(v=>`<option value="${escA(v)}" ${String(v)===String(val)?'selected':''}>${esc(v)}</option>`).join('')}
     </select>`;
   } else {
     const htmlType = ({'xsd:int':'number','xsd:decimal':'number','xsd:float':'number','xsd:double':'number','xsd:dateTime':'datetime-local','xsd:date':'date','xsd:boolean':'checkbox',
@@ -482,17 +482,17 @@ function gvRenderOntPropRow(p, val, ro){
     const step = (p.type==='xsd:decimal'||p.type==='xsd:float'||p.type==='xsd:double') ? ' step="any"' : '';
     const isBool = p.type==='xsd:boolean';
     if(isBool){
-      input = `<input class="ip-ont-val" data-name="${esc(p.name)}" type="checkbox" ${String(val)==='true'||val===true?'checked':''} ${ro?'disabled':''}>`;
+      input = `<input class="ip-ont-val" data-name="${escA(p.name)}" type="checkbox" ${String(val)==='true'||val===true?'checked':''} ${ro?'disabled':''}>`;
     } else {
-      input = `<input class="ip-ont-val" data-name="${esc(p.name)}" type="${htmlType}"${step}
-        value="${esc(val==null?'':String(val))}" placeholder="${esc(p.description||'')}" ${ro?'disabled':''}
+      input = `<input class="ip-ont-val" data-name="${escA(p.name)}" type="${htmlType}"${step}
+        value="${escA(val==null?'':String(val))}" placeholder="${escA(p.description||'')}" ${ro?'disabled':''}
         style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">`;
     }
   }
-  const helpMark = p.description ? `<span class="info-tip" title="${esc(p.description)}">ⓘ</span>` : '';
+  const helpMark = p.description ? `<span class="info-tip" title="${escA(p.description)}">ⓘ</span>` : '';
   const missingMark = p.required && (val==null || val==='') ? `<span title="必填项待补" style="color:var(--amb);font-size:12px;margin-left:2px;">⚠</span>` : '';
-  return `<div class="ip-ont-row" data-ont-name="${esc(p.name)}" style="display:flex;gap:6px;margin-bottom:5px;align-items:center;">
-    <span style="width:84px;font-size:12.5px;color:var(--blue-d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(p.name)}">${esc(p.name)}${required}</span>
+  return `<div class="ip-ont-row" data-ont-name="${escA(p.name)}" style="display:flex;gap:6px;margin-bottom:5px;align-items:center;">
+    <span style="width:84px;font-size:12.5px;color:var(--blue-d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escA(p.name)}">${esc(p.name)}${required}</span>
     ${input}
     ${typeLabel}${unitSuffix}${helpMark}${missingMark}
   </div>`;
@@ -548,7 +548,7 @@ function showGraphEdgeDetail(id) {
     </div>
     ${ro?'':`<div style="font-size:13.5px;font-weight:600;color:var(--blue-d);">✏️ 修正关系（保存后重新进入审核）</div>
     <div style="display:flex;gap:6px;margin-top:6px;">
-      <input id="gv-edge-type" value="${esc(e.relation_type||'')}" placeholder="关系类型" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
+      <input id="gv-edge-type" value="${escA(e.relation_type||'')}" placeholder="关系类型" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
       <button class="btn grn" onclick="gvSaveEdge(${e.id})">💾 保存</button>
     </div>`}
     <div style="margin-top:10px;border-top:1px dashed var(--line);padding-top:8px;">
@@ -556,7 +556,7 @@ function showGraphEdgeDetail(id) {
       <div style="margin-top:4px;font-size:12.5px;color:#444;line-height:1.9;">
         <div>创建时间 <span style="float:right;color:var(--mut);">${esc((e.created_at||'').slice(0,16)||'-')}（${esc(e.created_by||'-')}）</span></div>
         <div>审核人 / 时间 <span style="float:right;color:var(--mut);">${esc(e.reviewed_by||'-')} · ${esc((e.reviewed_at||'').slice(0,16)||'-')}</span></div>
-        <div>来源文档 <span style="float:right;color:var(--mut);">${e.source_doc?`<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" data-doc="${docAttr}" onclick="gvTraceSource(this.getAttribute('data-doc'))">📄 ${escQ(e.source_doc)}</a>`:'-'}</span></div>
+        <div>来源文档 <span style="float:right;color:var(--mut);">${e.source_doc?`<a style="color:var(--blue-d);cursor:pointer;text-decoration:underline;" data-doc="${docAttr}" onclick="gvTraceSource(this.getAttribute('data-doc'))">📄 ${esc(e.source_doc)}</a>`:'-'}</span></div>
         <div>置信度 <span style="float:right;color:var(--mut);">${e.confidence!=null?Math.round(e.confidence*100)+'%':'-'}</span></div>
       </div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
@@ -838,7 +838,7 @@ function gvLinkChoose(srcId, tgtId){
   body.innerHTML = `<div style="font-size:13.5px;line-height:1.7;">
     <div style="margin-bottom:8px;font-weight:600;color:var(--blue-d);">选择「${esc(src.name)}」→「${esc(tgt.name)}」的关系类型</div>
     <div style="display:flex;flex-direction:column;gap:6px;">` +
-    cand.map(r=>`<button class="btn sm" style="text-align:left;justify-content:flex-start;" onclick="gvLinkCreate('${escQ(srcId)}','${escQ(tgtId)}','${escQ(r.name)}')">${escQ(r.name)}</button>`).join('') +
+    cand.map(r=>`<button class="btn sm" style="text-align:left;justify-content:flex-start;" onclick="gvLinkCreate('${escQ(srcId)}','${escQ(tgtId)}','${escQ(r.name)}')">${esc(r.name)}</button>`).join('') +
     `</div></div>`;
 }
 async function gvLinkCreate(srcId, tgtId, rel){
@@ -1425,7 +1425,7 @@ async function exportSysmlModel() {
   lbx.onclick = e => { if(e.target===lbx) lbx.classList.remove('show'); };
   const cb = document.querySelector('#lbx .lbx-close');
   if(cb) cb.onclick = () => lbx.classList.remove('show');
-  const fail = (msg) => { b.innerHTML = `<h3>导出失败</h3><div style="color:var(--red);font-size:13.5px;">${escQ(msg)}</div><div class="lbx-actions"><button class="btn ghost" onclick="document.getElementById('lbx').classList.remove('show')">关闭</button></div>`; };
+  const fail = (msg) => { b.innerHTML = `<h3>导出失败</h3><div style="color:var(--red);font-size:13.5px;">${esc(msg)}</div><div class="lbx-actions"><button class="btn ghost" onclick="document.getElementById('lbx').classList.remove('show')">关闭</button></div>`; };
   let ker;
   try {
     const r = await fetch(API + '/api/knowledge/sysml/export?branch=' + encodeURIComponent(br));
@@ -1507,7 +1507,7 @@ function gvMergeRenderList(srcId){
       <span style="width:8px;height:8px;border-radius:50%;background:${graphColor(x.entity_type)};flex:none;"></span>
       <b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(x.name)}</b>
       <span class="st ${x.status==='reviewed'?'ok':'w'}" style="flex:none;">${esc(gvStatusTxt(x.status))}</span>
-      <span style="color:var(--mut);font-size:12px;flex:none;" title="${esc(x.id)}">${esc(String(x.id).slice(0,10))}…</span>
+      <span style="color:var(--mut);font-size:12px;flex:none;" title="${escA(x.id)}">${esc(String(x.id).slice(0,10))}…</span>
     </div>`).join('')
     : '<div style="padding:10px;color:var(--mut);font-size:12.5px;">无匹配的同类型实体</div>';
   if(list.length>50){

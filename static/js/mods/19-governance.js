@@ -25,7 +25,7 @@ async function openGovPanel(){
     return `<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff;">
       <div style="display:flex;align-items:center;gap:6px;">
         <b style="font-size:13.5px;">${esc(i.name)}</b>
-        <span class="info-tip" title="${esc(srcMap[i.key] || '来源：治理指标实时计算（governance.compute_metrics）')}" style="cursor:help;color:var(--blue);font-size:12px;">ⓘ</span>
+        <span class="info-tip" title="${escA(srcMap[i.key] || '来源：治理指标实时计算（governance.compute_metrics）')}" style="cursor:help;color:var(--blue);font-size:12px;">ⓘ</span>
         <span style="flex:1"></span>
         <span style="font-size:12px;padding:1px 8px;border-radius:8px;background:${c[1]};color:${c[0]};font-weight:600;">${label[i.status]||i.status}</span>
       </div>
@@ -116,26 +116,26 @@ function govEntityIdFromSubject(sub){
 }
 function govFixPropRow(p, val){
   const required = p.required ? '<span style="color:var(--amb);margin-left:2px;">*</span>' : '';
-  const typeLabel = p.type && p.type!=='xsd:string' ? `<span title="本体类型 ${esc(p.type)}" style="font-size:12px;color:var(--blue-d);margin-left:2px;">${esc(p.type.replace('xsd:',''))}</span>` : '';
-  const unit = p.unit ? `<span title="单位 ${esc(p.unit)}" style="font-size:12px;color:var(--amber-d,#8a5a00);margin-left:3px;">${esc(p.unit)}</span>` : '';
+  const typeLabel = p.type && p.type!=='xsd:string' ? `<span title="本体类型 ${escA(p.type)}" style="font-size:12px;color:var(--blue-d);margin-left:2px;">${esc(p.type.replace('xsd:',''))}</span>` : '';
+  const unit = p.unit ? `<span title="单位 ${escA(p.unit)}" style="font-size:12px;color:var(--amber-d,#8a5a00);margin-left:3px;">${esc(p.unit)}</span>` : '';
   let input;
   if((p.allowed_values||[]).length){
-    input = `<select class="govfx-val" data-name="${esc(p.name)}" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;background:#fff;">
-      ${p.allowed_values.map(v=>`<option value="${esc(v)}" ${String(v)===String(val)?'selected':''}>${esc(v)}</option>`).join('')}
+    input = `<select class="govfx-val" data-name="${escA(p.name)}" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;background:#fff;">
+      ${p.allowed_values.map(v=>`<option value="${escA(v)}" ${String(v)===String(val)?'selected':''}>${esc(v)}</option>`).join('')}
     </select>`;
   } else {
     const m={'xsd:int':'number','xsd:decimal':'number','xsd:float':'number','xsd:double':'number','xsd:dateTime':'datetime-local','xsd:date':'date','xsd:boolean':'checkbox','int':'number','decimal':'number','float':'number','double':'number','dateTime':'datetime-local','date':'date','boolean':'checkbox','bool':'checkbox'};
     const t = m[p.type]||'text';
     if(t==='checkbox'){
-      input = `<input type="checkbox" class="govfx-val" data-name="${esc(p.name)}" ${String(val)==='true'||val===true?'checked':''} style="flex:1;">`;
+      input = `<input type="checkbox" class="govfx-val" data-name="${escA(p.name)}" ${String(val)==='true'||val===true?'checked':''} style="flex:1;">`;
     } else {
       const step = (p.type==='xsd:decimal'||p.type==='xsd:float'||p.type==='xsd:double') ? ' step="any"' : '';
-      input = `<input class="govfx-val" data-name="${esc(p.name)}" type="${t}"${step} value="${esc(val==null?'':String(val))}" placeholder="${esc(p.description||'')}" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">`;
+      input = `<input class="govfx-val" data-name="${escA(p.name)}" type="${t}"${step} value="${escA(val==null?'':String(val))}" placeholder="${escA(p.description||'')}" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">`;
     }
   }
-  const help = p.description ? `<span class="info-tip" title="${esc(p.description)}">ⓘ</span>` : '';
+  const help = p.description ? `<span class="info-tip" title="${escA(p.description)}">ⓘ</span>` : '';
   return `<div style="display:flex;gap:6px;margin-bottom:5px;align-items:center;">
-    <span style="width:84px;font-size:12.5px;color:var(--blue-d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(p.name)}">${esc(p.name)}${required}</span>
+    <span style="width:84px;font-size:12.5px;color:var(--blue-d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escA(p.name)}">${esc(p.name)}${required}</span>
     ${input}${typeLabel}${unit}${help}
   </div>`;
 }
@@ -162,7 +162,7 @@ async function govOpenFix(subject){
         <div>🧬 类型 <span class="tag" style="color:var(--blue-d);">${esc(type||'(未标注)')}</span> · <span style="color:var(--mut);">id ${esc(id)}</span></div>
         <div style="margin-top:8px;"><b style="color:var(--blue-d);">🏷 本体受控属性（属性名与取值受本体约束）</b></div>
         <div style="margin-top:4px;">${rows}</div>
-        <input type="hidden" id="gov-fix-id" value="${esc(id)}">
+        <input type="hidden" id="gov-fix-id" value="${escA(id)}">
         <div style="margin-top:10px;text-align:right;"><button class="btn grn" onclick="govSaveFix()">💾 保存并重新校验</button></div>
       </div>`;
   }catch(err){ wrap.innerHTML = `<div style="padding:16px;color:#C53030;">修复面板加载失败：${esc(err.message||err)}</div>`; }
@@ -539,7 +539,7 @@ function dupScoreCard(d, ev, TH){
     const bar = has ? Math.max(2, Math.round(x.v * 100)) : 0;
     const color = !has ? 'var(--mut)' : pass ? 'var(--grn)' : 'var(--red)';
     const bg = !has ? 'var(--line)' : pass ? '#eaf7ec' : '#fdecec';
-    return `<tr title="${esc(x.tip)}">
+    return `<tr title="${escA(x.tip)}">
       <td style="padding:2px 6px;font-size:12px;color:var(--mut);white-space:nowrap;">${x.k}</td>
       <td style="padding:2px 4px;width:96px;">
         <div style="background:${bg};border-radius:3px;height:12px;overflow:hidden;">

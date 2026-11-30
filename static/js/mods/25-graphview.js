@@ -8,7 +8,7 @@ async function fillSvmBranches() {
       if(b.status!=='active') return;
       // 默认推荐 release；仅当当前工作分支本身是 release 时才选中当前分支
       const selected = isReleaseBranch(b.name) && b.name===cur ? 'selected' : '';
-      sel.insertAdjacentHTML('beforeend', `<option value="${esc(b.name)}" ${selected}>${esc(b.name)}</option>`);
+      sel.insertAdjacentHTML('beforeend', `<option value="${escA(b.name)}" ${selected}>${esc(b.name)}</option>`);
     });
   } catch(e) { /* 分支加载失败不阻断 */ }
 }
@@ -20,7 +20,7 @@ async function fillSvmTypes() {
   try {
     const r = await api('/api/sysml/views/types');
     (r.types||[]).forEach(t=>{
-      sel.insertAdjacentHTML('beforeend', `<option value="${esc(t.id)}">${esc(t.name)}（${esc(t.id)}）</option>`);
+      sel.insertAdjacentHTML('beforeend', `<option value="${escA(t.id)}">${esc(t.name)}（${esc(t.id)}）</option>`);
     });
   } catch(e) { /* 类型清单失败不阻断：loadSysmlView 会显示投影错误 */ }
 }
@@ -584,7 +584,7 @@ async function initGlobalBranch() {
       const rel = b.branch_type==='release' || isReleaseBranch(b.name);
       const label = rel ? `${b.name}（🔒 已发布·只读查看）`
         : `${b.name}（${b.branch_type==='dev'?'开发':b.branch_type==='personal'?'个人':'本地'}）`;
-      return `<option value="${esc(b.name)}">${esc(label)}</option>`;
+      return `<option value="${escA(b.name)}">${esc(label)}</option>`;
     }).join('');
     if([...sel.options].some(o=>o.value===cur2)) sel.value = cur2;
     const kbTag = document.getElementById('kb-branch-tag');
@@ -773,7 +773,7 @@ function gvViewMenuHtml(){
     if(it.view && it.view.layout) bits.push(({layered:'分层',force:'力导向',ring:'环形'})[it.view.layout] || it.view.layout);
     if(it.sk && it.sk.on) bits.push('骨架');
     return `<div style="display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;">
-      <span style="flex:1;min-width:0;cursor:pointer;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="gvApplySavedView(${i})" title="恢复该视角（${esc(bits.join(' · ') || '默认')}）">${escQ(it.name)}</span>
+      <span style="flex:1;min-width:0;cursor:pointer;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" onclick="gvApplySavedView(${i})" title="恢复该视角（${escA(bits.join(' · ') || '默认')}）">${esc(it.name)}</span>
       <span style="font-size:11px;color:var(--mut);flex:none;">${esc(bits.join('·'))}</span>
       <span style="font-size:11px;color:var(--mut);flex:none;">${esc(when)}</span>
       <span style="cursor:pointer;color:${graphTok('red')};font-weight:700;flex:none;" onclick="gvRemoveSavedView(${i})" title="删除该视角">✕</span>
@@ -834,7 +834,7 @@ function renderGraph() {
   const commStats = colorByCommunity ? graphCommunityStats() : [];
   const legend = colorByCommunity
     ? (commStats.length
-        ? commStats.slice(0,8).map(g=>`<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 3px;" title="社区 ${esc(g.label)}（${g.count} 个节点）">
+        ? commStats.slice(0,8).map(g=>`<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 3px;" title="社区 ${escA(g.label)}（${g.count} 个节点）">
             <span style="width:9px;height:9px;border-radius:50%;background:${g.color};display:inline-block;border:1px solid rgba(0,0,0,.1);"></span>社区 ${g.count}
           </span>`).join('')
           + (commStats.length > 8 ? `<span style="color:var(--mut);">+${commStats.length-8} 个社区</span>` : '')
@@ -844,7 +844,7 @@ function renderGraph() {
     : graphTypeStats().slice(0,9).map(([t,c])=>{
         const v = graphState.view;
         const on = !v.types.length || v.types.includes(t);
-        return `<span style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;opacity:${on?1:.4};user-select:none;padding:1px 3px;border-radius:4px;" onclick="graphToggleType('${escQ(t)}')" title="点击切换「${esc(t)}」类型的可见性">
+        return `<span style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;opacity:${on?1:.4};user-select:none;padding:1px 3px;border-radius:4px;" onclick="graphToggleType('${escQ(t)}')" title="点击切换「${escA(t)}」类型的可见性">
           <span style="width:9px;height:9px;border-radius:50%;background:${graphColor(t)};display:inline-block;border:1px solid rgba(0,0,0,.1);"></span>${esc(t)} ${c}
         </span>`;
       }).join('') + `<span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;margin-left:2px;" onclick="graphSetColorBy(true)" title="按社区/模块着色（纯前端模块度聚类，与类型色互斥）">按社区</span>`;
@@ -1038,7 +1038,7 @@ function renderGraph() {
     const r = gvNodeRadius(n, deg, sel);
     const hiR = Math.max(5, r*0.42);
     const foldHere = !!(_hidden && _fold && String(_fold.nid)===String(n.id));
-    s += `<g class="gv-node${sel?' gv-sel-node':''}${isMs?' gv-ms-node':''}${onPath?' gv-path-node':''}" data-nid="${esc(n.id)}" transform="translate(${n.x},${n.y})" style="cursor:pointer;opacity:${no};"
+    s += `<g class="gv-node${sel?' gv-sel-node':''}${isMs?' gv-ms-node':''}${onPath?' gv-path-node':''}" data-nid="${escA(n.id)}" transform="translate(${n.x},${n.y})" style="cursor:pointer;opacity:${no};"
       tabindex="0" role="button" aria-label="${esc(n.name)}（${esc(n.entity_type||'未分类')}），关系 ${deg[n.id]||0} 条，回车查看详情，方向键移到相邻节点"
       onkeydown="gvNodeKey(event,'${escQ(n.id)}')" onfocus="gvNodeFocus('${escQ(n.id)}')" onblur="gvNodeBlur()"
       onmousedown="event.stopPropagation();graphNodeDown(event,'${escQ(n.id)}')"
@@ -1141,7 +1141,7 @@ function gvTreeRow(n, depth){
     <span class="gv-act" onclick="event.stopPropagation();gvEditInstance('${escQ(n.id)}')" title="编辑实例">✎</span>
     <span class="gv-act gv-del" onclick="event.stopPropagation();gvDelInstance('${escQ(n.id)}')" title="删除实例">🗑</span>
   </span>`;
-  return `<div id="gvtn-${escQ(n.id)}" class="ont-tnd${sel?' on':''}" style="padding-left:${depth*16+28}px;${iso?'opacity:.62;':''}" onclick="gvTreeSelEntity('${escQ(n.id)}')" title="${esc(n.name)} · 关系 ${deg}">
+  return `<div id="gvtn-${escQ(n.id)}" class="ont-tnd${sel?' on':''}" style="padding-left:${depth*16+28}px;${iso?'opacity:.62;':''}" onclick="gvTreeSelEntity('${escQ(n.id)}')" title="${escA(n.name)} · 关系 ${deg}">
     <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(n.name)}</span>
     <span style="color:var(--mut);font-size:11.5px;">${iso?'0':deg}</span>
     ${rio}
@@ -1245,17 +1245,17 @@ async function gvInstanceForm(id, preselectParentId){
   const initialType = isEdit ? n.entity_type : (allTypes.length ? allTypes[0].name : '');
   // 类型选项：新增=全部实体；编辑=安全迁移目标（祖先 ∪ 同父类型族）
   const typeOpts = isEdit ? gvMigratableTypes(n.entity_type) : allTypes.map(t=>t.name);
-  const typeHtml = typeOpts.map(t=>`<option value="${esc(t)}" ${(isEdit&&t===n.entity_type)||(!isEdit&&t===initialType)?'selected':''}>${esc(t)}</option>`).join('');
+  const typeHtml = typeOpts.map(t=>`<option value="${escA(t)}" ${(isEdit&&t===n.entity_type)||(!isEdit&&t===initialType)?'selected':''}>${esc(t)}</option>`).join('');
   // 父实例（新建）：默认当前选中节点；可选组合/包含挂载为子级
   gvcParentId = (!isEdit && preselectParentId) ? preselectParentId
               : (!isEdit && graphState.sel && graphState.sel.type==='node') ? graphState.sel.id : '';
-  const parenOpts = nodes.map(x=>`<option value="${esc(x.id)}" ${x.id===gvcParentId?'selected':''}>${esc(x.name)}（${esc(x.entity_type||'')}）</option>`).join('');
+  const parenOpts = nodes.map(x=>`<option value="${escA(x.id)}" ${x.id===gvcParentId?'selected':''}>${esc(x.name)}（${esc(x.entity_type||'')}）</option>`).join('');
   // 对象属性（关系）区：按初始类型列出可用的关系类型 + 可选目标实例
   const relHtml = gvcRelHtml(gvcRelList(initialType), id ? n.id : '');
   openPanel(isEdit?('✏️ 编辑实例：'+esc(n.name)):'➕ 新增实例', `
     <div style="display:flex;flex-direction:column;gap:10px;min-width:380px;max-width:430px;box-sizing:border-box;">
       <div><label style="font-size:12.5px;color:var(--mut);">实例名称</label>
-        <input id="gvc-name" value="${esc(id&&n?n.name:'')}" placeholder="必填" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:14.5px;box-sizing:border-box;"></div>
+        <input id="gvc-name" value="${escA(id&&n?n.name:'')}" placeholder="必填" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:14.5px;box-sizing:border-box;"></div>
       <div><label style="font-size:12.5px;color:var(--mut);">本体类型${isEdit?'（改类仅限安全迁移）':''}</label>
         <select id="gvc-type" onchange="gvcOnTypeChange()" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">${typeHtml||'<option value="">未定义</option>'}</select></div>
       ${(!isEdit && nodes.length)?`<div><label style="font-size:12.5px;color:var(--mut);">父实例（组合/包含挂载，可选）</label>
@@ -1347,9 +1347,9 @@ function gvcRelList(type){
 function gvcRelHtml(rels, selfId){
   if(!rels.length) return '';
   const rows = rels.map(r=>{
-    const opts = r.targets.filter(x=>x.id!==selfId).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}（${esc(x.entity_type||'')}）</option>`).join('');
-    return `<div style="display:flex;gap:6px;align-items:center;"><span style="flex:0 0 112px;font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="关系类型 ${esc(r.name)}">${esc(r.name)}</span>
-      <select data-rel="${esc(r.name)}" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12.5px;box-sizing:border-box;"><option value="">— 建立（选目标实例）—</option>${opts}</select></div>`;
+    const opts = r.targets.filter(x=>x.id!==selfId).map(x=>`<option value="${escA(x.id)}">${esc(x.name)}（${esc(x.entity_type||'')}）</option>`).join('');
+    return `<div style="display:flex;gap:6px;align-items:center;"><span style="flex:0 0 112px;font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="关系类型 ${escA(r.name)}">${esc(r.name)}</span>
+      <select data-rel="${escA(r.name)}" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12.5px;box-sizing:border-box;"><option value="">— 建立（选目标实例）—</option>${opts}</select></div>`;
   }).join('');
   return `<details style="margin-top:2px;">
     <summary style="cursor:pointer;font-size:12.5px;color:var(--blue-d);user-select:none;">🔗 对象属性（关系）— 可选 ${rels.length} 个关系类型</summary>
@@ -1388,17 +1388,17 @@ function gvcField(prop, value){
   let ctl;
   if(av.length){
     ctl = `<select id="${id}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13.5px;box-sizing:border-box;"><option value="">—</option>`+
-      av.map(v=>`<option value="${esc(String(v))}" ${String(v)===String(value)?'selected':''}>${esc(String(v))}</option>`).join('')+`</select>`;
+      av.map(v=>`<option value="${escA(String(v))}" ${String(v)===String(value)?'selected':''}>${esc(String(v))}</option>`).join('')+`</select>`;
   } else if(t.includes('bool')){
     ctl = `<select id="${id}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13.5px;box-sizing:border-box;"><option value="">—</option><option value="true" ${String(value)==='true'||value===true?'selected':''}>是</option><option value="false" ${String(value)==='false'||value===false?'selected':''}>否</option></select>`;
   } else if(/int|long|decimal|double|float|numeric/.test(t)){
-    ctl = `<input id="${id}" type="number" step="any" value="${esc(value==null?'':value)}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
+    ctl = `<input id="${id}" type="number" step="any" value="${escA(value==null?'':value)}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
   } else if(t.includes('date')){
-    ctl = `<input id="${id}" type="date" value="${esc(value==null?'':String(value).slice(0,10))}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
+    ctl = `<input id="${id}" type="date" value="${escA(value==null?'':String(value).slice(0,10))}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
   } else {
-    ctl = `<input id="${id}" type="text" value="${esc(value==null?'':value)}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
+    ctl = `<input id="${id}" type="text" value="${escA(value==null?'':value)}" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:14.5px;box-sizing:border-box;">`;
   }
-  return `<div style="display:flex;flex-direction:column;gap:3px;"><label style="font-size:12.5px;color:var(--mut);display:flex;align-items:center;gap:4px;">${esc(prop.name)}${req?'<span style="color:#A32D2D;">*</span>':''}${prop.unit?`<span class="tag" style="font-size:11.5px;">${esc(prop.unit)}</span>`:''}${prop.description?`<span style="font-size:11.5px;color:var(--line);cursor:help;" title="${esc(prop.description)}">ⓘ</span>`:''}</label>${ctl}</div>`;
+  return `<div style="display:flex;flex-direction:column;gap:3px;"><label style="font-size:12.5px;color:var(--mut);display:flex;align-items:center;gap:4px;">${esc(prop.name)}${req?'<span style="color:#A32D2D;">*</span>':''}${prop.unit?`<span class="tag" style="font-size:11.5px;">${esc(prop.unit)}</span>`:''}${prop.description?`<span style="font-size:11.5px;color:var(--line);cursor:help;" title="${escA(prop.description)}">ⓘ</span>`:''}</label>${ctl}</div>`;
 }
 async function gvcOnTypeChange(){
   const el = document.getElementById('gvc-type'); if(!el) return;

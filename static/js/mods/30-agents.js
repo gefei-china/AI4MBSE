@@ -225,7 +225,7 @@ async function loadMCPServers() {
     const prmN = (()=>{ try{return JSON.parse(s.prompts||'[]').length;}catch(e){return 0;} })();
     const toolN = (()=>{ try{return JSON.parse(s.tools||'[]').length;}catch(e){return 0;} })();
     const proto = s.protocol_version?`<span class="st b">${s.protocol_version}</span>`:'';
-    const err = s.last_error?`<div style="font-size:12.5px;color:var(--red);margin-top:4px;" title="${esc(s.last_error)}">⚠ ${esc(s.last_error).slice(0,80)}</div>`:'';
+    const err = s.last_error?`<div style="font-size:12.5px;color:var(--red);margin-top:4px;" title="${escA(s.last_error)}">⚠ ${esc(s.last_error).slice(0,80)}</div>`:'';
     // ★ 2026-10-23：状态徽章如实反映**探测结果**，不美化未知态。
     //   原：只有 online 显示徽章，offline/unknown 一律什么都不显示（用户看不出
     //   "是没检测"还是"检测失败"）。且延迟为 NULL 时会渲染成 "nullms"。
@@ -632,7 +632,7 @@ async function loadLogFilterAgents() {
   try {
     const items = await api('/api/studio/agents');
     sel.innerHTML = '<option value="">全部 Agent</option>' +
-      items.map(a=>`<option value="${esc(a.display_name||a.name)}">${esc(a.display_name||a.name)}</option>`).join('');
+      items.map(a=>`<option value="${escA(a.display_name||a.name)}">${esc(a.display_name||a.name)}</option>`).join('');
   } catch(e) {}
 }
 let _logs = { page:1, size:15 };
@@ -669,7 +669,7 @@ async function loadToolLogs() {
         <td><b>${esc(l.tool_name)}</b></td>
         <td><span class="st ${l.call_kind==='skill'?'w':'b'}">${l.call_kind||'tool'}</span></td>
         <td><span class="tag">${l.tool_type||'-'}</span></td>
-        <td style="font-size:12.5px;color:var(--mut);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(l.result||'')}">${esc(l.result||'').slice(0,60)}</td>
+        <td style="font-size:12.5px;color:var(--mut);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(l.result||'')}">${esc(l.result||'').slice(0,60)}</td>
         <td>${l.latency_ms}ms</td>
         <td><span class="st ${l.ok?'ok':'r'}">${l.ok?'成功':'失败'}</span></td>
       </tr>`).join('') + '</table>';
@@ -697,7 +697,7 @@ async function loadPMProjects(){
     const projects = await api('/api/projects');
     const def = await api('/api/projects/default');
     const defId = def ? def.id : (projects[0] ? projects[0].id : '');
-    sel.innerHTML = (projects||[]).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.code?`（${esc(p.code)}）`:''}</option>`).join('');
+    sel.innerHTML = (projects||[]).map(p=>`<option value="${escA(p.id)}">${esc(p.name)}${p.code?`（${esc(p.code)}）`:''}</option>`).join('');
     if(_pmEdit.projectId && [...sel.options].some(o=>o.value===_pmEdit.projectId)) sel.value = _pmEdit.projectId;
     else if(defId) sel.value = defId;
   }catch(e){ /* 静默 */ }
@@ -806,7 +806,7 @@ async function loadToolHooks(){
           <td><code style="font-size:12.5px;">${esc(h.tool_pattern)}</code></td>
           <td><span class="st ${am[1]}">${am[0]} ${esc(h.action)}</span></td>
           <td style="font-size:12.5px;color:var(--mut);">${esc(h.condition_args||'-')}</td>
-          <td style="font-size:12.5px;color:var(--mut);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(h.message||'')}">${esc(h.message||'-')}</td>
+          <td style="font-size:12.5px;color:var(--mut);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(h.message||'')}">${esc(h.message||'-')}</td>
           <td><span class="st ${h.enabled?'ok':'r'}">${h.enabled?'启用':'停用'}</span></td>
           <td style="white-space:nowrap;">
             <button class="btn sm ghost" onclick="toggleToolHook(${h.id},${h.enabled?0:1})">${h.enabled?'停用':'启用'}</button>
@@ -987,7 +987,7 @@ function editAgent(id) {
 // ── 主/子 Agent 团队：角色切换 → 团队成员候选加载（子 Agent 无成员区）──
 // 2026-09-29 二版（用户反馈"组件变形了，支持下拉多选即可，不用默认都扑出来"）：
 //   一版的常铺复选面板有 Two 个问题：① 18 个候选全铺开把抽屉表单撑变形；
-//   ② 根因级 bug —— title="${esc(description)}" 里 esc() **不转义引号**（属性上下文必须用 escA），
+//   ② 根因级 bug —— title="${escA(description)}" 里 esc() **不转义引号**（属性上下文必须用 escA），
 //      描述含 " 即撑破 HTML 结构。本版改为下拉多选：默认收起一行（头部显示已选摘要），
 //      点开才出选项面板（240px 内滚动），描述不再进任何 HTML 属性。
 let _agentTeamSet = new Set();
@@ -1367,7 +1367,7 @@ function renderBindChecks(kind){
   if(!cands.length){
     // 候选还没到：把已选项先列出来（防止编辑回填的内容"看起来丢了"）
     box.innerHTML = set.size
-      ? [...set].map(v=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;"><input type="checkbox" style="${_CB}" checked data-v="${esc(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)"><span style="${_TX}">${escQ(v)} <span style="color:var(--mut);font-size:12px;">（候选加载中…）</span></span></label>`).join('')
+      ? [...set].map(v=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;"><input type="checkbox" style="${_CB}" checked data-v="${escA(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)"><span style="${_TX}">${esc(v)} <span style="color:var(--mut);font-size:12px;">（候选加载中…）</span></span></label>`).join('')
       : '<div style="padding:8px 10px;color:var(--mut);font-size:12.5px;">加载候选…</div>';
     return;
   }
@@ -1380,13 +1380,13 @@ function renderBindChecks(kind){
     // 候选 id 可能很长（插件 id 尤甚）：id 段允许省略号截断，note/中文名放到 title 里 hover 可见，
     // 否则长 id + 长 note 会把整行挤成两行（实测 zhiyuan-platform-mgmt 那行折行）。
     const _ttl = [c.value, c.title, c.note].filter(Boolean).join(' · ');
-    return `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;" title="${esc(_ttl)}" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
-      + `<input type="checkbox" style="${_CB}" ${on?'checked':''} data-v="${esc(c.value)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
+    return `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;" title="${escA(_ttl)}" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
+      + `<input type="checkbox" style="${_CB}" ${on?'checked':''} data-v="${escA(c.value)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
       + `<span style="${_TX}"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.value)}</b>${c.note?`<span style="color:var(--mut);font-size:12px;">${esc(c.note)}</span>`:''}</span></label>`;
   }).join('');
   const _orphanHtml = _orphans.map(v=>
       `<label style="display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;opacity:.72;" onmouseover="this.style.background='#f4f6fa'" onmouseout="this.style.background=''">`
-    + `<input type="checkbox" style="${_CB}" checked data-v="${esc(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
+    + `<input type="checkbox" style="${_CB}" checked data-v="${escA(v)}" onchange="bindToggle('${kind}',this.dataset.v,this.checked)">`
     + `<span style="${_TX}">${esc(v)} <span style="color:#c9821a;font-size:12px;" title="已绑定但不在当前候选内（工具被停用，或内置工具只能由 registry 声明），运行时不会被消费">（失效绑定 · 点击取消）</span></span></label>`
   ).join('');
   box.innerHTML = (_rowsHtml + _orphanHtml)
@@ -2157,7 +2157,7 @@ function renderToolCards() {
       <div class="ph">${esc(t.name)} <span class="st b">${esc(t.source)}</span><span style="flex:1"></span>${st}</div>
       <div class="pb">
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${side}${risk}${t.version?`<span class="st b">${esc(t.version)}</span>`:''}${t.owner?`<span class="tag">👤 ${esc(t.owner)}</span>`:''}</div>
-        <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="${esc(t.description||'')}">${esc(t.description||'-')}</div>
+        <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="${escA(t.description||'')}">${esc(t.description||'-')}</div>
         <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
           <span style="font-size:12.5px;color:var(--mut);">📈 ${usage}</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap;">

@@ -70,7 +70,7 @@ async function loadSysmlIngestBar(convId){
       const pushed = String(cur.zhiyuan_imported_id || '').trim();
       const lbl = String(cur.version_label || '').replace(/['"\\]/g, '');
       pushBtn = pushed
-        ? `<button class="btn sm ghost" disabled style="font-size:12px;padding:0 8px;color:var(--mut);cursor:not-allowed;" title="当前版本已写回智源（${esc(pushed)}）。暂定规则：已写回的版本不可重复写回；归一修改会产生新版本，新版本可再次写回。">✅ 已写回智源</button>`
+        ? `<button class="btn sm ghost" disabled style="font-size:12px;padding:0 8px;color:var(--mut);cursor:not-allowed;" title="当前版本已写回智源（${escA(pushed)}）。暂定规则：已写回的版本不可重复写回；归一修改会产生新版本，新版本可再次写回。">✅ 已写回智源</button>`
         : `<button class="btn sm ghost" style="font-size:12px;padding:0 8px;color:var(--blue-d);border-color:var(--blue-bd,#B5D4F4);" onclick="sysmlPushModal(${cur.id},'${lbl}')" title="把当前版本 SysML v2 源码写入智源建模软件：先语法检测（只读），通过后覆盖导入；成功后「智源拉取」即可拉到本版本">🔗 写回智源</button>`;
     }
   }catch(e){ pushBtn = ''; cur = null; }
@@ -254,7 +254,7 @@ function openSysmlImportDialog(batchId, candidates, versionId, dup){
     <div style="display:flex;align-items:center;gap:6px;padding:5px 6px;border-bottom:1px dashed var(--line);font-size:12.5px;">
       <input type="checkbox" class="si-cb" value="${c.cid}" checked style="width:auto;flex:none;" title="勾选该候选入库">
       <span style="width:14px;">${c.status==='rejected'?'🛑':'☑'}</span>
-      <b style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(_isRel(c) ? _relLabel(c) : _nm(c))}">${esc(_isRel(c) ? _relLabel(c) : _nm(c))}</b>
+      <b style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(_isRel(c) ? _relLabel(c) : _nm(c))}">${esc(_isRel(c) ? _relLabel(c) : _nm(c))}</b>
       ${_view(c)?`<span class="tag" style="font-size:11.5px;background:#eef1f6;color:var(--mut);">${esc(_view(c))}</span>`:''}
       <span class="tag" style="font-size:12px;">${esc(_isRel(c) ? '关系' : (c.entity_type||'实体'))}</span>
       ${_batchDup(c)?`<span class="st w" title="与同批次候选近似重复">批内疑似</span>`:''}
@@ -411,7 +411,7 @@ async function zhiyuanPullIngest(){
       </div>
       <div style="margin:10px 0 4px;">智源 vc（branchId）</div>
       <input id="zp-vc-input" type="text" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font-size:13.5px;" placeholder="${boundVc ? '' : '未绑定——填写该工程在智源的 vc，填一次即长期绑定本工程'}"
-             value="${esc(boundVc)}" ${boundVc ? '' : ''}>
+             value="${escA(boundVc)}" ${boundVc ? '' : ''}>
       <div style="margin-top:4px;font-size:12px;color:var(--mut);">
         ${boundVc ? '✅ 本工程已绑定 vc，可直接拉取；修改输入框可改绑' : '⚠ 本工程尚未绑定智源 vc，不绑定无法确定拉取目标（防止拉错工程数据）'}
       </div>

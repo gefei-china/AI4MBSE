@@ -42,7 +42,7 @@ async function loadKBDashboard(runShacl) {
 }
 function kbScopeTag(scope) {
   const lg = (window._kbDash && window._kbDash.scope_legend) || {};
-  return `<span class="st b" title="${esc(lg[scope] || scope)}">${esc(scope)}</span>`;
+  return `<span class="st b" title="${escA(lg[scope] || scope)}">${esc(scope)}</span>`;
 }
 function kbStatusSt(status) {
   return { ok: 'ok', warn: 'w', alert: 'r' }[status] || 'g';
@@ -78,7 +78,7 @@ function renderKBScopes(d, el) {
   const line = (name, scope, cells, note, tip) => `<tr>
       <td style="${TD}"><b style="color:var(--color-text);">${name}</b> ${kbScopeTag(scope)}</td>
       ${cells.map(c => `<td style="${NM}">${c}</td>`).join('')}
-      <td style="${TD}color:var(--color-text-muted);" title="${esc(tip || '')}">${note}</td></tr>`;
+      <td style="${TD}color:var(--color-text-muted);" title="${escA(tip || '')}">${note}</td></tr>`;
   el.innerHTML = `
     <div style="color:var(--color-text-muted);font-size:12.5px;margin-bottom:4px;">
       同一份图谱的三个作用域 —— <b style="color:var(--color-text);">AI 建模只消费「权威基线」</b>；
@@ -144,7 +144,7 @@ function renderKBGov(d) {
     const can = m.drill && m.drill.page;
     const ttl = esc([m.threshold || '', m.detail || ''].filter(Boolean).join(' ｜ '));
     const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${escQ(String(m.drill.value||''))}')"` : '';
-    return `<div class="asset" data-mkey="${esc(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${ttl}">
+    return `<div class="asset" data-mkey="${escA(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${ttl}">
       <div class="l" style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}</span>${kbInfo(m)}
         <span class="st ${sc[m.status] || 'g'}">${esc(m.status)}</span></div>
@@ -224,7 +224,7 @@ async function loadTripleReviewPane(){
     const shown = items.filter(x=>!curF || x.source_doc===curF);
     const srcs = Array.from(new Set(items.map(x=>x.source_doc).filter(Boolean)));
     const srcOpts = ['<option value="">全部来源</option>'].concat(
-      srcs.map(d=>`<option value="${esc(d)}" ${d===curF?'selected':''}>来源：${esc(d)}</option>`)).join('');
+      srcs.map(d=>`<option value="${escA(d)}" ${d===curF?'selected':''}>来源：${esc(d)}</option>`)).join('');
     window._tripleReviewIds = shown.map(t=>t.triple_id);
     window._tripleReviewList = shown.map(t=>({triple_id:t.triple_id, subject_name:t.subject_name||'', object_type:t.object_type||''}));
     const badge = document.getElementById('triple-count-tab');
@@ -238,13 +238,13 @@ async function loadTripleReviewPane(){
     }
     const dupBadge = t => {
       const di = t.dup_info || {kind:'none'};
-      if(di.kind==='triple_repeat') return `<span class="st w" title="${esc(di.dup_with||'')}">🔁 已存在</span>`;
-      if(di.kind==='suspect') return `<span class="st w" title="${esc(di.dup_with||'')}">🔀 与图谱「${esc(di.dup_with||'?')}」近似</span>`;
+      if(di.kind==='triple_repeat') return `<span class="st w" title="${escA(di.dup_with||'')}">🔁 已存在</span>`;
+      if(di.kind==='suspect') return `<span class="st w" title="${escA(di.dup_with||'')}">🔀 与图谱「${esc(di.dup_with||'?')}」近似</span>`;
       return `<span class="st ok" title="图库无同指实体/三元组">✅ 新建</span>`;
     };
     const row = t => `<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px dashed var(--line);font-size:13.5px;">
       <span class="tag">${esc(t.object_type==='entity'?'🔗 关系':'🏷 属性')}</span>
-      <b style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(t.label)}">${esc(t.subject_name)}</b>
+      <b style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(t.label)}">${esc(t.subject_name)}</b>
       <span style="color:var(--blue);white-space:nowrap;">${esc(t.predicate)}</span>
       <span style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.object_value||t.object_id||'')}</span>
       ${dupBadge(t)}
@@ -326,13 +326,13 @@ async function loadKBOverview() {
                    ['deprecated', '已废弃', 'var(--mut)']];
     const bars = order.map(([kk, label, color]) => {
       const n = lc[kk] || 0, pct = Math.round(n * 100 / total);
-      return `<div style="flex:1;min-width:70px;text-align:center;" title="${esc(label)}：${n}（${pct}%）">
+      return `<div style="flex:1;min-width:70px;text-align:center;" title="${escA(label)}：${n}（${pct}%）">
         <div style="height:10px;border-radius:5px;background:${color};opacity:${n ? 1 : 0.25};"></div>
         <div style="font-size:12.5px;font-weight:600;margin-top:4px;color:var(--blue-d);">${n}</div>
         <div style="font-size:12px;color:var(--mut);">${label}</div>
         <div style="font-size:12px;color:var(--mut);">${pct}%</div></div>`;
     }).join('');
-    const lifeHtml = `<div style="${SEC}">生命周期分布 <span class="tag" title="${esc(lcAll.scope_note || '')}">跨分支行数</span>
+    const lifeHtml = `<div style="${SEC}">生命周期分布 <span class="tag" title="${escA(lcAll.scope_note || '')}">跨分支行数</span>
       <span class="tag">发布记录 ${lcAll.published_records || 0} 条</span></div>
       <div style="display:flex;gap:8px;align-items:flex-end;">${bars}</div>`;
 
@@ -358,9 +358,9 @@ async function loadKBOverview() {
         <div style="font-size:12.5px;color:var(--mut);margin-bottom:4px;">${title} <span class="st w">${tot} 条</span></div>
         ${items.length ? items.map(itemFn).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:5px 0;">暂无待评审</div>'}
       </div>`;
-    const v2gItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${escQ(c.name)}</b><span class="tag">${escQ(c.entity_type || '候选')}</span></div>`;
-    const entItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${escQ(c.name)}</b><span class="tag">${escQ(c.entity_type)}</span></div>`;
-    const relItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往数据整理处理"><b>${escQ(c.source_name)} → ${escQ(c.relation_type)} → ${escQ(c.target_name)}</b><span class="tag">关系</span></div>`;
+    const v2gItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${esc(c.name)}</b><span class="tag">${esc(c.entity_type || '候选')}</span></div>`;
+    const entItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往治理中心处理"><b>${esc(c.name)}</b><span class="tag">${esc(c.entity_type)}</span></div>`;
+    const relItem = c => `<div class="todo-item" onclick="go('kb','kb-b')" title="点击前往数据整理处理"><b>${esc(c.source_name)} → ${esc(c.relation_type)} → ${esc(c.target_name)}</b><span class="tag">关系</span></div>`;
     const queueHtml = allZero
       ? `<div style="${SEC}">待评审队列</div>
          <div style="font-size:13.5px;color:var(--grn);">✅ 三类待评审队列均为 0（v2g 候选 / 实体候选 / 关系候选），无需处理。</div>`
@@ -369,7 +369,7 @@ async function loadKBOverview() {
 
     // ⑤ 图谱缩略
     const gt = r.graph_thumb || {};
-    const thumb = (gt.entities || []).slice(0, 14).map(e => `<span class="tag" title="${esc(e.entity_type)}">${esc(e.name)}</span>`).join(' ');
+    const thumb = (gt.entities || []).slice(0, 14).map(e => `<span class="tag" title="${escA(e.entity_type)}">${esc(e.name)}</span>`).join(' ');
     const thumbHtml = `<div style="${SEC}">图谱缩略（已评审实体 <b>${(gt.entities || []).length}</b> / 关系 <b>${gt.relations || 0}</b>）</div>
       <div style="line-height:1.9;">${thumb || '<span style="color:var(--mut);font-size:12.5px;">暂无已评审实体</span>'}</div>`;
 
@@ -418,7 +418,7 @@ async function loadCoverage() {
       <div style="margin-top:4px;line-height:1.9;">${empties.length ? empties.map(t=>`<span class="tag" style="border-color:var(--amb);color:var(--amb);" title="无已评审实例">${esc(t.name)}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--grn);">✅ 全部 SysML 元素类型均有已评审实例</span>'}</div>`;
     const topics = (r.fallback_topics||[]).slice(0,10);
     const topicHtml = `<div style="margin-top:10px;font-size:12.5px;color:var(--mut);">建议抽取主题（检索 fallback 高频词，点击直达 v2g 手动抽取）：</div>
-      <div style="margin-top:4px;line-height:1.9;">${topics.length ? topics.map(t=>`<span class="tag" style="border-color:var(--blue);color:var(--blue-d);cursor:pointer;" title="点击用该主题触发抽取" onclick="coverageExtractTopic('${escQ(t.word).replace(/'/g,"\\'")}')">${escQ(t.word)} ${t.count}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--mut);">暂无 fallback 检索记录</span>'}</div>`;
+      <div style="margin-top:4px;line-height:1.9;">${topics.length ? topics.map(t=>`<span class="tag" style="border-color:var(--blue);color:var(--blue-d);cursor:pointer;" title="点击用该主题触发抽取" onclick="coverageExtractTopic('${escQ(t.word).replace(/'/g,"\\'")}')">${esc(t.word)} ${t.count}</span>`).join(' ') : '<span style="font-size:12.5px;color:var(--mut);">暂无 fallback 检索记录</span>'}</div>`;
     el.innerHTML = covBar2 + chunkHtml + emptyHtml + topicHtml;
   } catch(e) { el.innerHTML = `<div style="color:var(--red);font-size:13.5px;">完整度加载失败：${e.message}</div>`; }
 }
@@ -437,7 +437,7 @@ async function loadKBCatOptions() {
     const sel = document.getElementById('kb-cat-filter');
     const cur = sel.value;
     sel.innerHTML = '<option value="">全部类别</option>' +
-      KB_CATS.map(c=>`<option value="${esc(c.name)}" data-g="${c.group_name}">${c.name}</option>`).join('');
+      KB_CATS.map(c=>`<option value="${escA(c.name)}" data-g="${c.group_name}">${c.name}</option>`).join('');
     sel.value = cur;
   } catch(e) {}
 }
@@ -668,7 +668,7 @@ async function loadV2GCandidates() {
       const batches = await api('/api/knowledge/v2g/batches');
       if(Array.isArray(batches) && batches.length){
         batchOpts = `<select id="v2g-batch-filter" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12.5px;" onchange="v2gBatchId=this.value||null;loadV2GCandidates();">
-          <option value="">全部批次</option>` + batches.map(b=>`<option value="${esc(b.batch_id||'')}" ${(v2gBatchId&&v2gBatchId===b.batch_id)?'selected':''}>${esc(b.batch_id||'')}${String(b.batch_id||'').startsWith('SYSM-')?' ·AI建模':''}${(b.total!=null)?`（${b.total}）`:''}</option>`).join('') + `</select>`;
+          <option value="">全部批次</option>` + batches.map(b=>`<option value="${escA(b.batch_id||'')}" ${(v2gBatchId&&v2gBatchId===b.batch_id)?'selected':''}>${esc(b.batch_id||'')}${String(b.batch_id||'').startsWith('SYSM-')?' ·AI建模':''}${(b.total!=null)?`（${b.total}）`:''}</option>`).join('') + `</select>`;
       }
     } catch(e) {}
     const cands = await api('/api/knowledge/v2g/candidates?limit=200' + (v2gBatchId?`&batch_id=${v2gBatchId}`:''));
@@ -934,7 +934,7 @@ function kbRenderClusterTabs(){
     //    而 --blue-d 是深蓝 → 暗色下对比度仅 1.84:1 不可读（2026-09-27 实测）。
     const style = on ? 'background:#fff;border-color:var(--blue);color:var(--blue-d);font-weight:600;' : '';
     return `<span class="kbhub-chip ${on?'on':''}" data-cluster="${c.key}" style="${style}"
-      title="${esc(c.desc)}" onclick="kbSetCluster('${c.key}')">${c.name} <small style="font-size:12px;">${n}</small></span>`;
+      title="${escA(c.desc)}" onclick="kbSetCluster('${c.key}')">${c.name} <small style="font-size:12px;">${n}</small></span>`;
   }).join('');
   // UX-2：冗余明细面板的展开开关（数据不丢，只是默认收起）
   const dc = kbDetailCount(_kbClusterCur);
@@ -1006,7 +1006,7 @@ function kbRenderNorthstar(d){
   const cards = (ns.keys||[]).map(k=>(d.metrics||{})[k]).filter(Boolean).map(m=>{
     const can = m.drill && m.drill.page;
     const click = can ? `onclick="kbDrill('${m.drill.page}','${m.drill.kind||''}','${escQ(String(m.drill.value||''))}')"` : '';
-    return `<div class="asset" data-mkey="${esc(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${esc(m.threshold||'')}">
+    return `<div class="asset" data-mkey="${escA(m.key)}" style="text-align:left;cursor:${can?'pointer':'default'};" ${click} title="${escA(m.threshold||'')}">
       <div class="l" style="display:flex;justify-content:space-between;gap:6px;"><span>${esc(m.name)}${kbInfo(m)}</span><span class="st ${sc[m.status]||'g'}">${esc(m.status)}</span></div>
       <div class="n">${m.value===null?'—':m.value}<small style="font-size:12.5px;color:var(--mut);"> ${esc(m.unit||'')}</small><span class="kb-spark"></span></div>
       <div class="l">目标 ${esc(m.target||'—')}</div></div>`;
@@ -1167,7 +1167,7 @@ function kbInfo(x, name) {
   const calc = (typeof x === 'string') ? x : (x && x.calc);
   const nm = name || (x && x.name) || (x && x.key) || '';
   if (!calc) return '';
-  return `<span class="kb-i" tabindex="0" data-calc="${esc(calc)}" data-kb-name="${esc(nm)}"
+  return `<span class="kb-i" tabindex="0" data-calc="${escA(calc)}" data-kb-name="${escA(nm)}"
     style="cursor:help;font-size:12.5px;color:var(--blue);margin-left:3px;vertical-align:1px;"
     onclick="event.stopPropagation()" title="悬停查看计算说明">ⓘ</span>`;
 }

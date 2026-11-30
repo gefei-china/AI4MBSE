@@ -78,7 +78,7 @@
     const cls = status === 'ok' ? 'ok' : (status === 'warn' ? 'w' : (status === 'alert' ? 'r' : 'g'));
     const col = status === 'ok' ? 'var(--grn)'
       : (status === 'warn' ? 'var(--amb)' : (status === 'alert' ? 'var(--red)' : 'var(--color-text)'));
-    const tip = direction ? ` title="${esc(direction)}"` : '';
+    const tip = direction ? ` title="${escA(direction)}"` : '';
     return `<b style="color:${col};${tip}">${num.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}</b>`;
   }
 
@@ -96,7 +96,7 @@
       return '<span class="st ok" title="有负对照且无语料漂移 ⇒ 该分数可作依据">可信</span>';
     }
     const why = item.trust_reason || '未知原因';
-    return `<span class="st r" title="${esc(why)}">不可信</span>`;
+    return `<span class="st r" title="${escA(why)}">不可信</span>`;
   }
 
   /* ══ 段 ⓪：人工操作（T1：立即跑批，走 jobs 队列）══
@@ -151,7 +151,7 @@
     }
     box.innerHTML = kinds.map(([kind, label]) =>
       `<button class="btn" style="font-size:12.5px;padding:4px 10px;"
-        onclick="submitEvalJob('${kind}')">${escQ(label)}</button>`).join(' ')
+        onclick="submitEvalJob('${kind}')">${esc(label)}</button>`).join(' ')
       + '<span style="font-size:12px;color:var(--mut);margin-left:6px;">只提议不自动应用 · 产出待人工裁决</span>';
   }
 
@@ -159,7 +159,7 @@
     await _loadAllJobs();
     const btns = _jobsOf('eval').map(([kind, label]) =>
       `<button class="btn" style="font-size:12.5px;padding:4px 10px;"
-        onclick="submitEvalJob('${kind}')">${escQ(label)}</button>`).join(' ')
+        onclick="submitEvalJob('${kind}')">${esc(label)}</button>`).join(' ')
       || '<span style="font-size:12.5px;color:var(--mut);">（后端未注册评测作业）</span>';
     return `<div class="panel" style="margin-bottom:14px;">
       <div class="ph">⓪ 人工操作 <span class="tag">走作业队列 · 进度在此卡片实时刷新 · 可关页续跑</span></div>
@@ -281,8 +281,8 @@
     const b = document.getElementById('lbx-body');
     b.innerHTML = `<h3>${esc(title || '输入')}</h3>
       <div style="font-size:13.5px;color:var(--txt);line-height:1.7;margin:4px 0 8px;">${html}</div>
-      <input id="evm-prompt-input" class="ipt" style="width:100%;" placeholder="${esc(placeholder)}"
-             value="${esc(value)}" />
+      <input id="evm-prompt-input" class="ipt" style="width:100%;" placeholder="${escA(placeholder)}"
+             value="${escA(value)}" />
       <div class="lbx-actions" style="margin-top:10px;">
         <button class="btn ghost" id="evm-prompt-cancel">取消</button>
         <button class="btn" id="evm-prompt-ok">确定</button></div>`;
@@ -397,7 +397,7 @@
           <span style="font-size:12.5px;color:var(--mut);flex:1;">${esc(c.label)}${
             c.gate_key ? `<span style="color:var(--mut);font-size:11.5px;">${
               c.direction === 'low' ? '≤' : '≥'}${c.threshold != null ? c.threshold : '?'
-              } <a href="javascript:void(0)" title="调整阈值（eval_gates.${esc(c.gate_key)}）"
+              } <a href="javascript:void(0)" title="调整阈值（eval_gates.${escA(c.gate_key)}）"
                 onclick="event.stopPropagation();editEvalGate('${escQ(c.gate_key)}','${escQ(c.label)}',${c.threshold != null ? c.threshold : 'null'},'${c.direction === 'low' ? 'low' : 'high'}')">✎</a></span>` : ''
           }</span>
           ${_metricVal(it[c.key], st[c.key], c.direction)}</div>`).join('')
@@ -484,7 +484,7 @@
           const pt = seq[i] || {};
           const tip = pt.at ? ('查看 ' + String(pt.at) + ' 那次评测的证据') : '查看证据';
           return `<span style="cursor:pointer;text-decoration:underline dotted;"
-            onclick="openEvalReport(${pt.id})" title="${esc(tip)}">${
+            onclick="openEvalReport(${pt.id})" title="${escA(tip)}">${
               Number(v).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}</span>`;
         }).join(' <span style="color:var(--mut);">→</span> ');
         return `<tr>

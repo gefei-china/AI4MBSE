@@ -72,7 +72,7 @@ function onStageEvent(ev){
         // 2026-09-26 修复：徽章本身是 HTML —— 必须走 subHtml。原先进 sub 会被 esc() 转义，
         // 界面上直接把 `<span style=…>` 标签源码显示出来（实测截图反馈）。
         det = '';
-        detHtml = `<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:12.5px;color:#fff;background:${_col};" title="${esc(ev.route_reason||'')}">${_lab}</span>`;
+        detHtml = `<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:12.5px;color:#fff;background:${_col};" title="${escA(ev.route_reason||'')}">${_lab}</span>`;
       }
       procAddStage('知识库检索','done', det, detHtml);
     }
@@ -190,7 +190,7 @@ function _procBadge(kind, name){
   const c = kind === 'agent' ? 'ba' : (kind === 'skill' ? 'bs' : 'bm');
   const ic = kind === 'agent' ? '🤖' : (kind === 'skill' ? '🧩' : '🔌');
   const lbl = kind === 'agent' ? 'Agent' : (kind === 'skill' ? '技能' : 'MCP');
-  return `<span class="proc-badge ${c}" title="${lbl}：${esc(t)}">${ic} ${esc(t)}</span>`;
+  return `<span class="proc-badge ${c}" title="${lbl}：${escA(t)}">${ic} ${esc(t)}</span>`;
 }
 /** 执行参与方汇总行（★ 2026-11-20）。
  *
@@ -317,7 +317,7 @@ function procRender(){
       // 用户看到的是一串平铺条目、看不出"这个工具是谁调的"。
       // 这里做**最小侵入**：不重构 timeline 结构，只按 depth 缩进 + 左侧归属线。
       const dp = s.depth|0;
-      const parentId = s.parent ? ` data-parent="${esc(s.parent)}"` : '';
+      const parentId = s.parent ? ` data-parent="${escA(s.parent)}"` : '';
       const lvlCls = dp>0 ? ` proc-lv${Math.min(dp,2)}` : '';
       // ★ P0（2026-11-25）：降级卡按级别加类名，供 CSS 区分 critical（红）/ degraded（橙）
       const degCls = s.degLevel ? ` deg-${s.degLevel}` : '';
@@ -327,8 +327,8 @@ function procRender(){
       const badges = _procBadge('agent', s.agent)
         + _procBadge('skill', s.skill || s.skillGuide)
         + _procBadge('mcp', s.mcp);
-      h += `<div class="proc-block ${s.type}${degCls}${run?' running':''}${s.collapsed?' collapsed':''}${lvlCls}" data-depth="${dp}"${parentId} data-pid="${esc(s.id)}">
-        <div class="proc-head" onclick="toggleProc(this)" title="点击${s.collapsed?'展开':'收起'}详情">${guide}<span>${s.icon}</span><span class="proc-title">${escQ(s.title)}${sub}${subHtml}</span>${badges}${elapsed}<span class="st ${statusCls}" style="margin-left:auto;">${spin}${escQ(s.statusText)}</span><span class="chev">▾</span></div>
+      h += `<div class="proc-block ${s.type}${degCls}${run?' running':''}${s.collapsed?' collapsed':''}${lvlCls}" data-depth="${dp}"${parentId} data-pid="${escA(s.id)}">
+        <div class="proc-head" onclick="toggleProc(this)" title="点击${s.collapsed?'展开':'收起'}详情">${guide}<span>${s.icon}</span><span class="proc-title">${esc(s.title)}${sub}${subHtml}</span>${badges}${elapsed}<span class="st ${statusCls}" style="margin-left:auto;">${spin}${esc(s.statusText)}</span><span class="chev">▾</span></div>
         ${s.detail?`<div class="proc-body">${s.detail}</div>`:''}
       </div>`;
     });
@@ -2172,7 +2172,7 @@ function renderClarify(ev){
       + (_b.need ? `<span style="color:var(--mut);font-weight:400;">（归类：${esc(_b.need)}）</span>` : '') + '</div>'
     : '';
   const btns = (ev.candidates||[]).slice(0,4).map(c =>
-    `<button onclick="pickIntent(this.dataset.m, this.dataset.i)" data-m="${esc(ev.message)}" data-i="${esc(c)}"
+    `<button onclick="pickIntent(this.dataset.m, this.dataset.i)" data-m="${escA(ev.message)}" data-i="${escA(c)}"
       style="border:1px solid var(--line);background:#fff;color:var(--pri,#3478f6);border-radius:4px;padding:1px 6px;font-size:12.5px;cursor:pointer;margin:2px 4px 0 0;">改选：${esc(c)}</button>`).join('');
   const bar = document.createElement('div');
   bar.id = 'clarify-bar';
@@ -2287,15 +2287,15 @@ function clarifyCardInnerHtml(qs, title){
   // 「历史卡 + 流式卡」同时存在时两卡 radio 同组 → 点选一张会顶掉另一张的选中项。
   const seq = (window._clarifySeq = (window._clarifySeq || 0) + 1);
   const steps = (qs || []).map((q, qi)=>`
-      <div class="clarify-step clarify-q" data-idx="${qi}" data-qid="${esc(q.id)}" style="${qi===0?'':'display:none;'}">
+      <div class="clarify-step clarify-q" data-idx="${qi}" data-qid="${escA(q.id)}" style="${qi===0?'':'display:none;'}">
         <div class="cq-h"><span class="cq-n">第 ${qi+1} / ${n} 题</span>${q.allow_custom?'<span class="cq-tag">可补充输入</span>':''}</div>
         <div class="cq-q">${esc(q.question||'')}</div>
         <div class="clarify-opts">
-          ${(q.options||[]).map(o=>`<label class="cq-opt"><input type="radio" name="cq${seq}_${escQ(q.id)}" value="${esc(o)}" onchange="clarifyToggleCustom(this)"><span>${escQ(o)}</span></label>`).join('')}
+          ${(q.options||[]).map(o=>`<label class="cq-opt"><input type="radio" name="cq${seq}_${escQ(q.id)}" value="${escA(o)}" onchange="clarifyToggleCustom(this)"><span>${esc(o)}</span></label>`).join('')}
           <label class="cq-opt cq-opt-custom"><input type="radio" name="cq${seq}_${escQ(q.id)}" value="__custom__" onchange="clarifyToggleCustom(this)"><span>其他 / 自定义<span class="cq-hint2">（选中后展开输入框）</span></span></label>
         </div>
         <div class="cq-custom-box" style="display:none;">
-          <input class="cq-custom" data-qid="${esc(q.id)}" placeholder="✎ 请填写你的答案（填写后以此为准）">
+          <input class="cq-custom" data-qid="${escA(q.id)}" placeholder="✎ 请填写你的答案（填写后以此为准）">
         </div>
       </div>`).join('');
   // 末步：补充说明（选填）—— 选项不足以表达时的兜底入口（多行）

@@ -20,7 +20,7 @@ const COV_REL_COLOR = { SATISFIES: '#18a058', ALLOCATED_TO: '#2f7fd1', VERIFIED_
 window._covLast = window._covLast || {};   // uid → 解析后的工具结果（预览大图入口用）
 let _covUid = 0;
 
-function covEsc(s) { return esc(String(s == null ? '' : s)); }
+function covEsc(s) { return escA(String(s == null ? '' : s)); }
 
 function covScopeBar(sc) {
   const bits = [];

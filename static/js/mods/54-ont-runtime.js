@@ -120,13 +120,13 @@ async function ontQueryContext() {
       method: 'POST', body: JSON.stringify({ id: q, depth: 1 })
     });
     if (!r.found) {
-      out.innerHTML = `<span style="color:var(--red);">对象不存在：${q}（系统未编造任何关系）</span>`;
+      out.innerHTML = `<span style="color:var(--red);">对象不存在：${esc(q)}（系统未编造任何关系）</span>`;
       return;
     }
     const o = r.object || {};
     const rels = (r.relations || []).slice(0, 8).map(x =>
       `${x.direction === 'out' ? '→' : '←'} ${x.relation_type} ${x.other_name}`).join('；');
-    out.innerHTML = `<b>${o.name}</b>（${o.entity_type}）｜属性 ${Object.keys(r.attributes || {}).length} 项｜`
+    out.innerHTML = `<b>${esc(o.name)}</b>（${esc(o.entity_type)}）｜属性 ${Object.keys(r.attributes || {}).length} 项｜`
       + `关系 ${(r.relations || []).length} 条：${rels || '无'}`;
   } catch (e) {
     out.innerHTML = `<span style="color:var(--red);">查询失败：${String(e)}</span>`;
@@ -144,9 +144,9 @@ async function loadOntMapCandidates() {
     box.innerHTML = `<div style="margin-bottom:6px;">${r.total_empty} 条未映射概念中 ${r.with_candidates} 条有候选，列前 ${items.length}：</div>`
       + items.map((x, i) => `<div style="display:flex;align-items:center;gap:6px;margin:4px 0;">
            <input type="checkbox" id="ont-map-${i}" checked>
-           <span>${x.pref_label}</span>
+           <span>${esc(x.pref_label)}</span>
            <select id="ont-map-sel-${i}" style="flex:1;padding:3px;border:1px solid var(--line);border-radius:4px;">
-             ${x.candidates.map(c => `<option value="${c.name}">${c.name} (${c.score})</option>`).join('')}
+             ${x.candidates.map(c => `<option value="${escA(c.name)}">${esc(c.name)} (${esc(c.score)})</option>`).join('')}
            </select></div>`).join('')
       + `<button class="btn sm" style="margin-top:6px;" onclick="ontApplyMapping(${items.length})">确认选中映射</button>
          <span id="ont-map-result" style="margin-left:8px;"></span>`;

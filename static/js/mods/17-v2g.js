@@ -100,8 +100,8 @@ function v2gGuardTag(id){
   const it=gr.items.get(id);
   if(!it || it.status==='ok') return '';
   if(it.status==='corrected')
-    return `<span class="tag" style="border-color:var(--blue);color:var(--blue-d);font-size:12px;margin-left:4px;" title="LLM 候选类型「${esc(it.from)}」不在本体，已就近校正为「${esc(it.to)}」。确认前请复核或编辑修正">🛡 已校正</span>`;
-  return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;margin-left:4px;" title="LLM 候选类型「${esc(it.from)}」不在本体且无近似映射，已拦截。请改用本体已有类型或驳回，避免污染图谱">🛡 已拦截</span>`;
+    return `<span class="tag" style="border-color:var(--blue);color:var(--blue-d);font-size:12px;margin-left:4px;" title="LLM 候选类型「${escA(it.from)}」不在本体，已就近校正为「${escA(it.to)}」。确认前请复核或编辑修正">🛡 已校正</span>`;
+  return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;margin-left:4px;" title="LLM 候选类型「${escA(it.from)}」不在本体且无近似映射，已拦截。请改用本体已有类型或驳回，避免污染图谱">🛡 已拦截</span>`;
 }
 // 护栏汇总横幅（对齐既有候选汇总样式）
 function v2gGuardBanner(){
@@ -164,7 +164,7 @@ function v2gRenderBatchPanel() {
     <div style="display:flex;gap:6px;align-items:center;">
       <span style="font-size:15.5px;">📄</span>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc((b.source_docs||[]).join('、'))}">${esc((b.source_docs&&b.source_docs[0])||'手动抽取')}</div>
+        <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA((b.source_docs||[]).join('、'))}">${esc((b.source_docs&&b.source_docs[0])||'手动抽取')}</div>
         <div style="font-size:12px;color:var(--mut);">${esc(b.batch_id.slice(-6))} · ${esc((b.last_at||'').slice(5,16).replace('T',' '))}</div>
       </div>
       ${v2gReflowTag(b)}
@@ -219,7 +219,7 @@ function v2gRenderFilters() {
     el.innerHTML = '<span style="font-size:12.5px;color:var(--mut);flex:none;align-self:center;">类型：</span>' +
       entries.map(([t,n])=>{
         const on = _v2g.types.includes(t);
-        return `<span class="tag" style="cursor:pointer;font-size:12.5px;${on?'background:var(--blue-l);color:var(--blue-d);border-color:var(--blue);':''}" onclick="v2gToggleType('${escQ(t)}')">${escQ(t)} <small style="opacity:.7;">${n}</small></span>`;
+        return `<span class="tag" style="cursor:pointer;font-size:12.5px;${on?'background:var(--blue-l);color:var(--blue-d);border-color:var(--blue);':''}" onclick="v2gToggleType('${escQ(t)}')">${esc(t)} <small style="opacity:.7;">${n}</small></span>`;
       }).join('') || '<span style="font-size:12.5px;color:var(--mut);">无类型</span>';
   }
 }
@@ -276,18 +276,18 @@ function v2gMatchingTag(c) {
   if(c.entity_type==='关系候选'){
     const rms = c.rel_matching_status||'none';
     if(rms==='none') return '<span style="font-size:12.5px;color:var(--grn);">无重复</span>';
-    return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;" title="与已有关系 #${esc(c.rel_match_rel_id||'')} 同三元组，建议合并或跳过">⚠ 关系重复</span>`;
+    return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;" title="与已有关系 #${escA(c.rel_match_rel_id||'')} 同三元组，建议合并或跳过">⚠ 关系重复</span>`;
   }
   const ms = c.matching_status||'none';
   if(ms==='none') return '<span style="font-size:12.5px;color:var(--grn);">无重复</span>';
-  if(ms==='dup_suspect') return `<span class="tag" style="border-color:var(--amb);color:var(--amb);font-size:12px;" title="与 ${esc(c.match_entity_id||'')} 疑似重复，请确认是否合并">⚠ 疑似重复</span>`;
-  return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;" title="与 ${esc(c.match_entity_id||'')} 高度重复，建议驳回或合并">⚠ 高度重复</span>`;
+  if(ms==='dup_suspect') return `<span class="tag" style="border-color:var(--amb);color:var(--amb);font-size:12px;" title="与 ${escA(c.match_entity_id||'')} 疑似重复，请确认是否合并">⚠ 疑似重复</span>`;
+  return `<span class="tag" style="border-color:var(--red);color:var(--red);font-size:12px;" title="与 ${escA(c.match_entity_id||'')} 高度重复，建议驳回或合并">⚠ 高度重复</span>`;
 }
 function v2gStatusTag(c) {
   const m = {pending:['w','待审'], confirmed:['ok','已确认'], rejected:['r','已驳回']};
   const t = m[c.status]||['w',c.status];
   const reason = (c.status==='rejected' && c.reject_reason)
-    ? `<div style="font-size:12px;color:var(--mut);" title="驳回原因：${esc(c.reject_reason)}">${esc(c.reject_reason.slice(0,20))}</div>` : '';
+    ? `<div style="font-size:12px;color:var(--mut);" title="驳回原因：${escA(c.reject_reason)}">${esc(c.reject_reason.slice(0,20))}</div>` : '';
   return `<span class="st ${t[0]}">${t[1]}</span>${reason}`;
 }
 function v2gRenderTable() {
@@ -322,12 +322,12 @@ function v2gRenderTable() {
     const conf = (c.confidence!=null && c.confidence!=='') ? parseFloat(c.confidence||0).toFixed(2) : '-';
     const confTag = `<span style="font-size:12.5px;${parseFloat(conf)>=0.85?'color:var(--grn);':parseFloat(conf)>=0.7?'color:var(--blue-d);':'color:var(--amb);'}">${conf}</span>`;
     const src = c.source_doc
-      ? `<span style="cursor:pointer;color:var(--blue-d);font-size:12.5px;" onclick="v2gViewSource(${c.id})" title="查看来源片段">📄 ${escQ((c.source_doc||'').slice(0,14))}</span>`
+      ? `<span style="cursor:pointer;color:var(--blue-d);font-size:12.5px;" onclick="v2gViewSource(${c.id})" title="查看来源片段">📄 ${esc((c.source_doc||'').slice(0,14))}</span>`
       : '<span style="font-size:12.5px;color:var(--mut);">手动</span>';
     const errHint = c.errors ? `<div style="font-size:12px;color:var(--red);">${esc(c.errors)}</div>` : '';
     // P0-2：候选行内联证据（命中原文片段 + 来源类别），点击可打开完整来源面板
     const mention = c.chunk_content
-      ? `<div onclick="event.stopPropagation();v2gViewSource(${c.id})" title="点击查看完整来源片段" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mut);background:#f8fafc;border:1px solid var(--line);border-radius:5px;padding:2px 6px;margin-top:3px;cursor:pointer;">${escQ(c.chunk_content)}</div>`
+      ? `<div onclick="event.stopPropagation();v2gViewSource(${c.id})" title="点击查看完整来源片段" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mut);background:#f8fafc;border:1px solid var(--line);border-radius:5px;padding:2px 6px;margin-top:3px;cursor:pointer;">${esc(c.chunk_content)}</div>`
       : '';
     const srcType = /^(SYSM|ai_)/i.test(String(c.batch_id||'')) ? 'AI建模' : (/(reflow|conv|impact|review)-/i.test(String(c.batch_id||'')) ? '智能回流' : '抽取');
     const ops = c.status==='pending'
@@ -538,8 +538,8 @@ async function v2gEditCandidate(id) {
   const title = document.getElementById('panel-title');
   if(title) title.textContent = '✏️ 编辑候选';
   document.getElementById('panel-body').innerHTML = `
-    <div class="form-row"><label>候选名称</label><input id="v2g-e-name" value="${esc(c.entity_name)}"></div>
-    <div class="form-row"><label>实体类型（本体）</label><input id="v2g-e-type" value="${esc(c.entity_type)}"></div>
+    <div class="form-row"><label>候选名称</label><input id="v2g-e-name" value="${escA(c.entity_name)}"></div>
+    <div class="form-row"><label>实体类型（本体）</label><input id="v2g-e-type" value="${escA(c.entity_type)}"></div>
     <div class="form-row"><label>属性 JSON</label><textarea id="v2g-e-props" style="min-height:90px;font-family:monospace;font-size:12.5px;">${esc(c.properties||'{}')}</textarea></div>
     <div style="font-size:12.5px;color:var(--mut);margin-top:4px;">保存后重新本体校验与消歧打标，仍为待审状态。</div>
     <div style="margin-top:10px;text-align:right;"><button class="btn grn" onclick="v2gSaveCandidate(${c.id})">💾 保存</button>

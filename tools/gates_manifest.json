@@ -3424,6 +3424,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "前端 P1 存储型 XSS 中央转义门禁（2026-11-30，rest 批 13 条 critical）：01-core.js 的 esc() 只转义 &<>，而 inline handler 里 onclick=\"f('${esc(x)}')\" 的 HTML 解析器会**先解码实体再喂给 JS 解析器**，故 escA 的 &#39; 也会被解码成 ' 而闭合 JS 字面量，存储型名称/术语含引号即可注入脚本。新增中央 escQ()：& 最先、再反斜杠、再单引号、双引号转 &quot;、<>、换行；node/vm 真跑 6 组注入串（单/双引号闭合、反斜杠绕过、混合字符、换行、可执行代码）做 HTML 解码→JS 求值的往返，全部还原原文且不执行；变异自证证明裸 esc 对同一串确实闭合。静态哨兵解析全仓 on* 属性，断言单引号 JS 字面量内无裸 esc/escA（27 文件 196 处收敛，HTML 属性上下文的 esc 已精确还原避免双重转义）；49-convnav 的恒等 fallback 改属性安全转义；回归确认 09-impact 的 window.__simState 与 58-alternatives 的中央 esc 未被破坏。另经真实浏览器（agent-browser）验证 escQ 在 DOM 里注入恶意名不触发 XSS、参数完整、页面零错误并出截图。实测 12/12。"
+},
+  {
+   "script": "verify_attr_escape.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "前端 high（rest 批 46 条 security 中约 20 条属性上下文类）修复门禁：esc() 只转义 &<>，用在 title=/value=/alt=/placeholder=/data-*= 等双引号 HTML 属性里时，值含 \" 可闭合属性注入任意 handler（存储型 XSS）；33 文件 264 处属性内 esc→escA，39-coverage 的 covEsc 别名改委托 escA。另修上一批 inline JS 收敛时引入的回归：59 处文本节点里误用 escQ（会产生 \\' 字面反斜杠，用户看到多余反斜杠），文本节点恢复 esc()；inline JS 单引号字面量的 escQ 保持不变。未转义 innerHTML 类补 esc：06-cards 的 ex.brief.goal、31-admin 角色 option 的 r.name、20-docs 的 d.version、54-ont-runtime 的 q/o.name/o.entity_type/x.pref_label/c.name 等。判据 4 项：全仓 HTML 属性内无裸 esc、文本节点内无 escQ、covEsc 委托 escA、变异自证（esc 对含 \" 值确实闭合属性而 escA 不会）。实测 4/4。"
 }
  ]
 }

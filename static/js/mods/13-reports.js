@@ -79,7 +79,7 @@ async function loadQuickBar(){
     try{ localStorage.removeItem('mbse_last_agent'); }catch(e){}
     const sSel = document.getElementById('quick-skill');
     if(sSel && skills && skills.length){
-      sSel.innerHTML = '<option value="">自动匹配</option>' + skills.map(s=>`<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('');
+      sSel.innerHTML = '<option value="">自动匹配</option>' + skills.map(s=>`<option value="${escA(s.name)}">${esc(s.name)}</option>`).join('');
     }
     const tSel = document.getElementById('quick-team');
     if(tSel){
@@ -89,7 +89,7 @@ async function loadQuickBar(){
         //   （实测会话 9372 就这么掉到「通用问答Agent」，MCP 工具全不可用）。
         //   米爸口径："必须选择主 agent 才能发起会话" ⇒ 下拉**只列主 Agent**，无空串项；
         //   默认值见下方（会话绑定 > localStorage 记录 > 排序第一）。
-        tSel.innerHTML = teams.map(t=>`<option value="${esc(t.name)}">👑 ${esc(t.display_name||t.name)}${t.team_count?`（${t.team_count}人）`:''}</option>`).join('');
+        tSel.innerHTML = teams.map(t=>`<option value="${escA(t.name)}">👑 ${esc(t.display_name||t.name)}${t.team_count?`（${t.team_count}人）`:''}</option>`).join('');
         tSel.title = '选择主 Agent（执行主体）：每次会话都必须指定；其负责意图识别/任务拆分/计划制定/任务分派/内容整合输出，也可直接用自己绑定的技能/工具/MCP 完成任务';
         // 默认值三级优先：
         //   ① 当前会话已绑定的主 Agent（window._convMainAgent，由 loadConversations 详情带出）
@@ -303,7 +303,7 @@ function buildModelSettingsHtml(p){
   const thinkOpt = (v, label) => `<option value="${v}" ${String(v)===String(lv)?'selected':''}>${label}</option>`;
   let thinkEl;
   if(!cap.supported){
-    thinkEl = `<span class="llm-turn-off" title="${esc(cap.reason||'')}">不可设置</span>`;
+    thinkEl = `<span class="llm-turn-off" title="${escA(cap.reason||'')}">不可设置</span>`;
   }else{
     thinkEl = `<select onchange="saveConvLLM('thinking_level', this.value, ${pid})"
         title="${ctl==='toggle'?'该模型在模型配置里选择了「按开关」控制，故只提供 开启/关闭':'该模型按挡位控制'}">
@@ -316,7 +316,7 @@ function buildModelSettingsHtml(p){
                  ['16384','16K'],['8192','8K']];
   let ctxEl;
   if(!ctxCap.supported){
-    ctxEl = `<span class="llm-turn-off" title="${esc(ctxCap.reason||'')}">不可设置</span>`;
+    ctxEl = `<span class="llm-turn-off" title="${escA(ctxCap.reason||'')}">不可设置</span>`;
   }else{
     ctxEl = `<select onchange="saveConvLLM('context_window', this.value, ${pid})">${
       tiers.map(([v,l])=>`<option value="${v}" ${String(v)===String(ctx)?'selected':''}>${l}</option>`).join('')
@@ -554,7 +554,7 @@ async function loadReports() {
     el.innerHTML = `<table class="t">
       <tr><th>标题</th><th>类型</th><th>来源</th><th>生成人</th><th>生成时间</th><th>状态</th><th>操作</th></tr>` +
       (items.length ? items.map(r=>`<tr>
-        <td><b style="cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})">${escQ(r.title)}</b></td>
+        <td><b style="cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})">${esc(r.title)}</b></td>
         <td><span class="st ${typeCls[r.report_type]||'g'}">${esc(r.report_type_label||r.report_type)}</span></td>
         <td style="font-size:12.5px;color:var(--mut);">${esc(r.source||'-')}</td>
         <td style="font-size:12.5px;">${esc(r.created_by||'-')}</td>

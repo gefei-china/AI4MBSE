@@ -496,7 +496,7 @@ async function loadHome() {
   const convs = d.recent_conversations||[];
   const convEl = document.getElementById('recent-convs-home');
   if(convEl) convEl.innerHTML = convs.length
-    ? convs.map(c=>`<div style="display:flex;align-items:center;gap:6px;padding:5px 4px;border-bottom:1px dashed var(--line);cursor:pointer;border-radius:6px;" onclick="goToConversation(${c.id})" title="进入对话：${esc(c.title)}">
+    ? convs.map(c=>`<div style="display:flex;align-items:center;gap:6px;padding:5px 4px;border-bottom:1px dashed var(--line);cursor:pointer;border-radius:6px;" onclick="goToConversation(${c.id})" title="进入对话：${escA(c.title)}">
         <span class="st ${c.status==='active'?'ok':'g'}">${c.status==='active'?'进行中':'已归档'}</span>
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;">${esc(c.title)}</span>
         <small style="color:var(--mut);font-size:12px;flex:none;">${esc((c.updated_at||'').slice(5,16).replace('T',' '))}</small>
@@ -531,7 +531,7 @@ async function loadHome() {
   const acts = d.recent_activities||[];
   const actEl = document.getElementById('recent-acts-home');
   if(actEl) actEl.innerHTML = acts.length
-    ? acts.map(a=>`<span class="tag" title="${esc(a.detail||'')}" style="font-size:12.5px;">${esc(a.event_type||'')}：${esc((a.detail||'').slice(0,24))} <small style="opacity:.7;">${esc((a.created_at||'').slice(5,16).replace('T',' '))}</small></span>`).join('')
+    ? acts.map(a=>`<span class="tag" title="${escA(a.detail||'')}" style="font-size:12.5px;">${esc(a.event_type||'')}：${esc((a.detail||'').slice(0,24))} <small style="opacity:.7;">${esc((a.created_at||'').slice(5,16).replace('T',' '))}</small></span>`).join('')
     : '<span style="font-size:12.5px;color:var(--mut);">暂无操作记录 — 完成建模/审核等操作后会显示在这里</span>';
   renderRecentPages();
   // 近期报告：报告前 5 条（工作台资产聚合入口）
@@ -544,7 +544,7 @@ async function loadHome() {
     }else{
       el.innerHTML = reports.slice(0,5).map(r=>`<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed var(--line);">
         <span class="st ${typeCls[r.report_type]||'g'}" style="flex:none;">${esc(r.report_type_label||r.report_type)}</span>
-        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})" title="${esc(r.title)}">${escQ(r.title)}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;cursor:pointer;color:var(--blue-d);" onclick="viewReport(${r.id})" title="${escA(r.title)}">${esc(r.title)}</span>
         <span style="font-size:12px;color:var(--mut);flex:none;">${esc((r.created_at||'').slice(5,16).replace('T',' '))}</span>
       </div>`).join('') +
       (reports.length>5?`<div style="font-size:12.5px;color:var(--mut);padding-top:4px;text-align:center;">… 共 ${reports.length} 份，<a style="cursor:pointer;color:var(--blue-d);" onclick="go('reports')">查看全部 →</a></div>`:'');

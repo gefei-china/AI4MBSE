@@ -90,7 +90,7 @@ function cardImpactGuide(cd) {
   if(isAmb && cands.length){
     candHtml = `<div style="margin-top:8px;">
       <div style="font-size:12.5px;color:var(--mut);margin-bottom:4px;">匹配到 ${cands.length} 个候选变更源，请选择：</div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">${cands.map(c=>`<button class="btn sm" onclick="impactRunSource('${escQ(c.name)}')">${escQ(c.name)} <span class="tag">${escQ(c.type||'')}</span></button>`).join('')}</div></div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">${cands.map(c=>`<button class="btn sm" onclick="impactRunSource('${escQ(c.name)}')">${esc(c.name)} <span class="tag">${esc(c.type||'')}</span></button>`).join('')}</div></div>`;
   }
   const actBtns = (cd.actions||[]).map(a=>{
     if(a==='select_source') return `<button class="btn sm" onclick="toast('请在输入框用元素名称重述变更源，或进入知识库图谱选择实体')">从图谱选择变更源</button>`;

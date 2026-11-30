@@ -265,7 +265,7 @@ async function cptSelect(cid, opt){
     + _frow('相关概念', `<select id="cf-related" multiple size="4" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:4px;font-size:13.5px;">
         ${cands.map(o=>`<option value="${escA(o.id)}"${(c.related||'').split(',').filter(Boolean).includes(o.id)?' selected':''}>${esc(o.label)}</option>`).join('')}</select>
         <small style="color:var(--mut);font-size:12.5px;">Ctrl/Shift 多选，或点开面板搜索</small>`, 'related 表达横向关联')
-    + ((c.narrower||[]).length?_frow('下位概念（自动派生）', `<div>${c.narrower.map(n=>`<span class="tag" style="cursor:pointer;" onclick="cptSelect('${escQ(n)}')">${escQ(n.replace(/^C-/,'')||n)}</span>`).join(' ')}</div>`):'')
+    + ((c.narrower||[]).length?_frow('下位概念（自动派生）', `<div>${c.narrower.map(n=>`<span class="tag" style="cursor:pointer;" onclick="cptSelect('${escQ(n)}')">${esc(n.replace(/^C-/,'')||n)}</span>`).join(' ')}</div>`):'')
     + _frow('关系图', '<div id="cpt-minigraph" style="font-size:12.5px;color:var(--mut);">📊 生成中…</div>')
     + _fsec('本体映射')
     + _frow('映射对象', _mapRow('cf', {cls:c.maps_to_class, prop:c.maps_to_prop, inst:c.maps_to_inst}), '挂接后术语命中可直连图谱查询')
@@ -767,7 +767,7 @@ function cptBatchFlow(){
         </select></div>
       <div id="pb-rep-row" style="margin-bottom:10px;display:none;"><b>替代概念 <span style="color:var(--red);">*</span></b><br>
         <select id="pb-replaced" style="width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:13.5px;">
-          ${(window._cptOptions||[]).map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}
+          ${(window._cptOptions||[]).map(o=>`<option value="${escA(o.id)}">${esc(o.label)}</option>`).join('')}
         </select>
         <div style="font-size:12px;color:var(--mut);margin-top:3px;">弃用概念将由替代概念承接召回（replaced_by）</div></div>
       <div style="margin-bottom:10px;"><b>变更理由</b><br>
@@ -800,7 +800,7 @@ function cptBatchDomain(){
       <div style="margin-bottom:10px;color:var(--mut);">域（subject field）用于检索过滤与知识分域；下拉选项来自现有概念的域去重。</div>
       <div style="margin-bottom:10px;"><b>目标域</b><br>
         <select id="pb-domain" style="width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:13.5px;">
-          ${doms.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+          ${doms.map(d=>`<option value="${escA(d)}">${esc(d)}</option>`).join('')}
           <option value="__new">＋ 新建域…</option>
         </select></div>
       <div id="pb-dom-new" style="margin-bottom:10px;display:none;"><b>新域名称</b><br>

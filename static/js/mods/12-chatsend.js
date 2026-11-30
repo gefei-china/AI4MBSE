@@ -157,7 +157,7 @@ function renderChips(){
   const sV = document.getElementById('quick-skill')?.value || '';
   if(sV){
     const s = (_skillsCache || []).find(x => x.name === sV);
-    h += `<span class="agent-chip" style="background:#F0FFF4;border-color:#9AE6B4;color:#276749;">🧩 ${escQ(s ? (s.display_name||s.name) : sV)}<span class="x" title="取消指定技能" onclick="clearSkillChip()">✕</span></span>`;
+    h += `<span class="agent-chip" style="background:#F0FFF4;border-color:#9AE6B4;color:#276749;">🧩 ${esc(s ? (s.display_name||s.name) : sV)}<span class="x" title="取消指定技能" onclick="clearSkillChip()">✕</span></span>`;
   }
   // 2026-09-23（用户要求）：不再在输入框上方渲染团队名称 chip。
   // 团队选中状态唯一载体 = 「👑 工作流（智能体团队）」下拉；clearTeamChip() 保留供程序化清空。

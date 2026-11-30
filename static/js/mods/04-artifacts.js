@@ -294,7 +294,7 @@ function renderArtV3List(stats){
     el.innerHTML = `<div style="color:var(--mut);font-size:12.5px;padding:12px 4px;text-align:center;">暂无文件</div>`;
     return;
   }
-  const item = (a, icon, fmt) => `<div class="art-list-item ${_artActive===a.id?'active':''}" onclick="${a.onclick||('artPreviewV3('+a.id+')')}" oncontextmenu="${a.onctx||'artContextMenu(event,'+a.id+')'}" title="${esc(a.title)} (${fmt}) · 右键：打开/加入会话/另存为/收编/删除">
+  const item = (a, icon, fmt) => `<div class="art-list-item ${_artActive===a.id?'active':''}" onclick="${a.onclick||('artPreviewV3('+a.id+')')}" oncontextmenu="${a.onctx||'artContextMenu(event,'+a.id+')'}" title="${escA(a.title)} (${fmt}) · 右键：打开/加入会话/另存为/收编/删除">
     <span class="art-icon">${icon}</span><span class="art-name">${esc(a.title)}</span><span class="art-format">${esc(fmt)}</span></div>`;
   const group = (title, list) => list.length ?
     `<div style="font-size:12px;color:var(--mut);padding:8px 4px 4px;letter-spacing:.5px;border-top:${_artList.length?'1px dashed var(--line)':'none'};margin-top:${_artList.length?'4px':'0'};">${title}（${list.length}）</div>` +
@@ -385,7 +385,7 @@ function renderPreviewTabs(){
   bar.innerHTML = _previewTabs.map(t=>{
     const icon = _ART_ICONS[t.kind]||'📎';
     const active = t.key===_previewActiveKey ? ' active':'';
-    return `<div class="preview-tab${active}" data-key="${esc(t.key)}" onclick="activatePreviewTab(this.dataset.key)" title="${esc(t.title)}">
+    return `<div class="preview-tab${active}" data-key="${escA(t.key)}" onclick="activatePreviewTab(this.dataset.key)" title="${escA(t.title)}">
       <span class="pt-ico">${icon}</span><span class="pt-name">${esc(t.title)}</span>
       <button class="pt-close" onclick="event.stopPropagation();closePreviewTab(this.closest('.preview-tab').dataset.key)" title="关闭">×</button>
     </div>`;
@@ -473,7 +473,7 @@ function renderPreviewBody(a){
     setTimeout(()=>loadSysmlIngestBar(svConvC), 80);
   } else if(kind === 'image'){
     const url = a.file_url || a.preview_content || '';
-    bodyEl.innerHTML = url ? `<img class="preview-image" style="max-width:100%;height:auto;" src="${esc(url)}" alt="${esc(a.title)}"><div style="margin-top:8px;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" onclick="previewDownloadProxy()">⬇ 下载</button></div>` : '<div style="color:var(--mut);padding:20px;text-align:center;">无图片数据</div>';
+    bodyEl.innerHTML = url ? `<img class="preview-image" style="max-width:100%;height:auto;" src="${escA(url)}" alt="${escA(a.title)}"><div style="margin-top:8px;"><button class="btn sm ghost" style="font-size:12px;padding:1px 8px;" onclick="previewDownloadProxy()">⬇ 下载</button></div>` : '<div style="color:var(--mut);padding:20px;text-align:center;">无图片数据</div>';
   } else if(kind === 'report'){
     // 报告：结构化分节（sections）优先 → 元信息条 + 编号分节卡片 + 导出按钮；否则按 markdown 渲染
     // 2026-09-16：移除 meta.graph 的 Cytoscape「影响拓扑图谱」画布——与第4章 Mermaid 视图数据同源、

@@ -19,16 +19,16 @@ function renderOntEntProps(){
     const body = src==='legacy'
       ? `<span style="flex:1;font-size:12.5px;color:var(--mut);">只读（历史自由行：定义未入「数据属性」，保存时原样保留）</span>`
       : `<span style="flex:1;"></span>
-         <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;"><input type="checkbox" class="er-req" data-name="${esc(a.name)}" ${req.has(a.name)?'checked':''}>必填</label>
-         <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;"><input type="checkbox" class="er-uniq" data-name="${esc(a.name)}" ${uniq.has(a.name)?'checked':''}>唯一</label>
-         <input class="er-allowed" data-name="${esc(a.name)}" value="${esc(Array.isArray(al)?al.join(', '):'')}" placeholder="允许值，逗号分隔；留空=不约束" style="flex:2;min-width:110px;border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-size:12.5px;">`;
+         <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;"><input type="checkbox" class="er-req" data-name="${escA(a.name)}" ${req.has(a.name)?'checked':''}>必填</label>
+         <label style="display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--mut);flex:none;cursor:pointer;"><input type="checkbox" class="er-uniq" data-name="${escA(a.name)}" ${uniq.has(a.name)?'checked':''}>唯一</label>
+         <input class="er-allowed" data-name="${escA(a.name)}" value="${escA(Array.isArray(al)?al.join(', '):'')}" placeholder="允许值，逗号分隔；留空=不约束" style="flex:2;min-width:110px;border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-size:12.5px;">`;
     return `<div class="ent-ref-row" style="display:flex;gap:6px;align-items:center;background:#fafafa;border:1px solid var(--line);border-radius:6px;padding:5px 8px;">
-      <span style="width:100px;flex:none;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(a.name)}">${esc(a.name)}</span>
+      <span style="width:100px;flex:none;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(a.name)}">${esc(a.name)}</span>
       ${badge(esc(xsd),'#E6F1FB','#185FA5')}
       ${src==='own' ? badge(_entBindAdd.has(a.name)?'本类·待存':'本类','#E5F6E8','#1B7A2F')
                     : (src==='inherit' ? badge('继承 · '+esc(inhFrom),'#F2EDFB','#6B46B8') : badge('存量','#FDF3E3','#8A5A10'))}
       ${body}
-      ${src==='own' ? `<button class="er-unbind" data-name="${esc(a.name)}" title="解绑：从该数据属性的 适用类型(domain) 移除本类" style="flex:none;background:transparent;border:none;color:var(--mut);cursor:pointer;font-size:14.5px;padding:0 2px;">✕</button>` : ''}
+      ${src==='own' ? `<button class="er-unbind" data-name="${escA(a.name)}" title="解绑：从该数据属性的 适用类型(domain) 移除本类" style="flex:none;background:transparent;border:none;color:var(--mut);cursor:pointer;font-size:14.5px;padding:0 2px;">✕</button>` : ''}
     </div>`;
   };
   const lines = [];
@@ -59,7 +59,7 @@ function ontEntBindExisting(){
     <div style="font-size:13.5px;color:var(--mut);margin:4px 0 8px;line-height:1.6;">勾选要挂到「${esc(nm)}」的数据属性；保存类型时自动写入其 适用类型（rdfs:domain）。</div>
     <div style="display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto;margin-bottom:4px;">
       ${cands.map(a=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;font-size:13.5px;cursor:pointer;">
-        <input type="checkbox" class="bd-chk" value="${esc(a.name)}">
+        <input type="checkbox" class="bd-chk" value="${escA(a.name)}">
         <b>${esc(a.name)}</b>
         <span style="color:var(--mut);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(String(_asObj(a.constraints).xsd_type||'string').replace(/^xsd:/,''))}${a.description?' · '+esc(String(a.description).slice(0,40)):''}</span>
       </label>`).join('')}
@@ -292,7 +292,7 @@ function renderTloOptions(sel, cur) {
     const d = depth(c);
     const pad = '　'.repeat(d);
     const tip = c.mbse_hint ? ' — ' + c.mbse_hint : '';
-    opts.push(`<option value="${esc(c.local)}" title="${esc((c.note || '') + tip)}">${pad}${esc(c.label)}（${esc(c.local)}）</option>`);
+    opts.push(`<option value="${escA(c.local)}" title="${escA((c.note || '') + tip)}">${pad}${esc(c.label)}（${esc(c.local)}）</option>`);
   });
   el.innerHTML = opts.join('');
   if (cur) el.value = cur;
@@ -322,7 +322,7 @@ function populateOntAttrDomainSelect() {
     .filter(t => t.type_kind === 'entity' && t.name !== editName)
     .map(t => t.name))].sort();
   const prev = new Set(Array.from(el.selectedOptions).map(o => o.value));
-  el.innerHTML = names.map(n => `<option value="${esc(n)}" ${prev.has(n) ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  el.innerHTML = names.map(n => `<option value="${escA(n)}" ${prev.has(n) ? 'selected' : ''}>${esc(n)}</option>`).join('');
 }
 // P1-10：约束规则与属性行联动——必填/唯一多选候选、白名单按行生成
 function refreshOntConsLinkage() {
@@ -333,21 +333,21 @@ function refreshOntConsLinkage() {
   ['ot-req','ot-uniq'].forEach(id=>{
     const el = document.getElementById(id); if(!el) return;
     const sel = new Set(Array.from(el.selectedOptions).map(o=>o.value));
-    el.innerHTML = keys.map(k=>`<option value="${esc(k)}" ${sel.has(k)?'selected':''}>${esc(k)}</option>`).join('');
+    el.innerHTML = keys.map(k=>`<option value="${escA(k)}" ${sel.has(k)?'selected':''}>${esc(k)}</option>`).join('');
   });
   const wrap = document.getElementById('ot-allowed-rows'); if(!wrap) return;
   const prev = {}; wrap.querySelectorAll('.ot-allowed-row').forEach(r=>{ prev[r.dataset.k] = r.querySelector('input').value; });
   wrap.innerHTML = keys.map(k=>`
-    <div class="ot-allowed-row" data-k="${esc(k)}" style="display:flex;gap:6px;align-items:center;">
-      <span style="width:90px;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(k)}">${esc(k)}</span>
-      <input value="${esc(prev[k]||'')}" placeholder="允许值，逗号分隔；留空=不约束" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
+    <div class="ot-allowed-row" data-k="${escA(k)}" style="display:flex;gap:6px;align-items:center;">
+      <span style="width:90px;font-size:12.5px;color:var(--blue-d);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(k)}">${esc(k)}</span>
+      <input value="${escA(prev[k]||'')}" placeholder="允许值，逗号分隔；留空=不约束" style="border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12.5px;flex:1;">
     </div>`).join('');
 }
 // P1-10：互斥类型多选候选（排除自身）
 function populateDisjointSelect(excludeName) {
   const el = document.getElementById('ot-disjoint'); if(!el) return;
   const names = [...new Set((ontData.types||[]).filter(t=>t.type_kind==='entity' && t.name!==excludeName).map(t=>t.name))];
-  el.innerHTML = names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  el.innerHTML = names.map(n=>`<option value="${escA(n)}">${esc(n)}</option>`).join('');
 }
 // ── 2026-09-13 枚举 chips：把枚举输入增强为可增删的标签交互（回车/逗号添加，✕ 删除）──
 function initEnumChips(input){

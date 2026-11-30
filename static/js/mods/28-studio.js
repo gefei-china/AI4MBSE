@@ -129,7 +129,7 @@ async function loadSkillDrafts(box, sum){
     const preview = String(s.content||'').slice(0,160);
     return `<div class="panel"><div class="ph">${esc(s.name||'')} ${srcTag} ${stTag}</div>
     <div class="pb">
-      <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;max-height:60px;overflow:hidden;" title="${esc(s.description||'')}">${esc(preview)}</div>
+      <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;max-height:60px;overflow:hidden;" title="${escA(s.description||'')}">${esc(preview)}</div>
       ${cardMeta({category:s.category, version:s.version, description:s.description})}
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn sm" onclick="publishSkill(${s.id})">✓ 发布</button>
@@ -479,7 +479,7 @@ function toolSourceCard(t, kind){
   return `<div class="panel">
     <div class="ph">${esc(t.name)} ${typeTag} <span style="flex:1"></span>${st}</div>
     <div class="pb">
-      <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;" title="${esc(t.description||'')}">${esc(t.description||'-')}</div>
+      <div style="font-size:12.5px;color:var(--mut);line-height:1.5;min-height:34px;" title="${escA(t.description||'')}">${esc(t.description||'-')}</div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${ops}${share}</div>
     </div></div>`;
 }
@@ -546,7 +546,7 @@ async function openShareLog(){
     const actMap = {submit:['已提交分享','st amb'], approve:['已通过（入市）','st ok'], reject:['已驳回','st r']};
     const rows = (r.items||[]).map(l=>{
       const m = actMap[l.action] || [l.action, 'st'];
-      return `<tr><td style="white-space:nowrap;">${esc(l.created_at||'')}</td><td>${l.kind==='skill'?'🧩 技能':'🔌 MCP'}</td><td><b>${esc(l.item_name)}</b></td><td><span class="${m[1]}">${m[0]}</span></td><td>${esc(l.operator||'')}</td><td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(l.comment||'')}">${esc(l.comment||'-')}</td></tr>`;
+      return `<tr><td style="white-space:nowrap;">${esc(l.created_at||'')}</td><td>${l.kind==='skill'?'🧩 技能':'🔌 MCP'}</td><td><b>${esc(l.item_name)}</b></td><td><span class="${m[1]}">${m[0]}</span></td><td>${esc(l.operator||'')}</td><td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(l.comment||'')}">${esc(l.comment||'-')}</td></tr>`;
     }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--mut);">暂无审批记录</td></tr>';
     openPanel('📋 插件审批记录', `<table class="t"><tr><th>时间</th><th>类型</th><th>条目</th><th>动作</th><th>操作人</th><th>备注</th></tr>${rows}</table>`);
   }catch(e){ toast('加载审批记录失败：' + (e.message||e)); }
@@ -652,7 +652,7 @@ async function loadMarketManage(){
             : '');
           return `<div class="panel"><div class="ph">${_micon[k]||'🧩'} ${esc(it.name)} ${oriBadge} ${stBadge} <span style="flex:1"></span></div>
       <div class="pb">
-        <div style="font-size:12.5px;color:var(--mut);min-height:32px;max-height:58px;overflow:hidden;" title="${esc(it.descr||'')}">${dispDescr(it)}</div>${cardMeta(it)}
+        <div style="font-size:12.5px;color:var(--mut);min-height:32px;max-height:58px;overflow:hidden;" title="${escA(it.descr||'')}">${dispDescr(it)}</div>${cardMeta(it)}
         <div class="kv"><span>分类</span><b>${esc(it.category||_mlabel[k]||'—')}</b></div>
         <div class="kv"><span>版本</span><b>${esc(it.version||'—')}</b></div>
         <div class="kv"><span>安装</span><b>${it.install_count||0} 次</b></div>
@@ -737,7 +737,7 @@ async function loadShareManage(){
           pend.map(it=>`<tr>
             <td>${(MARKET_KIND_META[it.kind]||{}).label||it.kind}</td>
             <td><b>${esc(it.name)}</b></td>
-            <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.descr||'')}">${dispDescr(it)}</td>
+            <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(it.descr||'')}">${dispDescr(it)}</td>
             <td>${esc(it.version||'-')}</td>
             <td>${esc((it.created_at||'').slice(0,19))}</td>
             <td style="white-space:nowrap;">
@@ -753,7 +753,7 @@ async function loadShareManage(){
           rej.map(it=>`<tr>
             <td>${(MARKET_KIND_META[it.kind]||{}).label||it.kind}</td>
             <td><b>${esc(it.name)}</b></td>
-            <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.descr||'')}">${dispDescr(it)}</td>
+            <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(it.descr||'')}">${dispDescr(it)}</td>
             <td>${esc(it.version||'-')}</td>
             <td style="white-space:nowrap;">
               <button class="btn sm ghost" title="编辑" onclick="marketEditPrivateItem('${it.kind}',${it.id})">✏️</button>
@@ -924,7 +924,7 @@ function renderUnifiedPending(items){
         <td>${m.label}</td>
         <td>${esc(it.current_version||'-')}</td>
         <td>${esc(it.author_name||'-')}</td>
-        <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.description||'')}">${esc(it.description||'-')}</td>
+        <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(it.description||'')}">${esc(it.description||'-')}</td>
         <td style="white-space:nowrap;">
           <button class="btn sm" onclick="unifiedReview('${escQ(it.plugin_id)}','approve')">✅ 通过</button>
           <button class="btn sm ghost amb" onclick="unifiedReview('${escQ(it.plugin_id)}','reject')">⛔ 驳回</button>
@@ -1144,8 +1144,8 @@ async function loadStChangelog(){
       return `<tr><td style="white-space:nowrap;color:var(--mut);font-size:12.5px;">${esc((it.created_at||'').replace('T',' ').slice(0,19))}</td>`
         + `<td><span class="st b">${esc(tl)}</span> ${esc(nm)} <span style="color:var(--mut);">#${it.asset_id}</span></td>`
         + `<td><code>${esc(it.field)}</code></td>`
-        + `<td style="max-width:260px;" title="${esc(it.old_value==null?'':String(it.old_value))}">${ov}</td>`
-        + `<td style="max-width:260px;" title="${esc(it.new_value==null?'':String(it.new_value))}">${nv}</td>`
+        + `<td style="max-width:260px;" title="${escA(it.old_value==null?'':String(it.old_value))}">${ov}</td>`
+        + `<td style="max-width:260px;" title="${escA(it.new_value==null?'':String(it.new_value))}">${nv}</td>`
         + `<td style="white-space:nowrap;">${ver}</td>`
         + `<td style="white-space:nowrap;">${esc(it.changed_by||'—')}<div style="font-size:12px;color:var(--mut);">${esc(it.source||'')}</div></td></tr>`;
     }).join('');

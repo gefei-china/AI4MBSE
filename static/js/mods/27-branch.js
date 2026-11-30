@@ -281,7 +281,7 @@ async function loadWsHistory() {
       g.items.map(c=>`
       <div style="border-bottom:1px solid var(--line);padding:9px 14px;background:#fff;">
         <div style="cursor:pointer;display:flex;gap:10px;align-items:flex-start;" onclick="toggleCommitDetail(${c.id}, this)">
-          <span title="${esc(commitKindBadge(c.kind).replace(/<[^>]*>/g,''))}" style="font-size:16.5px;flex:none;line-height:1.3;">${wsHistKindIcon(c.kind)}</span>
+          <span title="${escA(commitKindBadge(c.kind).replace(/<[^>]*>/g,''))}" style="font-size:16.5px;flex:none;line-height:1.3;">${wsHistKindIcon(c.kind)}</span>
           <div style="flex:1;min-width:0;">
             <div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;">
               <span style="font-size:12.5px;">${commitKindBadge(c.kind)}</span>
@@ -289,7 +289,7 @@ async function loadWsHistory() {
             </div>
             <div style="color:var(--mut);font-size:12.5px;margin-top:4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
               <span>${wsHistChangeSummary(c)}</span>
-              <span style="opacity:.8;" title="${esc((c.created_at||'').slice(0,19))}">🕐 <b>${wsHistRelTime(c.created_at)}</b></span>
+              <span style="opacity:.8;" title="${escA((c.created_at||'').slice(0,19))}">🕐 <b>${wsHistRelTime(c.created_at)}</b></span>
               <span title="提交人 / 提交 ID #${c.id}">👤 ${esc(c.created_by||'-')} <code style="font-size:11.5px;color:var(--mut);">#${c.id}</code></span>
             </div>
           </div>
@@ -356,7 +356,7 @@ function renderBrDropdown() {
         <button class="btn sm ghost" style="font-size:12px;padding:0 5px;" onclick="event.stopPropagation();openBranchCommits('${escQ(b.name)}','${escQ(b.branch_type)}')" title="查看该分支提交历史">📜</button>
         ${delBtn}
       </span>`;
-      return `<div class="ws-br-item" data-nm="${esc(b.name)}" style="display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;font-size:13.5px;" onclick="pickWsBranch('${escQ(b.name)}')" title="${isBuiltIn?'系统内置分支，不可删除':'切换到该分支'};实体数=${ec}（未废弃实体计数）">
+      return `<div class="ws-br-item" data-nm="${escA(b.name)}" style="display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;font-size:13.5px;" onclick="pickWsBranch('${escQ(b.name)}')" title="${isBuiltIn?'系统内置分支，不可删除':'切换到该分支'};实体数=${ec}（未废弃实体计数）">
         <span style="width:12px;color:var(--blue);flex:none;">${isCur?'✓':''}</span>
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(b.name)} ${badge}</span>
         <span style="font-size:11.5px;color:${ec>0?'var(--amb,#a16207)':'var(--grn)'};flex:none;" title="${isBuiltIn?'系统内置不可删':'实体数（未废弃实体计数）'};删除需实体数为 0">${ec}</span>
@@ -503,7 +503,7 @@ function closeBranchDiffDrawer() {
 async function initBranchDiff() {
   const branches = await api('/api/branches');
   const active = branches.filter(b=>b.status!=='archived');
-  const opts = active.map(b=>`<option value="${esc(b.name)}">${esc(b.name)}（${b.branch_type}）</option>`).join('');
+  const opts = active.map(b=>`<option value="${escA(b.name)}">${esc(b.name)}（${b.branch_type}）</option>`).join('');
   const baseEl = document.getElementById('bd-base'), headEl = document.getElementById('bd-head');
   if(!baseEl || !headEl) return;
   baseEl.innerHTML = opts; headEl.innerHTML = opts;
@@ -576,13 +576,13 @@ function renderBdFilter() {
   ((r?r.entities:{}).added||[]).concat((r?r.entities:{}).modified||[], (r?r.entities:{}).removed||[])
     .forEach(e=>{ if(e.entity_type) types[e.entity_type]=1; });
   const typeOpts = '<option value="">全部实体类型</option>' + Object.keys(types).sort()
-    .map(t=>`<option value="${esc(t)}" ${bdFilter.type===t?'selected':''}>${esc(t)}</option>`).join('');
+    .map(t=>`<option value="${escA(t)}" ${bdFilter.type===t?'selected':''}>${esc(t)}</option>`).join('');
   document.getElementById('bd-filter').innerHTML = `
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fafaf7;">
       ${cats.map(x=>`<span class="st ${bdFilter.cat===x.k?'on':''}" style="cursor:pointer;${bdFilter.cat===x.k?'background:var(--blue-l);color:var(--blue-d);':''}" onclick="setBdCat('${x.k}')">${x.l}</span>`).join('')}
       <span style="flex:1"></span>
       <select id="bd-type-filter" onchange="setBdType(this.value)" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13.5px;">${typeOpts}</select>
-      <input id="bd-kw" placeholder="搜索名称/ID/字段/关系…" value="${esc(bdFilter.kw)}" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13.5px;width:170px;" onkeydown="if(event.key==='Enter'){bdFilter.kw=this.value.trim();renderBdList();}">
+      <input id="bd-kw" placeholder="搜索名称/ID/字段/关系…" value="${escA(bdFilter.kw)}" style="border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13.5px;width:170px;" onkeydown="if(event.key==='Enter'){bdFilter.kw=this.value.trim();renderBdList();}">
     </div>`;
 }
 function setBdCat(k){ bdFilter.cat=k; renderBdFilter(); renderBdList(); }
@@ -701,7 +701,7 @@ function renderBranchMergeToolbar() {
       <button class="btn sm ghost" onclick="loadMerges()" title="重新拉取合并请求">🔄 刷新</button>
     </div>
     <div id="mr-list-count" style="font-size:12.5px;color:var(--mut);margin-top:4px;"></div>
-    <input id="mr-list-kw" placeholder="搜索 源/目标分支 · 标题 · 提交人…" value="${esc(_mrListKw)}"
+    <input id="mr-list-kw" placeholder="搜索 源/目标分支 · 标题 · 提交人…" value="${escA(_mrListKw)}"
       oninput="setMrListKw(this.value.trim())"
       style="width:100%;box-sizing:border-box;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:5px 9px;font-size:13.5px;">
   </div>`;
@@ -732,7 +732,7 @@ function renderBranchMergeFilterAndTable() {
   const kw = (_mrListKw||'').toLowerCase();
   if(kw && !_mrs.some(m=>_mrMatchKw(m, kw))) {
     lEl.innerHTML = `<div style="padding:12px 14px;font-size:12.5px;color:var(--mut);">
-      搜索「${escQ(_mrListKw)}」无匹配 <span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;" onclick="setMrListKw('')">清除</span></div>`;
+      搜索「${esc(_mrListKw)}」无匹配 <span style="cursor:pointer;color:var(--blue-d);text-decoration:underline;" onclick="setMrListKw('')">清除</span></div>`;
     return;
   }
   lEl.innerHTML = renderMrListCards();
@@ -794,7 +794,7 @@ function renderMrListCards() {
     const titleHtml = m.title
       ? `<div style="font-size:12.5px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.title)}</div>` : '';
     const noteHtml = (m.status==='closed' && m.review_note)
-      ? `<div style="font-size:12px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(m.review_note)}">💬 ${esc(m.review_note)}</div>` : '';
+      ? `<div style="font-size:12px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escA(m.review_note)}">💬 ${esc(m.review_note)}</div>` : '';
     return `<div class="mr-card${on?' on':''}" data-mr-card="${m.id}" onclick="openMrDetail(${m.id})"
       title="查看详情：变更对比 / 冲突处理 / 叠加图谱 / 评审意见 / 变更记录"
       style="border-left:3px solid ${on?'var(--blue)':'transparent'};padding:9px 12px 10px;">
@@ -856,7 +856,7 @@ function renderConflictItem(mrId, c) {
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="source" ${checked(0)}> 以源分支为准</label>
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="target" ${checked(1)}> 以目标分支为准</label>
       <label style="display:flex;gap:4px;align-items:center;"><input type="radio" name="${radioName}" value="manual" ${checked(2)} onchange="manualVisible('${radioName}')"> 自定义</label>
-      <input id="${radioName}-manual" placeholder="手动值" value="${esc(c.pick==='manual'?String(c.value||''):'')}" ${manualHidden} style="width:150px;border:1px solid var(--line);border-radius:5px;padding:3px 7px;font-size:12.5px;">
+      <input id="${radioName}-manual" placeholder="手动值" value="${escA(c.pick==='manual'?String(c.value||''):'')}" ${manualHidden} style="width:150px;border:1px solid var(--line);border-radius:5px;padding:3px 7px;font-size:12.5px;">
       <button class="btn sm" onclick="resolveConflict(${mrId}, '${escQ(c.entity_id)}', '${escQ(c.field)}', '${radioName}')">💾 保存</button>
     </div>
   </div>`;
@@ -1462,7 +1462,7 @@ function renderMergeDiff() {
       <div style="padding:8px 10px;border-bottom:1px solid var(--line);">
         <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--mut);">差异清单<span style="flex:1;"></span><span style="font-weight:400;font-size:12px;">冲突/高风险置顶</span></div>
         <div id="mrd-diff-filterbar" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;"></div>
-        <input id="mrd-diff-kw" placeholder="搜索 名称 / ID / 类型 / 字段 / 来源…" value="${esc(mdFilter.kw)}"
+        <input id="mrd-diff-kw" placeholder="搜索 名称 / ID / 类型 / 字段 / 来源…" value="${escA(mdFilter.kw)}"
           oninput="mdFilter.kw=this.value.trim();renderMrDiffList();"
           style="width:100%;box-sizing:border-box;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13.5px;">
       </div>
@@ -1514,7 +1514,7 @@ function renderMrDiffList() {
       : (it.kind === 'add' ? '<span class="st ok">新增</span>'
       : (it.kind === 'mod' ? (_riskTag(e, _mrgConflictIds) || '<span class="st w">修改</span>') : '<span class="st r">移除</span>'));
     const nch = (e.changes||[]).length;
-    return `<div onclick="mrgFocusEntity('${escQ(e.id)}')" data-mrd-id="${esc(e.id)}" style="cursor:pointer;padding:7px 10px;border-bottom:1px dashed var(--line);border-left:3px solid ${color};${conf?'background:#fdf3f3;':''}" title="点击查看字段级详情">
+    return `<div onclick="mrgFocusEntity('${escQ(e.id)}')" data-mrd-id="${escA(e.id)}" style="cursor:pointer;padding:7px 10px;border-bottom:1px dashed var(--line);border-left:3px solid ${color};${conf?'background:#fdf3f3;':''}" title="点击查看字段级详情">
       <div style="display:flex;align-items:center;gap:6px;"><b style="color:${color};">${ico}</b> <b style="font-size:13.5px;">${esc(e.name)}</b>${nch?`<span style="font-size:12px;color:var(--mut);">${nch} 字段</span>`:''}</div>
       <div style="font-size:12px;color:var(--mut);margin-top:2px;word-break:break-all;"><code>${esc(e.id)}</code> ${badge} <span>${esc(e.entity_type||'-')}</span></div>
     </div>`;
@@ -1712,7 +1712,7 @@ async function loadMrLog() {
         </div>
         <div style="color:var(--mut);font-size:12.5px;margin-top:4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <span>${(typeof wsHistChangeSummary==='function'?wsHistChangeSummary(c):'')}</span>
-          <span title="${esc(String(c.created_at||'').slice(0,19))}">🕐 <b>${(typeof wsHistRelTime==='function'?wsHistRelTime(c.created_at):esc(String(c.created_at||'')))}</b></span>
+          <span title="${escA(String(c.created_at||'').slice(0,19))}">🕐 <b>${(typeof wsHistRelTime==='function'?wsHistRelTime(c.created_at):esc(String(c.created_at||'')))}</b></span>
           <span>👤 ${esc(c.created_by||'-')} <code style="font-size:11.5px;">#${c.id}</code></span>
         </div>
       </div>
@@ -1826,12 +1826,12 @@ async function initMergeForm() {
     let list = active.filter(b=>b.name!==tgt && b.name!=='release' && b.branch_type!=='local');
     if(tgt === 'release') list = list.filter(b=>b.name==='dev');   // 发布：仅 dev → release
     const prev = srcEl.value;
-    srcEl.innerHTML = '<option value="">— 选择源分支 —</option>' + list.map(b=>`<option value="${esc(b.name)}">${esc(b.name)}（${b.branch_type}·${b.entity_count||0}元素）</option>`).join('');
+    srcEl.innerHTML = '<option value="">— 选择源分支 —</option>' + list.map(b=>`<option value="${escA(b.name)}">${esc(b.name)}（${b.branch_type}·${b.entity_count||0}元素）</option>`).join('');
     if(list.some(b=>b.name===prev)) srcEl.value = prev;
   };
   // 目标分支：仅 dev 与 release（2026-09-12 从 PROTECTED_BRANCHES 解耦——保护名单含 personal，但 personal 不可作合并目标）
   document.getElementById('f-tgt').innerHTML = '<option value="">— 选择目标分支 —</option>' +
-    active.filter(b=>MERGE_TARGET_BRANCHES.includes(b.name)).map(b=>`<option value="${esc(b.name)}">${esc(b.name)}（${b.branch_type==='release'?'🔒 发布':'开发'}）</option>`).join('');
+    active.filter(b=>MERGE_TARGET_BRANCHES.includes(b.name)).map(b=>`<option value="${escA(b.name)}">${esc(b.name)}（${b.branch_type==='release'?'🔒 发布':'开发'}）</option>`).join('');
   const srcEl = document.getElementById('f-src'), tgtEl = document.getElementById('f-tgt');
   tgtEl.onchange = ()=>{ renderMergeSrc(); mergePreview(); updateRvHint(); };
   srcEl.onchange = mergePreview;

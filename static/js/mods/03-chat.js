@@ -43,7 +43,7 @@ function renderRecentPages(){
   // 保留一个只读的旧值兜底映射，避免「最近访问」出现裸英文标签
   const _legacy = {branch:'知识中心', modelcfg:'模型配置'};
   el.innerHTML = '<span style="color:var(--mut);font-size:12.5px;">🕘 最近访问：</span>' +
-    rp.map(p=>`<span class="tag" style="cursor:pointer;font-size:12.5px;" onclick="go('${p}')">${escQ(TITLES[p]||_legacy[p]||p)}</span>`).join(' ');
+    rp.map(p=>`<span class="tag" style="cursor:pointer;font-size:12.5px;" onclick="go('${p}')">${esc(TITLES[p]||_legacy[p]||p)}</span>`).join(' ');
 }
 
 // ── AI 建模 ──
@@ -149,7 +149,7 @@ function _convItemHTML(c){
     <div class="task-it ${c.id===currentConvId?'on':''}" data-id="${c.id}" data-intent="${escA(c.intent||'')}" data-updated="${escA(c.updated_at||'')}" data-msg="${c.msg_count||0}"
       onclick="selectConv(${c.id})" onmouseenter="showTaskTip(this)" onmouseleave="hideTaskTip()">
       <div class="ti-row">
-        <span class="ti-tt" title="${esc(c.title)}">${esc(c.title)}</span>
+        <span class="ti-tt" title="${escA(c.title)}">${esc(c.title)}</span>
         <span class="ti-ops" onclick="event.stopPropagation()">
           <button class="ti-pin ${pinned?'on':''}" title="${pinned?'取消置顶':'置顶'}" onclick="togglePinConv(${c.id})">${pinned?'📌':'📍'}</button>
           <button title="重命名" onclick="renameConv(${c.id})">${PEN_V}</button>

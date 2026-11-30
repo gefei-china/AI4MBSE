@@ -367,7 +367,7 @@ function capTableRow(x, page) {
   return '<tr>'
     + `<td class="ct-name"><span style="color:${m.color};font-weight:600;">${m.abbr}</span> ${esc(label)}</td>`
     + `<td>${esc(m.label)}</td>`
-    + `<td class="ct-desc" title="${esc(desc)}">${esc(desc)}</td>`
+    + `<td class="ct-desc" title="${escA(desc)}">${esc(desc)}</td>`
     + `<td>${esc(source)}${!isBuiltin ? ' · ' + esc(scope) : ''}</td>`
     + `<td>${x._from_server ? 'MCP 服务' : esc(_capStatusText(x))}</td>`
     + `<td>${installed ? badge(enabled, enabled ? '个人已启用' : '个人已停用', '个人安装态，仅影响你自己') : '—'}</td>`
@@ -419,7 +419,7 @@ function capRender(page) {
       const keys = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; });
       chips += `<span class="capsep"></span>`;
       keys.forEach(function (c) {
-        chips += `<span class="${s.cat === c ? 'on' : ''}" onclick="capFilterCat('${page}','${escQ(c)}')">${escQ(c)} ${cnt[c]}</span>`;
+        chips += `<span class="${s.cat === c ? 'on' : ''}" onclick="capFilterCat('${page}','${escQ(c)}')">${esc(c)} ${cnt[c]}</span>`;
       });
       cats.innerHTML = chips;
       cats.style.display = '';
@@ -984,7 +984,7 @@ function capCard(x, tab, page) {
   if (t === 'agent' && (x.manifest && x.manifest.agent_role) === 'sub') {
     const ps = (x.manifest.parent_agents) || [];
     if (ps.length) {
-      belong = `<span title="${esc(ps.join('\n'))}">隶属 ${esc(_capNameByPid(page, ps[0]))}${ps.length > 1 ? ' 等 ' + ps.length + ' 个' : ''}</span>`;
+      belong = `<span title="${escA(ps.join('\n'))}">隶属 ${esc(_capNameByPid(page, ps[0]))}${ps.length > 1 ? ' 等 ' + ps.length + ' 个' : ''}</span>`;
     }
   }
 
@@ -1005,14 +1005,14 @@ function capCard(x, tab, page) {
       <span title="最近一次健康巡检">巡检 ${esc(lc)}</span>
       <span>${Number(x.tool_count || 0)} 工具</span>
       <span title="认证头已脱敏；保存成功后仍以掩码确认已填写">🔑 ${cred}</span>
-      ${online ? '' : `<span style="color:var(--red,#A32D2D)" title="${esc(err)}">${esc(err || '鉴权/连通未通过')}</span>`}
+      ${online ? '' : `<span style="color:var(--red,#A32D2D)" title="${escA(err)}">${esc(err || '鉴权/连通未通过')}</span>`}
     </div>`;
   }
 
   return `<div class="capcard ${tab === 'mine' ? 'mine' : ''} ${tab === 'mine' && !enabled ? 'dis' : ''}">
     <div class="capcard-h">
       <div class="capico" style="background:${m.color}22;color:${m.color};font-weight:500;">${m.abbr}</div>
-      <div class="captit" title="${esc(label)}">${esc(label)}</div>
+      <div class="captit" title="${escA(label)}">${esc(label)}</div>
     </div>
     <div class="capdesc">${esc(desc)}</div>
     ${mcpMeta}

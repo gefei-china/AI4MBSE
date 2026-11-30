@@ -204,7 +204,7 @@ function cardImpactSummary(cd){
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <div class="rc-chip b">🔀 变更影响分析 · 摘要</div>
       ${chg.type_label?`<span class="tag">${esc(chg.type_label)}</span>`:''}
-      ${chg.desc?`<span style="font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px;" title="${esc(chg.desc)}">变更：${esc(chg.desc)}</span>`:''}
+      ${chg.desc?`<span style="font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px;" title="${escA(chg.desc)}">变更：${esc(chg.desc)}</span>`:''}
     </div>
     <div style="margin:8px 0;font-size:13.5px;line-height:1.7;">📋 <b>结论：</b>${conclusion}</div>
     ${dec.recommendation?`<div style="border:1px solid ${decColor};background:${decBg};border-radius:8px;padding:7px 10px;margin-bottom:8px;">
@@ -570,8 +570,8 @@ function simRenderChangeRows(){
         <option value="delete" ${ch.op==='delete'?'selected':''}>删除</option>
         <option value="add" ${ch.op==='add'?'selected':''}>新增</option>
       </select>
-      <input style="flex:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;" value="${esc(ch.op==='add'?(ch.node&&ch.node.name)||ch.target:ch.target||'')}" oninput="window.__simState.changes[${i}].target=this.value" placeholder="${ch.op==='add'?'新增元素名':'目标元素'}"/>
-      <input style="flex:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;" value="${esc(ch.new_value||'')}" oninput="window.__simState.changes[${i}].new_value=this.value" placeholder="新值/说明"/>
+      <input style="flex:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;" value="${escA(ch.op==='add'?(ch.node&&ch.node.name)||ch.target:ch.target||'')}" oninput="window.__simState.changes[${i}].target=this.value" placeholder="${ch.op==='add'?'新增元素名':'目标元素'}"/>
+      <input style="flex:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;font-size:12.5px;" value="${escA(ch.new_value||'')}" oninput="window.__simState.changes[${i}].new_value=this.value" placeholder="新值/说明"/>
       <button class="btn sm red" onclick="simDelChangeRow(${i})">✕</button>
     </div>`).join('') || '<div style="color:var(--mut);font-size:12.5px;">暂无变更操作</div>';
 }
@@ -767,7 +767,7 @@ function panelImpact(cd, gid) {
     const s = ds[d];
     const ns = nodes.filter(n=>n.depth===+d && n.impact!=='source');
     const nodesHtml = ns.map(n=>`
-      <span class="rc-gnode ${n.impact==='indirect'?'ind':''}" title="${esc(n.type)} · ${lvTxt(n.level)} · 影响度 ${n.score!==undefined?n.score:''}">
+      <span class="rc-gnode ${n.impact==='indirect'?'ind':''}" title="${escA(n.type)} · ${lvTxt(n.level)} · 影响度 ${n.score!==undefined?n.score:''}">
         <i class="lv-dot ${n.level}"></i>${esc(n.name)}<span class="gt">${esc(n.type)}</span>
       </span>`).join('');
     return `<div class="depth-layer">
@@ -1243,7 +1243,7 @@ async function oeConsistency(withInstances){
         <span style="flex:none;font-size:12px;font-weight:700;padding:2px 8px;border-radius:9px;background:${tn.fg};color:#fff;margin-top:1px;">${esc(sevLabel(x.severity))}</span>
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <b style="font-size:13.5px;cursor:pointer;color:var(--blue-d);" onclick="_locateOntType('${ontJs(x.name)}')" title="点击定位到该类型">${escQ(kindIcon)} ${escQ(x.name)}</b>
+            <b style="font-size:13.5px;cursor:pointer;color:var(--blue-d);" onclick="_locateOntType('${ontJs(x.name)}')" title="点击定位到该类型">${esc(kindIcon)} ${esc(x.name)}</b>
             <span class="tag" style="font-size:12px;">${esc(x.label||x.code||x.type||'问题')}</span>
           </div>
           <div style="font-size:12.5px;color:var(--txt,#222);margin-top:3px;">${esc(x.message)}</div>

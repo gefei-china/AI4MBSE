@@ -13,7 +13,7 @@ function procBlocksHtml(ex, mid){
     const c = kind === 'agent' ? 'ba' : (kind === 'skill' ? 'bs' : 'bm');
     const ic = kind === 'agent' ? '🤖' : (kind === 'skill' ? '🧩' : '🔌');
     const lbl = kind === 'agent' ? 'Agent' : (kind === 'skill' ? '技能' : 'MCP');
-    return `<span class="proc-badge ${c}" title="${lbl}：${esc(t)}">${ic} ${esc(t)}</span>`;
+    return `<span class="proc-badge ${c}" title="${lbl}：${escA(t)}">${ic} ${esc(t)}</span>`;
   };
   const now = new Date().toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const uid = (mid || 'h' + Math.random().toString(36).slice(2,8));
@@ -25,7 +25,7 @@ function procBlocksHtml(ex, mid){
      老消息没有这个键 ⇒ 不产生该行，行为与从前一致。 */
   if(ex.brief && (ex.brief.goal || ex.brief.followup)){
     steps.push({icon:'🔍', title:'意图识别', status:'done', cls:'stage',
-      sub: ex.brief.goal ? ('理解：' + String(ex.brief.goal)) : '按你的确认继续（本轮不重新分析目标）',
+      sub: ex.brief.goal ? ('理解：' + esc(String(ex.brief.goal))) : '按你的确认继续（本轮不重新分析目标）',
       body: (typeof _intentBriefBody === 'function') ? _intentBriefBody(ex.brief, {}) : esc(ex.brief.goal || '')});
   }
   /* ★ 2026-10-28（用户反馈「执行过程的秩序输出，不是强调收编到对应的执行环节吗，
@@ -528,9 +528,9 @@ function svmThumbsHtml(sv) {
     const _type = String((v.view && v.view.name) || t).split('（')[0];
     const _subj = svmViewSubject(v);
     const _cap = (_subj && _subj !== _type) ? (_type + ' · ' + _subj) : _type;
-    return `<div class="sv-thumb${cnt?'':' empty'}" title="${esc(_cap)}（${esc((v.view||{}).v1||'')}）· 点击查看大图" data-vk="${vk}" onclick="openSvmPreview(this)">
+    return `<div class="sv-thumb${cnt?'':' empty'}" title="${escA(_cap)}（${escA((v.view||{}).v1||'')}）· 点击查看大图" data-vk="${vk}" onclick="openSvmPreview(this)">
       <div class="sv-thumb-svg" id="${thumbId}" style="height:170px;"></div>
-      <div class="sv-thumb-cap"><b>${t}</b><span title="${esc(_cap)}">${esc(_cap)}</span><i class="sv-cnt">${cnt} 元素</i></div>
+      <div class="sv-thumb-cap"><b>${t}</b><span title="${escA(_cap)}">${esc(_cap)}</span><i class="sv-cnt">${cnt} 元素</i></div>
     </div>`;
   }).join('');
   // 懒挂载：缩略图进入视口才创建 Cytoscape（消息流内大量缩略图不再一次性全挂）
@@ -608,7 +608,7 @@ function cardSysmlTabs(cd, content) {
     <div class="svm-tabs">
       <span class="svm-tab active" data-tab="code" onclick="svmTabSwitch(this)" title="SysML v2 代码">代码</span>
       <span class="svm-tab" data-tab="view" onclick="svmTabSwitch(this)" title="本轮生成的视图">视图<i class="sv-cnt">${entries.length}</i></span>
-      <span style="flex:1;display:flex;align-items:center;justify-content:flex-end;font-size:12px;color:var(--mut);padding-right:6px;" title="${esc(_viewNames)}">${esc(_viewNames)} · ${parsed.nodes} 元素 / ${parsed.edges} 关系</span>
+      <span style="flex:1;display:flex;align-items:center;justify-content:flex-end;font-size:12px;color:var(--mut);padding-right:6px;" title="${escA(_viewNames)}">${esc(_viewNames)} · ${parsed.nodes} 元素 / ${parsed.edges} 关系</span>
       <button class="btn sm ghost" style="padding:1px 8px;font-size:12px;flex:none;" onclick="svmCopyCode(this)" title="复制本消息全部 SysML v2 代码">📋 复制</button>
     </div>
     <div class="svm-pane" data-pane="code">${codePane}</div>

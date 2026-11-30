@@ -902,7 +902,7 @@ function multiSelectDialog({title='选择', message='', options=[], selected=[],
     ${message?`<div style="font-size:13.5px;color:var(--mut);line-height:1.6;margin:4px 0 10px;">${esc(message)}</div>`:''}
     <div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 12px;display:flex;flex-direction:column;gap:6px;">
       ${options.map(o=>`<label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;user-select:none;">
-        <input type="checkbox" class="msd-opt" value="${esc(o)}" ${selected.includes(o)?'checked':''} style="width:15px;height:15px;">${esc(o)}</label>`).join('')
+        <input type="checkbox" class="msd-opt" value="${escA(o)}" ${selected.includes(o)?'checked':''} style="width:15px;height:15px;">${esc(o)}</label>`).join('')
       || '<span style="color:var(--mut);font-size:13.5px;">无可选项（可取消后留空收编）</span>'}
     </div>
     <div style="margin-top:6px;font-size:12.5px;color:var(--mut);">可多选；全部不勾选 = 未分类</div>
@@ -928,8 +928,8 @@ function promptDialog({title='输入', message='', value='', placeholder='', okT
   b.innerHTML = `<h3>${esc(title)}</h3>
     ${message?`<div style="font-size:13.5px;color:var(--mut);line-height:1.6;margin:4px 0 10px;white-space:pre-wrap;max-height:140px;overflow:auto;">${esc(message)}</div>`:''}
     ${multiline
-      ? `<textarea id="${inputId}" placeholder="${esc(placeholder)}" style="width:100%;min-height:${rows*22}px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13.5px;font-family:inherit;box-sizing:border-box;resize:vertical;">${esc(value)}</textarea>`
-      : `<input id="${inputId}" value="${esc(value)}" placeholder="${esc(placeholder)}" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13.5px;box-sizing:border-box;">`}
+      ? `<textarea id="${inputId}" placeholder="${escA(placeholder)}" style="width:100%;min-height:${rows*22}px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13.5px;font-family:inherit;box-sizing:border-box;resize:vertical;">${esc(value)}</textarea>`
+      : `<input id="${inputId}" value="${escA(value)}" placeholder="${escA(placeholder)}" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13.5px;box-sizing:border-box;">`}
     <div class="lbx-actions"><button class="btn ghost" id="pd-cancel">取消</button><button class="btn" id="pd-ok">${okText}</button></div>`;
   lbx.classList.add('show');
   return new Promise(resolve => {

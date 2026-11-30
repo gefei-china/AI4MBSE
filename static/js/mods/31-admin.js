@@ -74,7 +74,7 @@ function renderUsers() {
 async function loadRoleOptions() {
   if(!UR_ROLES.length) { try{ UR_ROLES = await api('/api/roles'); }catch(e){ return; } }
   const sel=document.getElementById('f-role');
-  if(sel) sel.innerHTML='<option value="">未分配</option>'+UR_ROLES.map(r=>`<option value="${r.id}">${r.name}</option>`).join('');
+  if(sel) sel.innerHTML='<option value="">未分配</option>'+UR_ROLES.map(r=>`<option value="${escA(r.id)}">${esc(r.name)}</option>`).join('');
 }
 function editUser(id){
   const u=UR_USERS.find(x=>x.id===id); if(!u) return;
@@ -180,9 +180,9 @@ async function loadDepartmentOptions(selected) {
   if(!sel) return;
   let html='<option value="">未分配</option>';
   (list||[]).filter(d=>d.status==='active').forEach(d=>{
-    html+=`<option value="${esc(d.name)}">${esc(d.name)}</option>`;
+    html+=`<option value="${escA(d.name)}">${esc(d.name)}</option>`;
   });
-  if(selected && !(list||[]).some(d=>d.name===selected)) html+=`<option value="${esc(selected)}">${esc(selected)}（历史）</option>`;
+  if(selected && !(list||[]).some(d=>d.name===selected)) html+=`<option value="${escA(selected)}">${esc(selected)}（历史）</option>`;
   sel.innerHTML=html;
   sel.value=selected||'';
 }
@@ -355,7 +355,7 @@ function renderPermMatrix(){
   for(const dom of UR_PERM_DOMAINS){
     const checked=perms[dom.key]||[];
     html+=`<tr><td style="white-space:nowrap;"><b>${esc(dom.label)}</b><br><small style="color:var(--mut);">${esc(dom.key)}</small></td>
-      <td>${dom.ops.map(o=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-size:13.5px;${readonly?'color:var(--mut);':''}"><input type="checkbox" data-dom="${esc(dom.key)}" data-op="${esc(o.key)}" ${checked.includes(o.key)?'checked':''} ${readonly?'disabled':''} onchange="onPermChange()"> ${escQ(o.label)}</label>`).join('')}</td></tr>`;
+      <td>${dom.ops.map(o=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 12px 2px 0;font-size:13.5px;${readonly?'color:var(--mut);':''}"><input type="checkbox" data-dom="${escA(dom.key)}" data-op="${escA(o.key)}" ${checked.includes(o.key)?'checked':''} ${readonly?'disabled':''} onchange="onPermChange()"> ${esc(o.label)}</label>`).join('')}</td></tr>`;
   }
   html+='</table>';
   el.innerHTML=html;
