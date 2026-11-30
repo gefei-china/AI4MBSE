@@ -313,7 +313,7 @@ async function loadDuplicates(status, channel) {
               <span class="fpill ${lvl[0]==='hi'?'amb':lvl[0]==='low'?'grn':'gray'}" title="档位切分点（不是精度百分比）。Neo4j 官方口径：score cutoff ≠ precision；详见「📊 评分卡」">档位${lvl[2]}</span>
               <button class="btn sm ghost" style="padding:1px 6px;font-size:12px;" onclick="dupScoreToggle(${d.id})" title="逐维度得分明细：哪个维度把分数推上去的">📊 评分卡</button>
             </div>
-            <div style="font-size:13.5px;"><b style="color:var(--grn,#2f855a);">${esc(keepN)}</b> <span style="color:var(--mut);font-size:12.5px;">(${esc(d.keep_id.slice(0,10))})</span> <span style="color:var(--mut);">⇄</span> <b style="color:var(--red);">${esc(dupN)}</b> <span style="color:var(--mut);font-size:12.5px;">(${esc(dup_id.slice(0,10))})</span></div>
+            <div style="font-size:13.5px;"><b style="color:var(--grn,#2f855a);">${esc(keepN)}</b> <span style="color:var(--mut);font-size:12.5px;">(${esc(d.keep_id.slice(0,10))})</span> <span style="color:var(--mut);">⇄</span> <b style="color:var(--red);">${esc(dupN)}</b> <span style="color:var(--mut);font-size:12.5px;">(${esc(d.dup_id.slice(0,10))})</span></div>
             ${dupScoreCard(d, ev, _TH)}
             ${llmHtml}
           </div>

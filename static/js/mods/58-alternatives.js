@@ -82,7 +82,11 @@ function altCardHtml(o){
   const rows = alt.rows || [];
   const cols = alt.columns || [];
   if(!cols.length || !rows.length) return '';
-  const esc = (typeof escapeHtml === 'function') ? escapeHtml : (s => String(s==null?'':s));
+  // ★ 2026-11-30（OCR critical）：全仓无 escapeHtml，旧 fallback 是恒等函数 ⇒
+  //   工具/模型返回的字段以原始 HTML 进入 innerHTML（存储型 XSS）。直接取 01-core.js
+  //   唯一真源；脚本未加载时显式报错，不用恒等兜底伪装成可用。
+  const esc = globalThis.esc;
+  if (typeof esc !== 'function') throw new Error('01-core.js 必须先加载：esc 未定义');
 
   /* 表头：方案名 + 排名 + 推荐标记（数据全来自工具返回） */
   const head = cols.map(c=>{
@@ -181,7 +185,8 @@ function altCardHtml(o){
 /* ★ 2026-11-04 选型提交：POST /api/alternatives/select → 后端写审计行 + 回写卡片，
  *   成功后就地把控件替换为"已选定"态（不刷新整页）。 */
 async function altSubmitSelect(btn){
-  const _esc = (typeof escapeHtml === 'function') ? escapeHtml : (s => String(s==null?'':s));
+  const _esc = globalThis.esc;
+  if (typeof _esc !== 'function') throw new Error('01-core.js 必须先加载：esc 未定义');
   const wrap = btn.closest('.alt-wrap');
   const nameEl = wrap && wrap.querySelector('.alt-sel-name');
   const reasonEl = wrap && wrap.querySelector('.alt-sel-reason');

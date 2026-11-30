@@ -510,6 +510,9 @@ async function openImpactReport(cd){
 /* ═══ CIA 沙箱变更模拟（FR-CIA-4）：场景选择 → 变更操作编辑 → 预演 → 前后对比图谱+报告 ═══ */
 let _simScenes = [];          // 内置演示场景缓存（含预置变更清单）
 let _simState = {scene: '', changes: []};
+// ★ 2026-11-30（OCR critical）：三处 inline handler 在全局作用域执行，读不到模块顶层 let。
+//   显式挂 window（对象身份不变，后续只改字段），不把每处 handler 改成脆弱的词法引用。
+window.__simState = _simState;
 function openSimPanel(){
   openPreviewTab({id:null, kind:'report', kind_label:'报告', title:'🛠 变更模拟（沙箱）',
     preview_type:'html',

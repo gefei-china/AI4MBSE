@@ -231,7 +231,14 @@ def _fmt_list(dpath: str, recursive: bool, depth: int = 0) -> list:
                     for sub in _fmt_list(full, True, depth + 1):
                         if len(entries) >= MAX_LIST_ITEMS:
                             break
-                        entries.append({**sub, "name": f"{name}/{sub['name']}"})
+                        # ★ 2026-11-30（services 定向扫描 critical）：子目录不可读时
+                        #   _fmt_list 返回 {"error": ...}，截断时返回 {"note": ...}，
+                        #   两者都没有 name ⇒ 旧写法 KeyError 把整次列目录打死。
+                        #   非条目原样保留（错误可见），只对真条目拼父级前缀。
+                        if "name" not in sub:
+                            entries.append(sub)
+                        else:
+                            entries.append({**sub, "name": f"{name}/{sub['name']}"})
             else:
                 entries.append({"name": name, "type": "file",
                                 "size": _size_human(os.path.getsize(full))})

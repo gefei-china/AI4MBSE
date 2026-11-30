@@ -20,33 +20,41 @@ function check(name, cond, detail) {
 }
 
 const src = fs.readFileSync(path.join(ROOT, 'static/js/mods/13-reports.js'), 'utf8');
-const i = src.indexOf('let lastTeam = null;');
+const i = src.indexOf("let lastTeam = '';");
 const j = src.indexOf('if(!tSel.dataset.lastBind)');
 if (i < 0 || j < 0 || j <= i) { console.log('[FAIL] 决策块提取失败——源码结构变了，同步锚点'); process.exit(1); }
 const code = src.slice(i, j);
 
 const TEAMS = [{ name: 'team-alpha', display_name: 'Alpha 团队' }, { name: 'team-beta', display_name: 'Beta 团队' }];
-function decide(lastVal) {
+function decideWith(codeArg, lastVal, bound) {
   const tSel = { value: '', title: '', dataset: {} };
   const ls = { getItem: () => lastVal };
-  new Function('teams', 'tSel', 'localStorage', code)(TEAMS, tSel, ls);
+  const win = { _convMainAgent: bound || '' };
+  new Function('teams', 'tSel', 'localStorage', 'window', codeArg)(TEAMS, tSel, ls, win);
   return tSel.value;
 }
+function decide(lastVal, bound) { return decideWith(code, lastVal, bound); }
 
 console.log('团队下拉默认选中决策');
 check('① 无记录 → 默认选第一个团队', decide(null) === 'team-alpha', `got=${decide(null)}`);
 check('② 有效记录 → 尊重用户选择', decide('team-beta') === 'team-beta', `got=${decide('team-beta')}`);
-check('③ 空串记录（主动选过"自动"）→ 保持不指定', decide('') === '', `got=${decide('')}`);
+// ★ 2026-11-30（OCR critical）：产品已移除"主动选自动"这条路，空串记录一律忽略 ⇒ 回落第一团队。
+check('③ 空串记录（历史残留）→ 忽略并回落第一个团队', decide('') === 'team-alpha', `got=${decide('')}`);
 check('④ 失效记录 → 回落第一个团队', decide('deleted-team') === 'team-alpha', `got=${decide('deleted-team')}`);
-check('⑤ teams 为空时决策块不崩（value 保持空）', (() => {
+check('⑤ ★本会话已绑定的主 Agent 优先于 localStorage', decide('team-beta', 'team-alpha') === 'team-alpha', `got=${decide('team-beta','team-alpha')}`);
+check('⑥ teams 为空时决策块不崩（value 保持空）', (() => {
   const tSel = { value: '', dataset: {} };
-  new Function('teams', 'tSel', 'localStorage', code)([], tSel, { getItem: () => null });
+  new Function('teams', 'tSel', 'localStorage', 'window', code)([], tSel, { getItem: () => null }, { _convMainAgent: '' });
   return tSel.value === '';
 })());
+// 变异自证：拿掉"会话绑定优先"后，⑤ 的结论必须翻转。
+const mutCode = code.replace('(convBound && teamNames.includes(convBound))', '(false)');
+check('⑦ ★变异自证：去掉会话绑定优先 ⇒ ⑤ 翻红',
+      mutCode !== code && decideWith(mutCode, 'team-beta', 'team-alpha') === 'team-beta');
 
 // 静态断言：change 监听持久化用户选择（幂等绑定）
-check('⑥ 用户改动会持久化到 mbse_last_team', src.includes("localStorage.setItem('mbse_last_team'"));
-check('⑦ 绑定幂等（dataset.lastBind 防重复）', /if\(!tSel\.dataset\.lastBind\)\{[\s\S]{0,200}dataset\.lastBind = '1'/.test(src));
+check('⑧ 用户改动会持久化到 mbse_last_team', src.includes("localStorage.setItem('mbse_last_team'"));
+check('⑨ 绑定幂等（dataset.lastBind 防重复）', /if\(!tSel\.dataset\.lastBind\)\{[\s\S]{0,200}dataset\.lastBind = '1'/.test(src));
 
 console.log(`\nPASS ${pass} / ${pass + fail}`);
 process.exit(fail ? 1 : 0);

@@ -105,6 +105,10 @@ function main() {
     code = 'function renderMarkdown(t){return String(t||"");}\n'
          + 'function _citeView(al, bd){al=al||[];return {list:al,renum:{},k:al.length,n:al.length,trimmed:false};}\n'
          + 'function _procDetailBtn(){return "";}\n'
+         // ★ 2026-11-30：renderMessage 又新增 sysmlViewsUsable 依赖，本门禁测折叠，
+         //   与 SysML 视图引用无关 ⇒ 恒 false 桩；缺它整条门禁在①组就 ReferenceError 早退，
+         //   后面②时区的判据根本跑不到（等于从未验证）。
+         + 'function sysmlViewsUsable(){return false;}\n'
          + 'function _userFoldStub(){}\n' + code;
     try { vm.runInContext(code, sb, { timeout: 10000 }); } catch (e) {
       check('①', 'renderMessage 可加载', false, e.message.slice(0, 120));
@@ -158,9 +162,29 @@ print(r[0] if r else "")`;
       // 05:44:52 UTC ⇒ 北京 13:44
       const expect = new Date(realUtc.replace(' ', 'T') + 'Z');
       const p = (n) => String(n).padStart(2, '0');
-      const want = `${p(expect.getHours())}:${p(expect.getMinutes())}`;
-      check('②', `★真实时间戳 ${realUtc} 格式化为北京时间`, got === want,
-            `实际 '${got}' / 期望 '${want}'`);
+      // ★ 2026-11-30（OCR critical）：期望值必须显式按 UTC+8 算。
+      //   getHours() 取跑测机本地时区：非北京机器上既会误报真实现，也会在
+      //   fmtServerTime 退回本地时间时与 got 同值 ⇒ 假绿（判据看错对象）。
+      const bj = new Date(expect.getTime() + 8 * 3600 * 1000);
+      const want = `${p(bj.getUTCHours())}:${p(bj.getUTCMinutes())}`;
+      // 变异自证：强制 America/New_York 跑同一公式，旧写法给 01:44、新写法仍给 13:44。
+      const probe = [
+        "const d=new Date('2026-10-28T05:44:52Z');",
+        "const p=n=>String(n).padStart(2,'0');",
+        "const u=new Date(d.getTime()+8*3600*1000);",
+        "const a=p(u.getUTCHours())+':'+p(u.getUTCMinutes());",
+        "const b=p(d.getHours())+':'+p(d.getMinutes());",
+        "process.exit(a==='13:44' && b!==a ? 0 : 1);"
+      ].join('');
+      let tzProof = false;
+      try { execFileSync(process.execPath, ['-e', probe],
+                        { encoding: 'utf8', env: Object.assign({}, process.env, { TZ: 'America/New_York' }) });
+            tzProof = true; } catch (e) { tzProof = false; }
+      check('②', '★变异自证：宿主换成纽约时区，新期望仍为北京 13:44', tzProof);
+      // fmtServerTime 对非当天会加 `MM-DD ` 前缀（同日才只给 HH:mm）⇒ 比时间尾，
+      // 既守住时区，又不把展示格式变更误判成时区回归。
+      check('②', `★真实时间戳 ${realUtc} 格式化为北京时间`, got.endsWith(want),
+            `实际 '${got}' / 期望以 '${want}' 结尾`);
     }
 
     const cases = [
@@ -173,7 +197,7 @@ print(r[0] if r else "")`;
     let bad = [];
     for (const [tag, inp, want] of cases) {
       const got = sb.fmtServerTime(inp);
-      const ok = want === '' ? got === '' : got.startsWith(want);
+      const ok = want === '' ? got === '' : got.endsWith(want);
       if (!ok) bad.push(`${tag}: '${got}'≠'${want}'`);
     }
     check('②', '★边界用例全部正确（UTC/Z/+08:00/空/非法）', bad.length === 0, JSON.stringify(bad));
@@ -240,8 +264,10 @@ print("main_agent" in cols)`;
     const back = fs.readFileSync(path.join(ROOT, 'agent/pipeline_parts/stream.py'), 'utf8');
     check('③', '★意图识别 stage 下发 exec_subject（主体+来源）',
           /"exec_subject":\s*_exec_subject/.test(back), '未找到 exec_subject 字段');
-    check('③', '★exec_subject 区分 manual/bound/route 三种来源',
-          /"manual" if team else \("bound"/.test(back));
+    // ★ 2026-11-30：产品把来源扩到四档（新增 team_route），旧单一正则锚点失效。
+    check('③', '★exec_subject 区分 team_route/manual/bound/route 四种来源',
+          /"team_route" if/.test(back) && /"manual" if team/.test(back)
+          && /"bound" if/.test(back) && /"route"/.test(back));
     check('③', '★「执行主体」说明走 progress 通道（不埋进思考框）',
           back.indexOf('"kind": "progress"}') >= 0 && back.indexOf('（执行主体）') >= 0);
     const feP = fs.readFileSync(path.join(ROOT, 'static/js/mods/11-pipeline.js'), 'utf8');

@@ -113,7 +113,11 @@ CREATE TABLE feedback (id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 """
 
-QRELS = os.path.join(ROOT, "tools", "eval", "qrels.jsonl")
+# ★ 2026-11-30（本批自身跑出来的真缺陷）：旧实现拿生产 qrels.jsonl 当夹具写，
+#   再按 `1 <= queue_id <= 10000` 一刀切清理 —— 生产人工确认行 queue_id=5 被删掉，
+#   下一轮 A1d 就因为 qrels=0 判红（连续两轮全量 pr 都复现）。评测集是共享资产，
+#   门禁一律写 tmp 副本，既不污染也不"清理"别人的数据。
+QRELS = os.path.join(ROOT, "tmp", "_gate_online_eval_qrels.jsonl")
 
 
 def _fresh():
@@ -145,6 +149,11 @@ def _seed_full(conn):
 def main():
     from core import online_eval as oe
 
+    # 夹具文件每轮重建；promote_confirmed 显式传 qrels_path，绝不回落到生产路径。
+    os.makedirs(os.path.dirname(QRELS), exist_ok=True)
+    with open(QRELS, "w", encoding="utf-8"):
+        pass
+
     # ═══ A1/A2/A3 五段闭环端到端 ═══
     print("\n=== A. 五段闭环（采样 → 自动评 → 标注 → 转正三分流）===")
     conn = _fresh()
@@ -174,7 +183,7 @@ def main():
                  "conversation_id, sample_reason, status, human_score) "
                  "VALUES ('retrieval', 12, 202, 'random_5pct', 'labeled_confirmed', 4)")
     conn.commit()
-    p1 = oe.promote_confirmed(conn, apply=True)
+    p1 = oe.promote_confirmed(conn, apply=True, qrels_path=QRELS)
     _rec("A1d promote 后三 dataset 各 ≥1 行",
          p1["intent_samples"] >= 1 and p1["qrels"] >= 1 and p1["eval_gen_labels"] >= 1,
          str({k: p1[k] for k in ("intent_samples", "qrels", "eval_gen_labels")}))
@@ -198,7 +207,7 @@ def main():
     _rec("A2c gen label 带 queue_id/message_id/score，faithfulness=NULL（没测≠0）",
          grow["queue_id"] > 0 and grow["message_id"] > 0 and grow["human_score"]
          and grow["faithfulness"] is None, str(grow))
-    p2 = oe.promote_confirmed(conn, apply=True)
+    p2 = oe.promote_confirmed(conn, apply=True, qrels_path=QRELS)
     _rec("A3a 二次 promote 零增量",
          p2["intent_samples"] == 0 and p2["qrels"] == 0 and p2["eval_gen_labels"] == 0,
          str(p2))
@@ -217,7 +226,7 @@ def main():
     # B1：只跑 auto_eval（制造 auto_score），不标注 ⇒ promote 零增长
     oe.sample_candidates(c2, apply=True)
     oe.auto_evaluate_pending(c2, apply=True)
-    pb = oe.promote_confirmed(c2, apply=True)
+    pb = oe.promote_confirmed(c2, apply=True, qrels_path=QRELS)
     _rec("B1 confirmed=0 时三 dataset 零增长（auto 分永不自动转正）",
          pb["intent_samples"] == 0 and pb["qrels"] == 0 and pb["eval_gen_labels"] == 0
          and pb["scanned"] == 0, str(pb))
@@ -229,7 +238,7 @@ def main():
                   "conversation_id, sample_reason, status) VALUES "
                   "('retrieval', 11, 201, 'low_conf', 'labeled_rejected')")
     conn3.commit()
-    p3 = oe.promote_confirmed(c3, apply=True)
+    p3 = oe.promote_confirmed(c3, apply=True, qrels_path=QRELS)
     _rec("B3 rejected 样本 promote 后零增长", p3["scanned"] == 0 and p3["qrels"] == 0, str(p3))
 
     # ═══ C 段 span 闭环（与 S2 联动）═══
@@ -302,7 +311,7 @@ def main():
         "SELECT * FROM online_eval_queue WHERE message_id>0")]
     for x in rows_e:
         oe.apply_human_label(ce, x["id"], approve=True, score=4, reason="E", actor="gate")
-    pe = oe.promote_confirmed(ce, apply=True)
+    pe = oe.promote_confirmed(ce, apply=True, qrels_path=QRELS)
     ok_chain &= (pe["eval_gen_labels"] >= 1)
     _rec("E 阳性夹具全链路通过（若此红 ⇒ 守卫失效 exit 2）", ok_chain, str(pe))
 
@@ -360,30 +369,7 @@ def main():
                                 "human_score", "human_reason", "labeled_by",
                                 "labeled_at")))
 
-    # 清理夹具写入的 qrels 行（只删 queue_id 属于本门禁夹具的）
-    try:
-        if os.path.exists(QRELS):
-            kept, dropped = [], 0
-            with open(QRELS, encoding="utf-8") as f:
-                for l in f:
-                    try:
-                        o = json.loads(l)
-                    except Exception:
-                        kept.append(l)
-                        continue
-                    qid = o.get("queue_id")
-                    is_fixture = isinstance(qid, int) and 1 <= qid <= 10000
-                    if is_fixture:
-                        dropped += 1
-                    else:
-                        kept.append(l)
-            if dropped:
-                with open(QRELS, "w", encoding="utf-8") as f:
-                    f.writelines(kept)
-                print("  [清理] 移除夹具 qrels 行 %d 条" % dropped)
-    except Exception as e:                                         # noqa: BLE001
-        print("  [清理] qrels 清理失败（不判红，人工检查）: %s" % e)
-
+    # 夹具 qrels 只落在 tmp 副本，无需清理生产文件。
     print("\n" + "=" * 60)
     print("结果：%d PASS / %d FAIL / %d VACUOUS" %
           (_n["pass"], _n["fail"], _n["vac"]))

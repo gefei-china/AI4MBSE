@@ -414,9 +414,12 @@ def _run_one(job: dict) -> None:
     conn = _conn()
     try:
         if fn is None:
+            # ★ 2026-11-30（services 定向扫描 critical）：`,".sorted(...)` 调用
+            #   不存在的 str.sorted ⇒ 未注册 kind 必然 AttributeError，真实错误被
+            #   外层 except 改写，用户永远看不到"没有注册处理器"。
             report(conn, int(job["id"]), False,
                    error="没有注册 kind='%s' 的处理器（可用：%s）"
-                         % (kind, ",".sorted(_HANDLERS))or "无")
+                         % (kind, ",".join(sorted(_HANDLERS)) or "无"))
             return
         payload = json.loads(job.get("payload") or "{}")
         out = fn(payload, job)

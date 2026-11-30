@@ -515,6 +515,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_todo_run_evidence.py
 
+      # 全仓 OCR（1648 文件）critical/high 第 11 批：两道「永远跑不到断言」的门禁复活，
+      # 四处前端功能/注入缺陷，产物物化往返与幂等。
+      - name: Guard 全仓扫描 critical 修复（69 项 + 12 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_scan_critical_batch11.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

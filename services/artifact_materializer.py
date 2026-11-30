@@ -56,6 +56,21 @@ def _serialize_content(content) -> str:
     return json.dumps(content if content is not None else {}, ensure_ascii=False)
 
 
+def _deserialize_content(raw) -> object:
+    """读侧与 _serialize_content 对称：JSON 串还原；裸文本原样返回。
+
+    ★ 2026-11-30（OCR high）：旧读侧一律 json.loads，失败就 {} —— 而写侧
+    明确允许 str 原样落库 ⇒ 纯文本产物一存一取变成空对象（静默丢内容）。
+    空列仍是 {}（保持旧语义），历史裸文本行也在这里被正确读出。
+    """
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return raw
+
+
 def store(conn, run_id, task_key, artifacts: list[dict]) -> list[str]:
     """把产物列表（{kind,title,content_json}）写入 subtask_artifacts（artifact_idx 递增）。
 
@@ -65,13 +80,15 @@ def store(conn, run_id, task_key, artifacts: list[dict]) -> list[str]:
     if not artifacts:
         return []
     refs = []
+    # OCR low：base max 只取一次；旧写法每件产物都开一次同样查询（N+1）。
+    row = conn.execute(
+        "SELECT MAX(artifact_idx) m FROM subtask_artifacts WHERE run_id=? AND task_key=?",
+        (run_id, task_key)).fetchone()
+    idx = row["m"] if row and row["m"] is not None else 0
     for art in artifacts or []:
         if not isinstance(art, dict):
             continue
-        row = conn.execute(
-            "SELECT MAX(artifact_idx) m FROM subtask_artifacts WHERE run_id=? AND task_key=?",
-            (run_id, task_key)).fetchone()
-        idx = (row["m"] if row and row["m"] is not None else 0) + 1
+        idx += 1
         conn.execute(
             "INSERT INTO subtask_artifacts (run_id, task_key, artifact_idx, kind, title, content_json) "
             "VALUES (?,?,?,?,?,?)",
@@ -95,10 +112,7 @@ def resolve(conn, ref) -> dict | None:
     if not row:
         return None
     d = dict(row)
-    try:
-        d["content_json"] = json.loads(d.get("content_json") or "{}")
-    except Exception:
-        d["content_json"] = {}
+    d["content_json"] = _deserialize_content(d.get("content_json"))
     return d
 
 
@@ -120,10 +134,7 @@ def list_write_requests(conn, run_id) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
-        try:
-            d["content_json"] = json.loads(d.get("content_json") or "{}")
-        except Exception:
-            d["content_json"] = {}
+        d["content_json"] = _deserialize_content(d.get("content_json"))
         out.append(d)
     return out
 
@@ -170,6 +181,9 @@ def materialize_to_conversation(conn, run_id, task_key, ref, conversation_id, me
     if not parsed:
         return 0
     r_run_id, r_task_key, idx = parsed
+    # OCR medium：run_id/task_key 形参此前从未使用 ⇒ 任何 run 的 ref 都能物化。
+    if str(run_id) != str(r_run_id) or str(task_key) != str(r_task_key):
+        return 0
     row = conn.execute(
         "SELECT * FROM subtask_artifacts WHERE run_id=? AND task_key=? AND artifact_idx=?",
         (r_run_id, r_task_key, idx)).fetchone()
@@ -179,10 +193,13 @@ def materialize_to_conversation(conn, run_id, task_key, ref, conversation_id, me
     kind = d.get("kind") or "other"
     if kind == "write_request":
         return 0
-    try:
-        content = json.loads(d.get("content_json") or "{}")
-    except Exception:
-        content = {}
+    # OCR medium（幂等）：materialized=1 的行再次物化会往 artifacts 插重复记录。
+    if d.get("materialized"):
+        return 0
+    content = _deserialize_content(d.get("content_json"))
+    # 写请求以外的裸文本是合法内容；无法解析为 dict 时也别把它变成 {}。
+    if not isinstance(content, (dict, str)):
+        content = str(content)
     # P1-9（2026-10-01）：写作侧不给 title 时**从内容取名**（规则与真源同 `agent/utils.py`）。
     # `content` 是 `json.loads(content_json)` 的结果、**可能是 dict** ⇒ 必须先抽正文，
     # 否则 `derive_title_from_content` 会对字典做 str()，把 `{'markdown': '…'}` 当标题

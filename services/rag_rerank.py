@@ -60,10 +60,10 @@ def needs_rerank(hits: list, inject_k: int | None = None) -> tuple:
 
     # ── 信号 ①：单文档垄断 ──
     docs = [(h.get("source_doc") or "") for h in top5]
-    if docs:
-        mx = max(docs.count(d) for d in set(docs) if d)
-    else:
-        mx = 0
+    # ★ 2026-11-30（services 定向扫描 critical）：docs 永远非空（len(top5)=5），
+    #   但 5 条 source_doc 全空时内层生成器为空 ⇒ max() 抛 ValueError，
+    #   把"没有来源信息"这个正常形态变成整条检索链路异常。default=0 才是正确零值。
+    mx = max((docs.count(d) for d in set(docs) if d), default=0)
     if mx >= 4:
         return True, "单文档垄断(%d/5)" % mx
 

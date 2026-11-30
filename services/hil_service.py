@@ -792,6 +792,10 @@ def execute_confirmation(conn, conf: dict, user=None) -> dict:
                 _items = []
         except Exception:
             _items = []
+        # ★ 2026-11-30（services 定向扫描 critical）：记住"确实有批次"与"没有批次"
+        #   的区别。下面全被 reject / 已有回执时 _todo 为空，旧实现一律退回执行
+        #   conf['payload']（合并前第 1 笔的完整参数）⇒ 用户已经拒绝的写操作照样执行。
+        _had_batch = bool(_items)
         _todo = []
         for _idx, _it in enumerate(_items):
             if not isinstance(_it, dict):
@@ -808,6 +812,13 @@ def execute_confirmation(conn, conf: dict, user=None) -> dict:
                               "target": _it.get("target") or "",
                               "item_index": _idx})
         if not _todo:
+            if _had_batch:
+                # 批次里每一笔都已拒绝或已有回执 ⇒ 零执行、直接收口；绝不回落 payload。
+                pipe._hil_authorized_conf_id = None
+                _noop = "批次无待执行项（全部拒绝或已有回执），未执行任何写操作"
+                HILService.mark_executed(conn, cid, True, _noop)
+                return {"ok": True, "executed": True, "status": "executed",
+                        "result": _noop, "message": "无需执行"}
             # 单条 / 老数据（无 batch_items 或无 args）⇒ 退回主 payload（逐字节兼容）
             _todo = [{"tool": action, "args": payload, "target": "", "item_index": -1}]
 
