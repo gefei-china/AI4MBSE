@@ -20,11 +20,13 @@ DB = os.path.join(ROOT, "mbse.db")
 
 
 def _resolve(files):
+    # ★ 2026-11-30：与 sysml_ast_tools 同口径，改用 realpath + commonpath 的
+    #   path_guard.confine（裸前缀会被 ../sysml_models_evil 与软链绕过）。
+    from core.domain.path_guard import confine
     paths = []
     for f in files or []:
         p = os.path.normpath(os.path.join(MODELS_DIR, f))
-        if not os.path.abspath(p).startswith(os.path.abspath(MODELS_DIR)):
-            raise ValueError(f"路径越界（仅允许 sysml_models/ 下）：{f}")
+        p = confine(p, MODELS_DIR, what="路径越界（仅允许 sysml_models/ 下）")
         if not os.path.isfile(p):
             raise FileNotFoundError(f"文件不存在：{f}")
         paths.append(p)

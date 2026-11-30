@@ -52,7 +52,6 @@ def _resolve_files(raw):
     items = raw
     if isinstance(items, str):
         items = [s.strip() for s in items.replace(";", ",").split(",") if s.strip()]
-    base = os.path.abspath(MODELS_DIR) + os.sep
     if not items:
         from core.domain import sysml_v2_check as svc
         dft = svc._default_paths()
@@ -60,13 +59,16 @@ def _resolve_files(raw):
             return {"ok": False,
                     "result": "未提供 files，且 sysml_models/ 下没有可校验的 .sysml 文件"}
         return dft
+    # ★ 2026-11-30：与 sysml_check_tools 同口径，改用 path_guard（realpath + commonpath）。
+    from core.domain.path_guard import confine
     out = []
     for p in items:
         s = str(p).strip()
         if not s:
             continue
-        ap = os.path.abspath(s if os.path.isabs(s) else os.path.join(MODELS_DIR, s))
-        if not ap.startswith(base):
+        try:
+            ap = confine(s if os.path.isabs(s) else os.path.join(MODELS_DIR, s), MODELS_DIR)
+        except ValueError:
             return {"ok": False,
                     "result": f"路径越界：只允许校验 sysml_models/ 下的模型文件（收到 {s}）"}
         if not ap.endswith(".sysml"):

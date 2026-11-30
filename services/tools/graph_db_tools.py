@@ -44,6 +44,43 @@ def _writer():
     )
 
 
+def _validate_query(q: str) -> str:
+    """图库只读校验：返回错误文案；空串=通过。
+
+    ★ 2026-11-30（services 定向扫描 security）：旧判据只看 SELECT 前缀，
+    `SELECT ... ; DELETE WHERE {...}` / `SELECT ... ; INSERT DATA {...}` 都能过闸，
+    而模块头声称"写操作一律拒绝"。
+    ⚠️ 不能直接复用 ontology_cq.validate_sparql：CQ 是"单条只读问题"，它连 `;` 都拒；
+    而本工具是通用查询口，`;` 是合法**属性路径**操作符（`?s :name ?n ; :age ?a .`）。
+    判据：① 去注释（IRI 感知）② 必须 SELECT 开头 ③ 拒写动词与 SERVICE/FROM <url>
+    ④ 只把「`;` 之后的片段以查询/更新动词开头」判成多语句。
+    """
+    try:
+        from services.ontology_cq import _strip_sparql_comments as _strip
+    except Exception:                      # noqa: BLE001
+        def _strip(s):
+            return s
+    _txt = _strip(q)
+    if not _txt.upper().lstrip().startswith("SELECT"):
+        return "仅允许 SELECT 查询（图库为只读消费）"
+    for _w in ("insert", "delete", "drop", "clear", "load", "create", "move", "copy",
+               "add", "service"):
+        if re.search(r"\b" + _w + r"\b", _txt, re.I):
+            return f"图库只读：不允许 {_w.upper()}（含联邦 SERVICE）"
+    if re.search(r"\bfrom\s+(?:named\s+)?<\s*https?://", _txt, re.I):
+        return "图库只读：不允许 FROM <URL> 联邦数据集"
+    _forms = ("select", "ask", "construct", "describe", "insert", "delete", "load",
+              "clear", "drop", "create", "add", "move", "copy")
+    for _seg in _txt.split(";")[1:]:
+        _s = _seg.strip()
+        if not _s:
+            continue
+        _first = _s.split(None, 1)[0].lower().strip("()")
+        if _first in _forms:
+            return "图库只读：不允许分号分隔的多条语句"
+    return ""
+
+
 def _query(args: dict) -> dict:
     from core import config
     if not config.as_bool("graph_db", "enabled"):
@@ -55,8 +92,9 @@ def _query(args: dict) -> dict:
                 "example": 'SELECT ?s ?t WHERE { GRAPH ?g { ?s <urn:mbse:type> ?t } } LIMIT 5'}
     if len(q) > MAX_QUERY:
         return {"ok": False, "error": f"SPARQL 过长（> {MAX_QUERY} 字符）"}
-    if not q.upper().startswith("SELECT"):
-        return {"ok": False, "error": "仅允许 SELECT 查询（图库为只读消费）"}
+    _err = _validate_query(q)
+    if _err:
+        return {"ok": False, "error": _err}
     limit = max(1, min(int(args.get("limit") or MAX_ROWS), MAX_ROWS))
     writer = _writer()
     try:

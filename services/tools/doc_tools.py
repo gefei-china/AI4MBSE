@@ -81,17 +81,33 @@ def _guard(path: str) -> None:
     为什么在读侧也要拦：`doc_parse` 支持 .txt/.csv，若不加限制，
     "解析一个 csv" 就可以指向 `mbse.db`（SQLite 文件虽解析失败，
     但也可能被当成 .csv 读出一堆二进制噪声，反而误导模型）。
+
+    ★ 2026-11-30（services 定向扫描 security）：旧实现是双 fail-open ——
+    `except ImportError: pass`（file_tools 改名/依赖缺失 ⇒ 保护静默失效）与
+    `except Exception: pass`（`_is_critical` 内部还会吞掉 config 加载失败，
+    可能返回不完整集合）。这是**拒绝类**判据：任何异常都等于"无法确认安全"，
+    应当按不安全处理（fail-closed），而不是放行。
     """
+    import logging
+    _log = logging.getLogger(__name__)
+    _suffix = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
+    ap = _resolve(path)
     try:
         from services.tools.file_tools import _is_critical       # 复用同一份判据，避免两套口径漂移
+    except Exception as e:  # noqa: BLE001  —— ImportError 或间接依赖缺失
+        _log.warning("doc_tools 关键文件判据不可用，回落后缀判据：%s", e)
+        if ap.lower().endswith(_suffix):
+            raise ValueError("拒绝读取平台运行时关键文件（数据库/配置/主程序）")
+        return
+    try:
         if _is_critical(path):
             raise ValueError("拒绝读取平台运行时关键文件（数据库/配置/主程序）")
-    except ImportError:
-        pass
     except ValueError:
         raise
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001  —— 判据自身出错 = 无法确认安全
+        _log.warning("doc_tools 关键文件判据执行失败，按拒绝处理：%s", e)
+        if ap.lower().endswith(_suffix):
+            raise ValueError("拒绝读取平台运行时关键文件（数据库/配置/主程序）")
 
 
 def _parse_pdf(path: str, pages: str = "") -> str:

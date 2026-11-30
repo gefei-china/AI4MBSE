@@ -30,12 +30,18 @@ KIND_ZH = {
 
 # ── 路径与输入 ───────────────────────────────────────────────
 def _resolve_files(files):
-    """把相对路径解析为绝对路径；越界一律拒绝（与 project_check 同口径）。"""
+    """把相对路径解析为绝对路径；越界一律拒绝（与 project_check 同口径）。
+
+    ★ 2026-11-30（services 定向扫描 security）：原判据是裸前缀 `abspath(p).startswith(
+    abspath(MODELS_DIR))` —— ① 无分隔符锚定，`../sysml_models_evil/x` 也命中；
+    ② 不解析软链，`sysml_models/link.sysml -> /etc/passwd` 直接放行。
+    统一改用 core.domain.path_guard.confine（realpath + commonpath）。
+    """
+    from core.domain.path_guard import confine
     out = []
     for f in files or []:
         p = os.path.normpath(os.path.join(MODELS_DIR, f))
-        if not os.path.abspath(p).startswith(os.path.abspath(MODELS_DIR)):
-            raise ValueError(f"路径越界（仅允许 sysml_models/ 下）：{f}")
+        p = confine(p, MODELS_DIR, what="路径越界（仅允许 sysml_models/ 下）")
         if not os.path.isfile(p):
             raise FileNotFoundError(f"文件不存在：{f}")
         out.append(p)

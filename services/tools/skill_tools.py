@@ -194,21 +194,29 @@ def _clamp_timeout(v) -> float:
 
 
 def _load_skill(skill: str) -> dict | None:
-    """按名字或 id 取技能行（只要 published/active 可用的）。"""
+    """按名字或 id 取技能行（**只要 published 且 enabled 的**技能）。
+
+    ★ 2026-11-30（services 定向扫描 security）：旧实现两条查询都不带状态过滤，
+    而 docstring 写着"只要 published/active" —— 草稿/停用的技能照样能被解析，
+    其 `scripts`（文件/网络能力）照样被执行。与 agent/pipeline_parts/skills.py
+    的注入口径（status='published' AND enabled=1）统一。
+    """
     from database import get_db
 
     conn = get_db()
     try:
         row = None
         s = str(skill or "").strip()
+        _where = "status='published' AND COALESCE(enabled,1)=1"
         if s.isdigit():
             row = conn.execute(
-                "SELECT id,name,package_path,scripts,status FROM skills WHERE id=?",
+                "SELECT id,name,package_path,scripts,status FROM skills "
+                "WHERE id=? AND " + _where,
                 (int(s),)).fetchone()
         if row is None:
             row = conn.execute(
-                "SELECT id,name,package_path,scripts,status FROM skills WHERE name=? "
-                "ORDER BY CASE status WHEN 'published' THEN 0 ELSE 1 END, id LIMIT 1",
+                "SELECT id,name,package_path,scripts,status FROM skills "
+                "WHERE name=? AND " + _where + " ORDER BY id LIMIT 1",
                 (s,)).fetchone()
         return dict(row) if row else None
     finally:

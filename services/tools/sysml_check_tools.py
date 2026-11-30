@@ -122,14 +122,18 @@ def _resolve_files(raw):
         if not dft:
             return {"ok": False, "result": "未提供 files，且默认模型目录下没有可校验的 .sysml 文件"}
         return dft
-    base = os.path.abspath(MODELS_DIR) + os.sep
+    # ★ 2026-11-30：原判据 `base = abspath(MODELS_DIR) + os.sep; ap.startswith(base)`
+    #   只解决了前缀锚定，仍不解析软链（sysml_models/link.sysml -> /etc/passwd 会放行）。
+    #   统一走 path_guard（realpath + commonpath）。
+    from core.domain.path_guard import confine
     out = []
     for p in items:
         s = str(p).strip()
         if not s:
             continue
-        ap = os.path.abspath(s if os.path.isabs(s) else os.path.join(MODELS_DIR, s))
-        if not ap.startswith(base):
+        try:
+            ap = confine(s if os.path.isabs(s) else os.path.join(MODELS_DIR, s), MODELS_DIR)
+        except ValueError:
             return {"ok": False,
                     "result": f"路径越界：只允许校验 sysml_models/ 下的模型文件（收到 {s}）"}
         if not ap.endswith(".sysml"):

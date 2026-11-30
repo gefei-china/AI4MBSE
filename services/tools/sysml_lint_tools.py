@@ -198,9 +198,13 @@ def _lint(args: dict) -> dict:
 
     if files:
         paths = []
+        # ★ 2026-11-30：裸前缀守卫可被 ../sysml_models_evil 与软链绕过，统一走 path_guard。
+        from core.domain.path_guard import confine
         for f in files:
             p = os.path.normpath(os.path.join(MODELS_DIR, f))
-            if not os.path.abspath(p).startswith(os.path.abspath(MODELS_DIR)):
+            try:
+                p = confine(p, MODELS_DIR)
+            except ValueError:
                 return {"ok": False, "result": f"路径越界：{f}"}
             if not os.path.isfile(p):
                 return {"ok": False, "result": f"文件不存在：{f}"}
