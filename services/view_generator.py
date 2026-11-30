@@ -260,19 +260,30 @@ def _project_id_of(conn) -> str:
 
 
 def _load_graph(conn, branch: str | None, project_id: str):
-    """读取当前分支（或 release）下的实体与关系。"""
+    """读取当前分支（或 release）下的实体与关系。
+
+    ★ 2026-11-30（services 定向扫描 bug）：`project_id` 此前只被解析、从未参与查询 ⇒
+    同分支下**所有项目**的实体/关系混进同一张视图（跨项目串数据）。
+    现在：配置了默认项目就只取「本项目 + 未归属项目（空串，历史/手工写入）」的行，
+    其它项目的数据不再混入；未配置项目（空串）时保持全量，行为与旧版一致。
+    """
     if branch:
         branches = [branch]
     else:
         branches = _release_branches(conn) or ["dev"]
     ph = ",".join("?" * len(branches))
+    _pcond, _pargs = "", []
+    if project_id:
+        _pcond = " AND (project_id=? OR COALESCE(project_id,'')='')"
+        _pargs = [project_id]
 
     entities = []
     seen_ids = set()
     rows = conn.execute(
         f"SELECT id,name,entity_type,properties,branch FROM entities "
-        f"WHERE status != 'deprecated' AND branch IN ({ph}) ORDER BY entity_type, name",
-        branches,
+        f"WHERE status != 'deprecated' AND branch IN ({ph})" + _pcond +
+        " ORDER BY entity_type, name",
+        list(branches) + _pargs,
     ).fetchall()
     for r in rows:
         eid = r["id"]
@@ -291,8 +302,8 @@ def _load_graph(conn, branch: str | None, project_id: str):
     seen_rels = set()
     rrows = conn.execute(
         f"SELECT id,source_id,target_id,relation_type,properties,branch FROM relations "
-        f"WHERE status != 'deprecated' AND branch IN ({ph})",
-        branches,
+        f"WHERE status != 'deprecated' AND branch IN ({ph})" + _pcond,
+        list(branches) + _pargs,
     ).fetchall()
     for r in rrows:
         key = (r["source_id"], r["target_id"], r["relation_type"])
@@ -433,10 +444,14 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
         })
 
     # 视图类型选择：显式指定 > 意图映射 > 全量 10 种
+    # ★ 2026-11-30（services 定向扫描 bug）：INTENT_VIEWS 里 knowledge_qa / chat 明确映射成
+    #   **空列表**（语义 = 不生成视图），而 `if not types` 把空列表当成"未指定"⇒ 落到
+    #   `list(VIEW_TYPES)` 生成全部 10 张图 —— 恰好与意图映射的意图相反。
+    #   判据要区分「None=未指定」与「[]=明确不生成」。
     types = view_types
-    if not types:
+    if types is None:
         types = INTENT_VIEWS.get(intent) if intent else None
-    if not types:
+    if types is None:
         types = list(VIEW_TYPES)
 
     views = {}

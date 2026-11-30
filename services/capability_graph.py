@@ -108,6 +108,21 @@ def _plugin_of(conn, table, row_id):
         return None
 
 
+def _count_tools(raw) -> int:
+    """严格数 MCP 服务器的工具个数：非 JSON / None / 非数组 一律按 0。
+
+    审计链上的函数**不能因为一条脏数据整段抛错**（judge_binding 被 agent_bindings 批量调用，
+    一个异常就让整页治理视图空白）。
+    """
+    if raw is None:
+        return 0
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:            # noqa: BLE001
+        return 0
+    return len(v) if isinstance(v, list) else 0
+
+
 def _tool_readiness(config_raw):
     """工具配置就绪度。与注入侧同一个判据（`agent/tool_readiness.readiness`）。"""
     try:
@@ -205,7 +220,7 @@ def judge_binding(conn, kind, name, agent_status="active", bind_enabled=1,
 
     if kind == "mcp":
         row = _one(conn, "SELECT id,name,status,enabled,latency_ms,last_error,last_check,"
-                         "length(COALESCE(tool_meta,'')) tmlen FROM mcp_servers WHERE name=?", (name,))
+                         "tools FROM mcp_servers WHERE name=?", (name,))
         if not row:
             out.update(state="dangling", effective=False, reason="MCP 服务器行已不存在",
                        hint="解绑该行")
@@ -224,10 +239,13 @@ def judge_binding(conn, kind, name, agent_status="active", bind_enabled=1,
                        hint="先「测试连通」；离线时该服务器的工具对全部 Agent 都不可见")
             return out
         out["reason"] = "在线（%sms）" % (row["latency_ms"] if row["latency_ms"] is not None else "?")
+        # ★ 2026-11-30（services 定向扫描 bug）：旧写法用 `length(tool_meta)` 当闸门，
+        #   却在闸门内解析**另一列** `tools`，且重新查库时 `_one(...)["tools"]` 遇到 None
+        #   直接 TypeError、`json.loads` 遇历史非 JSON 内容直接抛 —— judge_binding →
+        #   agent_bindings → audit 整条审计链被一条脏数据打断。
+        #   现在：同一列读、同一列数，解析与取值都兜底。
         out["hint"] = ("该服务器的 %d 个工具**不会全量注入**：每轮按语义挑子集（pick_for_injection），"
-                       "所以「绑定生效」不等于「71 个工具都在上下文里」" % (row["tmlen"] and len(
-                           json.loads(_one(conn, "SELECT tools FROM mcp_servers WHERE id=?",
-                                           (row["id"],))["tools"] or "[]")) or 0))
+                       "所以「绑定生效」不等于「工具都在上下文里」" % _count_tools(row["tools"]))
         pst = (out["plugin"] or {}).get("status")
         if pst in ("draft", "disabled", "removed"):
             out.update(state="plugin_off",
@@ -245,7 +263,12 @@ def judge_binding(conn, kind, name, agent_status="active", bind_enabled=1,
     out["target"] = {"table": "tools", "id": row["id"], "status": row["status"],
                      "source": row["source"], "kind": row["kind"]}
     out["plugin"] = _plugin_of(conn, "tools", row["id"])
-    is_builtin = (row["source"] or "") == "builtin" or row["name"] in _builtin_names()
+    # ★ 2026-11-30（services 定向扫描 bug）：内置性只能按 **BUILTIN_DESC 的键**判。
+    #   旧写法 OR 了 `source=='builtin'`，而它与注入侧并不等价（entity_create 有 builtin 行
+    #   却不在 BUILTIN_DESC；validate 行停用仍被注入）。OR 之后，一条"builtin 来源但不在
+    #   BUILTIN_DESC"的停用行会被判成"仍被注入"，报 bypass/生效 —— 与 `_builtin_names`
+    #   自己的 docstring 直接矛盾。
+    is_builtin = row["name"] in _builtin_names()
 
     if str(row["status"] or "") != "active":
         if is_builtin:

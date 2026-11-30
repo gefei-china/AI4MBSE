@@ -217,7 +217,12 @@ def _get_one(conn, kind: str, target: str):
         d["binds"] = [dict(x) for x in conn.execute(
             "SELECT tool_type, tool_name, enabled FROM agent_tools WHERE agent_id=? "
             "ORDER BY tool_type, tool_name", (d["id"],)).fetchall()]
-        d.pop("system_prompt", None) if len(str(d.get("system_prompt") or "")) < 0 else None
+        # ★ 2026-11-30（services 定向扫描 security）：system_prompt 不得回给模型。
+        #   旧写法 `d.pop(...) if len(str(...)) < 0 else None` 的判据恒假 ⇒ 脱敏是死代码，
+        #   配合 `SELECT *` 把整段系统提示词（以及 agents 全部列）原样交给模型。
+        #   现在无条件 pop，只保留长度供模型判断"有没有配置"。
+        _sp = d.pop("system_prompt", None)
+        d["system_prompt_len"] = len(str(_sp or ""))
         return d
     if kind == "skill":
         r = conn.execute("SELECT id, name, version, status, category, description, "
@@ -226,11 +231,22 @@ def _get_one(conn, kind: str, target: str):
                          % ("id" if is_id else "name"),
                          (int(t) if is_id else t,)).fetchone()
         return _row2dict(r)
-    r = conn.execute("SELECT * FROM tools WHERE %s=?" % ("id" if is_id else "name"),
-                     (int(t) if is_id else t,)).fetchone()
+    # ★ 2026-11-30（services 定向扫描 security）：改用显式列清单，**不返回 config**。
+    #   config 里是 HTTP 工具的 url / headers / body（常含 API Key、Bearer Token），
+    #   `SELECT *` 会把这些凭据原样交给模型。与 skills 分支故意剥掉 package_path 同口径。
+    r = conn.execute(
+        "SELECT id, name, source, mcp_server_id, description, status, builtin, scope, "
+        "source_ref, pinned, install_count, origin, eval_set, last_reviewed, created_at, "
+        "input_schema, version, side_effect, risk_level, owner, allowed_roles, kind, "
+        "retry_policy, fallback_to, side_effect_source, rule_version, "
+        "CASE WHEN config IS NULL OR config IN ('','{}') THEN 0 ELSE 1 END AS has_config "
+        "FROM tools WHERE %s=?" % ("id" if is_id else "name"),
+        (int(t) if is_id else t,)).fetchone()
     if not r:
         return None
     d = _row2dict(r)
+    d["config_redacted"] = bool(d.get("has_config"))
+    d.pop("has_config", None)
     d["binds"] = [dict(x) for x in conn.execute(
         "SELECT a.name, a.display_name FROM agent_tools t JOIN agents a ON a.id=t.agent_id "
         "WHERE t.tool_name=? AND t.tool_type='tool'", (d["name"],)).fetchall()]
