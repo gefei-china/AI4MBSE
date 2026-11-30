@@ -156,6 +156,19 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+#: run 维度清单列（**必须**带 evidence 列）。
+#:
+#: ★ 2026-11-27：run_todos 也必须带 evidence —— 编排收口的验收统计走它，
+#:   缺列会让「仅自述」在编排路径上再次隐身。
+#: ★ 2026-11-30：本常量原先定义在 `list_todos` 函数体内，`run_todos` 直接引用它
+#:   ⇒ 每次调用都 NameError，被 `except Exception` 吞掉后退回无 evidence 的旧查询
+#:   （has_ev=False）⇒ 上面那句承诺从未生效。移到模块级，两个函数共用。
+_RUN_COLS_EV = ("SELECT id, seq, subject, status, verify, verify_result, "
+                "blocked_by, note, verify_tool, verify_args, COALESCE(evidence,'') "
+                "FROM agent_todos WHERE run_id=? AND status != 'deleted' "
+                "ORDER BY COALESCE(seq, id), id")
+
+
 def list_todos(conn, conversation_id: int, include_deleted: bool = False) -> list:
     """读会话待办清单（按 seq、id 排序）。
 
@@ -166,12 +179,6 @@ def list_todos(conn, conversation_id: int, include_deleted: bool = False) -> lis
     _cols_ev = ("SELECT id, seq, subject, status, verify, verify_result, blocked_by, note, "
                 "verify_tool, verify_args, COALESCE(evidence,'') "
                 "FROM agent_todos WHERE conversation_id=?")
-    # ★ 2026-11-27：run_todos 也必须带 evidence —— 编排收口的验收统计走它，
-    #   缺列会让「仅自述」在编排路径上再次隐身。
-    _run_cols_ev = ("SELECT id, seq, subject, status, verify, verify_result, "
-                    "blocked_by, note, verify_tool, verify_args, COALESCE(evidence,'') "
-                    "FROM agent_todos WHERE run_id=? AND status != 'deleted' "
-                    "ORDER BY COALESCE(seq, id), id")
     _cols_legacy = ("SELECT id, seq, subject, status, verify, verify_result, blocked_by, note, "
                     "verify_tool, verify_args "
                     "FROM agent_todos WHERE conversation_id=?")
@@ -224,7 +231,7 @@ def run_todos(conn, run_id: int) -> list:
         return []
     rows, has_ev = [], True
     try:
-        rows = conn.execute(_run_cols_ev, (int(run_id),)).fetchall()
+        rows = conn.execute(_RUN_COLS_EV, (int(run_id),)).fetchall()
     except Exception:
         try:
             rows = conn.execute(
@@ -242,14 +249,24 @@ def run_todos(conn, run_id: int) -> list:
                 _evd = json.loads(r[10]) or {}
             except Exception:
                 _evd = {}
-        out.append({
-            "id": r[0], "subject": r[1] or "", "status": r[2] or "",
-            "verify": r[3] or "",
-            # legacy 查询只取 6 列，r[6] 会越界 —— 无 evidence 列时也必须可用
-            "verify_result": (r[6] or "") if has_ev else "",
-            "verify_tool": r[4] or "", "verify_args": r[5] or "",
-            "evidence": _evd,
-        })
+        # ★ 2026-11-30：两套 SELECT 的列数不同（11 列 vs legacy 6 列），
+        #   下标必须分叉。原实现沿用 legacy 下标去读 11 列结果 ⇒ 字段整体错位：
+        #   subject=seq、status=subject、verify_tool=verify…… 而 verify_result
+        #   读的是 blocked_by（通常为空，看起来像"没写"而不是"读错了"）。
+        if has_ev:
+            out.append({
+                "id": r[0], "subject": r[2] or "", "status": r[3] or "",
+                "verify": r[4] or "", "verify_result": r[5] or "",
+                "verify_tool": r[8] or "", "verify_args": r[9] or "",
+                "evidence": _evd,
+            })
+        else:
+            out.append({
+                "id": r[0], "subject": r[1] or "", "status": r[2] or "",
+                "verify": r[3] or "", "verify_result": "",
+                "verify_tool": r[4] or "", "verify_args": r[5] or "",
+                "evidence": {},
+            })
     return out
 
 

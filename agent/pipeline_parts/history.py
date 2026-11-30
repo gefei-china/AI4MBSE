@@ -609,6 +609,11 @@ class HistoryMixin:
         return out
 
     def _read_attachment_section(self, section: str = "", doc_index: int = 1) -> dict:
+        # 2026-11-30 OCR 审查（maintainability）：`doc_index` 是工具协议里的
+        # **保留位**，当前实现不使用 —— `_index_attachment_sections` 会把
+        # `self._att_sections` 覆盖成"最后一份附件"的章节表，多附件尚未支持。
+        # 保留形参是为了不改动 tool schema 与既有调用方；语义明确写在这里，
+        # 免得后来者以为传了它就能读第二份附件。
         """`read_attachment_section` 工具的实现：取本轮附件某章节正文。
 
         ★ 2026-11-13（#55，米爸实测截图）：上一版只补了「章节提纲」层，模型知道了
@@ -1011,7 +1016,6 @@ class HistoryMixin:
         boundary = int(_cfg.get("context", "topic_boundary_keep", 2))
         pull_topk = int(_cfg.get("context", "topic_retrieve_topk", 6))
         pull_th = float(_cfg.get("context", "topic_retrieve_threshold", 0.18))
-        budget = int(_cfg.get("context", "budget_history_chars", 3000))
         # P1-8（2026-10-01）历史（输入/输出）相关性召回收口 —— 三个新旋钮
         pull_per_role = int(_cfg.get("context", "topic_retrieve_per_role_cap", 5))
         raw_min_share = int(_cfg.get("context", "history_raw_min_share_tokens", 96))
@@ -1478,7 +1482,8 @@ class HistoryMixin:
         「输入、输出都应被评估」的要求。配额后：先各取 ≤cap，**名额未满再按分数补齐**
         （单角色场景不因配额减产）。返回项带 `role`，调用方据此拼可追溯块头。
         """
-        from core import config as _cfg
+        # 2026-11-30 OCR 审查（maintainability）：原同时导入 `_cfg` 与 `_cfg_s`，
+        # 前者本函数内从未使用（只用 `_cfg_s`）⇒ 去掉，避免误读为"有两套配置口径"。
         from core import config as _cfg_s
         cands = [(m, (m.get("content") or "")[:400]) for m in msgs if (m.get("content") or "")[:400]]
         if not query or not cands:
@@ -1857,7 +1862,6 @@ class HistoryMixin:
                 #   这里对 messages[1:] 里 role=system 的块逐条走同一套档位动作。
                 #   ⚠️ 只动 role=system：user/assistant 历史**永不裁**（保住对话连续性与
                 #   tool_call 配对），这与既有"旧三层窗口把历史拼进 system 区"不冲突。
-                _extra_before = 0
                 for _mi in range(1, len(messages)):
                     _m = messages[_mi]
                     if _m.get("role") != "system":
@@ -1865,7 +1869,6 @@ class HistoryMixin:
                     _c = _m.get("content") or ""
                     if not _cp.is_main_path_hist_block(_c):
                         continue        # 产物摘要等非历史块另由档 2 规则处理
-                    _extra_before += _cp.count_block_tokens(_c)
                     _c2 = _cp.apply_tier(_c, "", step,
                                          budget_fn=self._apply_context_budget,
                                          truncate_fn=self._truncate_tokens)

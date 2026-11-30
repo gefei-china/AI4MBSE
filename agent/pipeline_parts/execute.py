@@ -952,7 +952,11 @@ class ExecuteMixin:
                     # 与 stream.py **同源**（同一模块 agent/loop_protocol.py）：
                     # 这两条路径是同一套 ReAct 语义的两种实现，协议层缺陷漏一条就是线上 400。
                     # ⚠️ 不能删掉上限（失控护栏），必须为未执行尾部补 tool_result。
-                    _exec_calls, _skip_calls = _lproto.split_calls(tool_calls)
+                    # ★ 2026-11-30：把上限**显式**传给两处（split 与 skip 回执），
+                    #   让"本轮最多执行几个工具"只有一个来源；否则回执里写死的常量
+                    #   与真实执行条数会各说一套（OCR maintainability #23）。
+                    _skip_limit = _lproto.MAX_TOOLS_PER_ROUND
+                    _exec_calls, _skip_calls = _lproto.split_calls(tool_calls, limit=_skip_limit)
                     # ── 2026-11-27（方案 2）：与 stream.py 同源的只读工具并发预取 ──
                     # 两条 ReAct 路径必须同步（loop_guard 立过的规矩），否则同一能力
                     # 在 SSE/非流式下行为漂移。判据与回填口径与 stream.py 逐字一致。
@@ -1163,7 +1167,7 @@ class ExecuteMixin:
                     if _clarify_req:
                         break
                     if _skip_calls:
-                        tool_results.extend(_lproto.skipped_results(_skip_calls))
+                        tool_results.extend(_lproto.skipped_results(_skip_calls, limit=_skip_limit))
                     if not tool_results:
                         break
                     # ★★ 判定本轮成败，**只有失败轮才扣失败预算**（2026-10-09）。

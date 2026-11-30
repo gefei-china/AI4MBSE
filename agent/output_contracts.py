@@ -22,7 +22,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 #: 产物 kind 合法取值（与 `artifacts.kind` 的实际写入点对齐）
 ARTIFACT_KINDS = ("sysml", "code", "document", "report", "matrix", "other")

@@ -40,7 +40,10 @@
 
 from __future__ import annotations
 
+import logging
 import re
+
+logger = logging.getLogger("mbse.agent.intent_brief")
 
 # 剥掉「@某人」「#标签」「/技能」这类控制前缀 —— 它们是给系统的指令，不是用户想表达的内容
 # 2026-11-29 OCR 审查（high）：原字符类含 `/`，且负向后顾 `(?<![\w])`
@@ -134,8 +137,10 @@ def _strip_meta_shell(text: str) -> str:
     try:
         from agent.pipeline_parts.common import extract_original_request
         t = str(extract_original_request(t) or "").strip()
-    except Exception:
-        pass
+    except Exception as _e:                             # noqa: BLE001
+        # 剥壳降级：返回原文（不清空），但留痕 —— 否则"元对话壳没剥掉"这种
+        # 直接影响 goal 显示的问题会完全不可诊断。
+        logger.debug("元对话壳剥离失败（按原文处理）: %s", _e)
     if not t or _looks_meta_shell(t):
         return ""
     return t
@@ -162,14 +167,6 @@ def _clip(text: str, limit: int = GOAL_MAX) -> str:
     if cut >= int(limit * 0.6):
         return text[:cut].rstrip("，,、；;：") + "…"
     return text[: limit - 1] + "…"
-
-
-def summarize_input(user_input: str, limit: int = GOAL_MAX) -> str:
-    """忠实复述用户原话的关键句（不做同义改写，因此不会引入幻觉）。"""
-    t = _clean(user_input)
-    if not t:
-        return ""
-    return _clip(_first_sentence(t), limit)
 
 
 def route_text(route: str) -> str:

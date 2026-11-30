@@ -19,7 +19,10 @@
 ⚠️ 注意：**这里不加载 AgentPipeline**（会牵出整条 LLM 依赖链），其 `_ORCH_AGENTS`
 已由 registry 的同值常量代表（两个文件里都明确写了"保持一致"）。
 """
+import logging
 from typing import Set
+
+logger = logging.getLogger("mbse.agent.code_level_names")
 
 
 def code_level_agent_names() -> Set[str]:
@@ -30,8 +33,10 @@ def code_level_agent_names() -> Set[str]:
     try:
         from agent.registry import _FALLBACK_ORCH_AGENTS
         names |= {x.strip() for x in (_FALLBACK_ORCH_AGENTS or "").split(",") if x.strip()}
-    except Exception:      # noqa: BLE001
-        pass
+    except Exception as _e:      # noqa: BLE001
+        # 设计上"任何一处读取失败就跳过"，但跳过必须可见：这道函数的结果直接决定
+        # 哪些 Agent 名字被当成"代码里硬引用"从而不被当成孤儿清理。
+        logger.debug("内置编排回退池读取失败（跳过该来源）: %s", _e)
 
     # ③ 内置 Agent 定义字典
     try:
@@ -40,7 +45,7 @@ def code_level_agent_names() -> Set[str]:
             d = getattr(_reg, attr, None)
             if isinstance(d, dict):
                 names |= {k for k in d if isinstance(k, str)}
-    except Exception:      # noqa: BLE001
-        pass
+    except Exception as _e:      # noqa: BLE001
+        logger.debug("内置 Agent 定义字典读取失败（跳过该来源）: %s", _e)
 
     return names

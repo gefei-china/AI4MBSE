@@ -28,7 +28,9 @@
 没有则退回通用形态 `{"action": "READ"|"STATUS", "taskId": ...}` —— 不写死任何平台。
 """
 import json
-import time
+import logging
+
+logger = logging.getLogger("mbse.agent.async_jobs")
 
 TABLE = "async_external_jobs"
 
@@ -192,8 +194,10 @@ def update_status(conn, task_id: str, status: str, *,
             sets.append("poll_count=poll_count+1")
         args.append(task_id)
         conn.execute("UPDATE %s SET %s WHERE task_id=?" % (TABLE, ", ".join(sets)), args)
-    except Exception:
-        pass
+    except Exception as _e:                             # noqa: BLE001
+        # 这里是任务状态**唯一**的推进点：写失败不抛（不能让调用方崩），但一旦静默，
+        # 表现就是"任务永远停在旧状态、续跑无限重复"，且没有任何日志可查。
+        logger.warning("任务状态写入失败（状态未推进）task_id=%s: %s", task_id, _e)
 
 
 # ── 读取参数：优先用结果自描述，其次退回通用形态 ──────────────────────────
@@ -226,19 +230,6 @@ def _read_args(job, offset: int) -> dict:
         return a
     return {"action": "READ", "taskId": job["task_id"],
             "offset": offset, "maxBytes": 32768}
-
-
-def _mcp_server_of(conn, tool_name: str) -> str:
-    try:
-        rows = conn.execute(
-            "SELECT name, tool_meta FROM mcp_servers WHERE status='online' OR enabled=1").fetchall()
-        for r in rows:
-            tm = (r["tool_meta"] if not isinstance(r, tuple) else r[1]) or ""
-            if tool_name and ('"%s"' % tool_name) in tm:
-                return r["name"] if not isinstance(r, tuple) else r[0]
-    except Exception:
-        pass
-    return ""
 
 
 def link_archived(conn, conversation_id: int, docs) -> int:

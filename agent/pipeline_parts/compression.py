@@ -21,6 +21,10 @@
 · 调用方（history._apply_total_budget）保留既有开关与故障保护，本模块纯函数无副作用。
 """
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 #: 档 1..4 对应的检索/历史 scale（档 1/2 与旧两档数值一致 ⇒ 旧触发面行为零漂移）
 TIER_SCALES = (0.6, 0.35, 0.2, 0.1)
 
@@ -162,14 +166,14 @@ def collapse_summary_block(system_prompt: str) -> str:
         system_prompt, n2 = pat2.subn(
             lambda m: m.group(0).split("\n")[0] + "\n" + _SUMMARY_PLACEHOLDER + "\n",
             system_prompt)
-        return system_prompt if n2 else _collapse_legacy_tail(system_prompt)
-    except Exception:
+        # ★ 2026-11-30 OCR 审查（maintainability）：原 `return system_prompt if n2
+        #   else _collapse_legacy_tail(system_prompt)`，而 `_collapse_legacy_tail`
+        #   就是 `return system_prompt` ⇒ 三元两边等价，是恒等包裹（读代码的人会以为
+        #   还有个"legacy 收尾"分支要维护）。已去掉包裹与该空函数。
         return system_prompt
-
-
-def _collapse_legacy_tail(system_prompt: str) -> str:
-    """`【话题：…】` 与 `【更早对话摘要】` 都不存在时的收尾（保持原样，幂等）。"""
-    return system_prompt
+    except Exception as _e:                             # noqa: BLE001
+        logger.debug("摘要块整块压缩失败（保持原样，交给后续档位）: %s", _e)
+        return system_prompt
 
 
 def cut_history_main_path_blocks(system_prompt: str, truncate_fn,
@@ -266,8 +270,11 @@ def apply_tier(system_prompt: str, context_text: str, tier: int,
     try:
         system_prompt = budget_fn(system_prompt, context_text or "", 0,
                                   scale=TIER_SCALES[tier - 1])
-    except Exception:
-        pass  # scale 重裁失败不阻断，后续档继续尝试别的块
+    except Exception as _e:                             # noqa: BLE001
+        # scale 重裁失败不阻断（后续档继续尝试别的块），但**必须留痕**：
+        # 本模块历史上就吃过一次"签名不匹配（缺 history 形参）被静默吞掉"的亏，
+        # 当时表现为"档位一路上升但 after 不降"，只能靠日志里 absence 反推。
+        logger.warning("档 %d 重裁失败（本档不生效，继续后续档）: %s", tier, _e)
     # 主路径历史块（话题摘要 / 相关片段 / 既有产物）——**档 1 起**
     system_prompt, _cut = cut_history_main_path_blocks(
         system_prompt, truncate_fn, keep_tokens=TIER_HIST_BLOCK_TOKENS[tier - 1])

@@ -771,7 +771,6 @@ class CardMixin:
             return out
         except Exception:
             return {}
-        return None
 
     def _llm_impact_advice(self, change_source: dict, affected: list,
                            edges: list, provider_id=None) -> dict | None:

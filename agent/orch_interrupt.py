@@ -43,10 +43,6 @@ __all__ = ["request_interrupt", "stop_requested", "latest_instruction",
 STOP_PHASES = ("interrupted", "cancelled")
 
 
-def _ttl_note(run_id: int) -> str:
-    return "批次 #%s" % run_id
-
-
 def request_interrupt(conn, run_id: int, *, instruction: str = "", reason: str = "",
                       requested_by: str = "", kind: str = "interrupt") -> dict:
     """登记一次中断，并把该批次的未终态任务**协作式**置停。

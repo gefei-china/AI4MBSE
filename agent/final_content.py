@@ -365,7 +365,13 @@ def collapse_restated_sections(text: str):
                 if a[:k] == b[:k]:
                     same_lead = True
                     break
-            sim = _similar(_norm(secs[i]["text"]), _norm(secs[best]["text"]))
+            # ★ 2026-11-30 OCR 审查（maintainability）：本文件 2026-11-19 已把相似度
+            #   **统一到 3-gram Jaccard**（见 `_ngram_sim` 的注释），这里是唯一漏改的
+            #   调用点，仍在用 SequenceMatcher ⇒ 同一语义两套度量。改为同源。
+            #   方向是保守的：同一对文本上 Jaccard 通常低于 SequenceMatcher，
+            #   阈值 0.55 不变 ⇒ 只会**少删**（宁可漏判"重述"，不误杀独立结论段），
+            #   与本函数"判据刻意保守"的既有立场一致。
+            sim = _ngram_sim(_norm(secs[i]["text"]), _norm(secs[best]["text"]))
             if same_lead or sim >= _SEC_RESTATE_SIM:
                 drop.add(i)
         if not drop:

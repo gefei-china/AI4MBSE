@@ -48,6 +48,10 @@
 **不会裁本卡**；因此体量要自觉控制，加规则前先想清楚值不值这个固定成本。
 """
 
+import logging
+
+logger = logging.getLogger("mbse.agent.v2_constraints")
+
 L0_CARD = """
 【SysML v2 语法硬约束 —— 违反即无法通过官方校验器，必须逐条遵守】
 （以下每条均由 checker.jar 实测得出；格式为「左错 → 右对」）
@@ -141,7 +145,11 @@ def build_l0_card() -> str:
         if not config.as_bool("sysml", "l0_card_enabled", True):
             return ""
         extra = config.get("sysml", "l0_card_extra", "") or ""
-    except Exception:
+    except Exception as _e:                             # noqa: BLE001
+        # 配置读取失败 → 用内置默认（不因配置异常丢约束），但必须留痕：
+        # 这里同时覆盖 `as_bool` 与 `get` 两处，一旦配置表结构/权限出问题，
+        # 表现是"用户配的补充约束静默不生效"，无日志则无从排查。
+        logger.warning("L0 约束卡配置读取失败（按内置默认）: %s", _e)
         extra = ""
     extra = str(extra).strip()
     if not extra:

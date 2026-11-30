@@ -66,7 +66,9 @@ class AgentPipeline(SessionMixin, AutoPilotMixin, SkillMixin, OrchestrMixin, Mem
         user=None（内部调用/CLI）退化为仅内置能力。
         """
         try:
-            from database import get_db
+            # 2026-11-30 OCR 审查（maintainability）：此处原有 `from database import get_db`，
+            # 与本文件顶部 `from database import get_db, db_conn` 重复且**遮蔽**同名符号
+            # （同文件两处不同来源的实现细节迟早漂移）。顶部导入已足够。
             conn = get_db()
             try:
                 self.registry.load_from_db(conn, user)

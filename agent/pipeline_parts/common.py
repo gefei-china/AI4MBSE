@@ -884,7 +884,7 @@ def reset_request_state(pipe) -> None:
     # ── 编排 / 会话治理的瞬态标记 ──
     pipe._orch_error = None
     pipe._last_clarify_skip = ""
-    pipe._slot_merge_stats = {}
+
     pipe._last_compaction = None
     pipe._hook_warn = ""
     # ★ 2026-11-13（#55）：本轮上传附件的**全文与章节索引**，供

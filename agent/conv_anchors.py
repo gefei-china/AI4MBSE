@@ -34,7 +34,10 @@
 - 表不存在时静默降级（不影响主流程）。
 """
 import json
+import logging
 import re
+
+logger = logging.getLogger("mbse.agent.conv_anchors")
 
 TABLE = "conversation_anchors"
 
@@ -198,14 +201,15 @@ def extract_anchors(result_text: str, arguments: dict | None = None) -> list:
 
 
 def set_anchor(conn, conversation_id: int, slot: str, value: str, label: str = "",
-               source_key: str = "") -> None:
+               source_key: str = "") -> bool:
     """写入/覆盖一个槽位（同会话同槽位只留最新一条）。
 
     `source_key`：这个 id 来自哪个键（`dataId` / `elementId` / `parentId` / `ownerId`）。
     渲染时据此写对键名 —— parentId/ownerId 是**容器/宿主**，不能标成 dataId。
     """
     if not conversation_id or not slot or not value:
-        return
+        # 参数不全 ⇒ 明确"没写"，不要与"写了"混成一个 None
+        return False
     try:
         ensure_table(conn)
         conn.execute(
@@ -215,8 +219,15 @@ def set_anchor(conn, conversation_id: int, slot: str, value: str, label: str = "
             "value=excluded.value, label=excluded.label, source_key=excluded.source_key, "
             "updated_at=CURRENT_TIMESTAMP" % TABLE,
             (conversation_id, slot, value, (label or "")[:120], (source_key or "")[:40]))
-    except Exception:
-        pass
+        return True
+    except Exception as _e:                             # noqa: BLE001
+        # ★ 2026-11-30 OCR 审查（maintainability）：原 `except: pass` 让本函数恒不抛，
+        #   于是 `record_from_tool` 只要"没抛异常就 n += 1" ⇒ INSERT 因表锁/约束/语法
+        #   失败时仍报告"写了 N 条"，调用方据此认为锚点已落库（真机上表现为
+        #   "明明识别到了元素，下一轮却没有上下文"）。改为返回布尔并留痕。
+        logger.warning("锚点落库失败（本次写入未生效）slot=%s value=%s: %s",
+                       slot, str(value)[:40], _e)
+        return False
 
 
 def record_from_tool(conn, conversation_id: int, result_text: str,
@@ -225,11 +236,11 @@ def record_from_tool(conn, conversation_id: int, result_text: str,
     n = 0
     for a in extract_anchors(result_text, arguments):
         try:
-            set_anchor(conn, conversation_id, a["slot"], a["value"], a["label"],
-                       source_key=a.get("key") or "")
-            n += 1
-        except Exception:
-            pass
+            if set_anchor(conn, conversation_id, a["slot"], a["value"], a["label"],
+                          source_key=a.get("key") or ""):
+                n += 1
+        except Exception as _e:                         # noqa: BLE001
+            logger.debug("锚点写入异常（已跳过该条）slot=%s: %s", a.get("slot"), _e)
     return n
 
 

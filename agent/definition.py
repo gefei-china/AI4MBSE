@@ -1,15 +1,33 @@
-"""Agent 定义（P0-4 可配置化）：名称/描述/工具绑定/技能/HIL 级别/知识库依赖。"""
-import os
-import re
-import json
-import time
-import uuid
-from database import get_db, db_conn
-from services.knowledge_engine import VectorEngine, QueryRouter  # P1: 双引擎底座
-from llm import llm_client
-from core.config import STATIC_DIR
-from services.tools.file_tools import exec_file_tool, FILE_TOOL_NAMES as _FILE_TOOL_NAMES  # 基础通用文件操作工具
-from services.tools.report_tools import exec_report_tool, REPORT_TOOL_NAMES as _REPORT_TOOL_NAMES  # 基础通用报告导出工具
+"""Agent 定义（P0-4 可配置化）：名称/描述/工具绑定/技能/HIL 级别/知识库依赖。
+
+★ 2026-11-30 OCR 审查（maintainability）：本模块**只定义 AgentDefinition**，此前却
+  从 database / services / llm / core 拖进来 10 个模块级导入，全部未使用。它们不是无害
+  噪音：任何一个都可能形成**循环导入**或让"只想要一个值对象"的调用方被迫拉起整个
+  知识引擎（实测 `tools/verify` 里有 2 处导入本模块只是为了构造对象）。已按实际使用清空。
+"""
+import logging
+
+logger = logging.getLogger("mbse.agent.definition")
+
+#: HIL 三级（与下方类 docstring 对齐）。L0 直出 / L1 Review / L2 逐条确认。
+HIL_LEVELS = ("L0", "L1", "L2")
+
+
+def normalize_hil_level(v, agent_name: str = "") -> str:
+    """把 `agents.hil_level` 归一成 HIL_LEVELS 之一。
+
+    ★ 2026-11-30 OCR 审查（bug）：原样存值，而下游
+      `agent/pipeline_parts/tools.py: if _agent_lvl in ("L1", "L2")` 是**大小写敏感**比较。
+      agents 表里写成 "l2" / "l2 " / "2" 都会**静默跳过人工确认闸**（写库不再逐条确认），
+      配置层因此存在一个真实逃逸口。未知取值降级 L0 —— 与改动前"没匹配上"的
+      实际效果等价（零行为漂移），但会留痕，便于发现配置写错。
+    """
+    s = str(v or "").strip().upper().replace(" ", "")
+    if s in HIL_LEVELS:
+        return s
+    if s:
+        logger.warning("未知 hil_level=%r（agent=%s），按 L0 处理", v, agent_name)
+    return "L0"
 
 
 class AgentDefinition:
@@ -27,7 +45,7 @@ class AgentDefinition:
         self.name = name
         self.description = description
         self.tools = tools or []
-        self.hil_level = hil_level
+        self.hil_level = normalize_hil_level(hil_level, name)
         self.kb_required = kb_required
         self.skill = skill
         self.model_hint = model_hint

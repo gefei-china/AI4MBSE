@@ -492,40 +492,14 @@ class OrchestrMixin:
         saved_flow_id = None
         plan_meta = [{"key": t.get("key"), "title": t.get("title"), "agent": t.get("agent"),
                       "status": t.get("status")} for t in tasks]
-        try:
-            from database import get_db as _gd
-            _conn = _gd()
-            try:
-                # P0-7：按**本轮批次号**读回计划。此前写的是 run_id（流式=会话 id / 非流式=0），
-                # 这里却按 conversation_id 读 → 非流式路径恒读空，"沉淀可复用工作流"静默失效。
-                _run_id = int(orch.get("run_id") or conversation_id or 0)
-                _plan_rows = _conn.execute(
-                    "SELECT task_key, title, agent_id, config, deps, status FROM agent_tasks "
-                    "WHERE run_id=? ORDER BY seq", (_run_id,)).fetchall()
-                _done = [dict(r) for r in _plan_rows if r["status"] == "done"]
-                if _done:
-                    _goal = user_input
-                    _plan_dict = []
-                    for r in _plan_rows:
-                        try:
-                            _cfg = json.loads(r["config"] or "{}")
-                        except Exception as _e:      # noqa: BLE001
-                            # 2026-11-29 OCR 审查（medium）：单行 config 坏掉 ⇒ 该子任务
-                            # 的 context / expected_output 双双丢失，卡片上看不出原因。
-                            logger.debug("子任务 config 解析失败（context/expected_output 丢失）: %s", _e)
-                            _cfg = {}
-                        _plan_dict.append({"key": r["task_key"], "title": r["title"],
-                                           "agent": r["agent_id"],
-                                           "deps": json.loads(r["deps"] or "[]"),
-                                           "context": _cfg.get("context", ""),
-                                           "expected_output": _cfg.get("expected_output", "")})
-            finally:
-                _conn.close()
-        except Exception as _e:                          # noqa: BLE001
-            # 2026-11-29 OCR 审查（medium）：原来 `except: pass`。这里失败 =
-            # 非流式编排卡片**没有子任务明细**（plan 行读不出来），用户只看到
-            # 一段汇总文字却说不出哪一步干了什么；而后续状态聚合仍在跑。留痕。
-            logger.warning("编排子任务明细读取失败（卡片缺子任务列表）: %s", _e)
+        # ★ 2026-11-30 OCR 审查（maintainability）：这里原本是一段「按 run_id 读回计划」的
+        #   try 块（`_plan_rows` / `_done` / `_goal` / `_plan_dict`），注释写着 P0-7
+        #   「沉淀可复用工作流」。实测这四个变量**没有任何消费点**：卡片用的 plan 是上面由
+        #   `orch["data"].tasks` 得到的 `plan_meta`，`saved_flow_id` 也没用到它。
+        #   而代价是真实的：每个非流式编排轮都要为此多开一次连接 + 一次全表扫描。
+        #   ⇒ 整段删除。将来若要落地「沉淀可复用工作流」，应在**写出侧**构造并直接使用，
+        #   而不是先写库再读回来填充一个没人读的变量。
+
         # P0-3（2026-09-19）：非流式编排路径补齐 orchestrated_status —— 与流式路径口径对齐。
         # 此前该字段只有流式路径（stream.py::_stream_orchestrated）写，非流式路径卡片缺键，
         # 同一功能两条路径行为不一致（前端徽章无从渲染）。状态由子任务执行状态聚合，

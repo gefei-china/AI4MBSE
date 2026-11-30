@@ -116,7 +116,8 @@ _i_s = _line_of(_s_lines, "skipped_results(_skip_calls)")
 _i_guard = _line_of(_s_lines, "if results:")
 ck(0 <= _i_s < _i_guard,
    "D6 ★stream 补结果在 `if results:` 之前（全跳过时也不悬空）")
-_i_e = _line_of(_e_lines, "skipped_results(_skip_calls)")
+# execute 侧显式传了 limit=_skip_limit，锚点只匹配调用前缀（不看参数）
+_i_e = _line_of(_e_lines, "skipped_results(_skip_calls")
 _i_eg = _line_of(_e_lines, "if not tool_results:")
 ck(0 <= _i_e < _i_eg,
    "D7 ★execute 补结果在 `if not tool_results:` 之前")
@@ -350,7 +351,12 @@ if _have_db:
                         _run_n += 1
                     else:
                         _done.append(_ev)
-                        if _ev.get("skipped"):
+                        # ★ 2026-11-30：只数「并发超限的尾部补位」。夹具 6 笔
+                        #   graph_retrieve 被 loop_guard 判等价 ⇒ 已执行的 3 笔也会带
+                        #   skipped=true / skip_reason=dup_short_circuit；把它们算进来
+                        #   会得到 6 而非 3（判据把两种 skip 混成了一个量）。
+                        if (_ev.get("skipped")
+                                and _ev.get("skip_reason") == "round_tool_limit"):
                             _skip_n += 1
         except Exception as _e:
             print("    (execute_stream 异常：%s: %s)" % (type(_e).__name__, str(_e)[:90]))

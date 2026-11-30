@@ -25,13 +25,20 @@ from __future__ import annotations
 
 import json
 
+import logging
+
 from agent import tool_side_effect as _tse
+
+logger = logging.getLogger("mbse.agent.mcp_tool_sync")
 
 
 def _cols(conn, table: str) -> set:
     try:
         return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table).fetchall()}
-    except Exception:
+    except Exception as _e:                             # noqa: BLE001
+        # 返回空集 = 认为"表里一列都没有" ⇒ 下游 missing_columns 分支会把整轮同步
+        # 静默关掉。必须留痕，否则表现为"界面清单突然变空且无任何日志"。
+        logger.warning("读取 %s 列名失败（按无列处理，同步可能被跳过）: %s", table, _e)
         return set()
 
 
@@ -161,13 +168,17 @@ def list_mcp_tools(conn, server_id: int) -> list:
                                "risk_level": r["risk"], "status": r["st"],
                                "side_effect_source": r["src"], "rule_version": r["rv"],
                                "description": r["description"] or ""}
-    except Exception:
-        pass
+    except Exception as _e:                             # noqa: BLE001
+        # 读已同步行失败 ⇒ 界面清单会退化成"只用 tool_meta 派生"，与库里状态脱节。
+        logger.warning("读取已同步工具行失败（清单退化为派生值）server=%s: %s",
+                       server_id, _e)
     try:
         raw = conn.execute("SELECT tool_meta FROM mcp_servers WHERE id=?",
                            (server_id,)).fetchone()
         meta = json.loads((raw[0] if raw else "") or "[]")
-    except Exception:
+    except Exception as _e:                             # noqa: BLE001
+        logger.warning("读取 mcp_servers.tool_meta 失败（清单为空）server=%s: %s",
+                       server_id, _e)
         meta = []
     out = []
     for m in meta:

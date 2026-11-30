@@ -68,12 +68,14 @@ def get_pipeline():
     p = AgentPipeline()
     dt_ms = (_t.perf_counter() - t0) * 1000
     if dt_ms > _PIPELINE_CTOR_WARN_MS:
-        try:
-            import logging as _lg
-            _lg.getLogger("mbse.agent").warning(
-                "Pipeline 构造耗时 %.1f ms（阈值 %.0f ms）—— 若持续偏高，"
-                "说明构造路径变重了（每次请求都会付这个成本）",
-                dt_ms, _PIPELINE_CTOR_WARN_MS)
-        except Exception:
-            pass
+        # ★ 2026-11-30 OCR 审查（maintainability）：这段「构造变慢」的诊断原先被
+        #   一个 except: pass 包着（当时是为了防 `import logging` 失败）。而它存在的
+        #   唯一目的就是**留下可见记录** ⇒ 一旦真的出错，告警静默消失，等于诊断失效。
+        #   logging 本身是标准库且已在进程内被大量使用，不存在导入风险；
+        #   handler 侧异常也由 logging 的 raiseExceptions 机制处理，不需要外层兜底。
+        import logging as _lg
+        _lg.getLogger("mbse.agent").warning(
+            "Pipeline 构造耗时 %.1f ms（阈值 %.0f ms）—— 若持续偏高，"
+            "说明构造路径变重了（每次请求都会付这个成本）",
+            dt_ms, _PIPELINE_CTOR_WARN_MS)
     return p

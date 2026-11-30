@@ -54,10 +54,6 @@ def _norm_name(s) -> str:
     return str(s or "").strip().replace("（", "(").replace("）", ")").lower()
 
 
-def _has_cjk_run(x: str) -> bool:
-    return bool(re.search(r"[\u4e00-\u9fa5]{2,}", x))
-
-
 def extract_package_names(user_input: str) -> list:
     """从用户原话里取「可能是在指一个包」的名字候选（去重、保序）。
 

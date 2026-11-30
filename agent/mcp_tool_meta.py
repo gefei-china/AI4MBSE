@@ -62,6 +62,9 @@ json.dumps([t.get("name") for t in tools], ensure_ascii=False)
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger("mbse.agent.mcp_tool_meta")
 
 
 def load_tool_meta(server_row) -> dict:
@@ -717,8 +720,10 @@ def pick_for_injection(meta: dict, user_input: str, min_keep: int = 8, top_n: in
                 continue
             _kept.append(nm)
         chosen = _kept
-    except Exception:
-        pass
+    except Exception as _e:                             # noqa: BLE001
+        # 回退失败 ⇒ 保持未裁剪（多给工具，不会少给），但必须留痕：
+        # 这里一出错就是"重型协议工具全部留在上下文里"，直接体现为每轮多烧数千 token。
+        logger.warning("重 schema 回退裁剪失败（本轮不裁剪，按全量给工具）: %s", _e)
 
     return chosen, {
         "total": total,

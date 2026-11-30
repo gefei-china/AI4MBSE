@@ -201,8 +201,11 @@ class PromptMixin:
                         if _pe:
                             rows.append({"id": 0, "name": _pe["name"],
                                          "scenario": _pe["scenario"], "content": _pe["content"]})
-                except Exception:
-                    pass
+                except Exception as _e:                 # noqa: BLE001
+                    # Fail-open 保留（插件侧异常不该让正常提示词消失），但这道 except
+                    # 把 `consumable_filter` 自身也算在内 —— 它一炸就是"插件提示词全部
+                    # 不出现"，属于用户可见的能力缺失，必须留痕。
+                    logger.warning("插件提示词并入失败（本轮不注入插件提示词）: %s", _e)
             finally:
                 conn.close()
         except Exception:

@@ -509,6 +509,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_scan_agent_batch9_fixes.py
 
+      # ocr scan（agent 批 第十批）—— run 维度 evidence 曾被 NameError + except 静默吞掉；
+      # 修好后 11 列 SQL 与 legacy 6 列的下标必须分叉，否则字段整体错位且不报错。
+      - name: Guard run 维度待办 evidence（14 项 + 2 变异）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_todo_run_evidence.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

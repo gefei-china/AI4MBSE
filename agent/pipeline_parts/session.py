@@ -284,7 +284,6 @@ class SessionMixin:
                                   if k not in ("entities", "constraints")}
             except Exception:
                 pass
-        self._slot_merge_stats = {}
         out = {k: v for k, v in prev_slots.items()}
         for k, v in new_slots.items():
             if k in ("entities", "constraints") and isinstance(v, list):
@@ -292,7 +291,6 @@ class SessionMixin:
                     merged, _st = merge_slot_items(out.get(k), v, max_items=_caps.get(k, 0),
                                                    normalize=_norm, substring=_sub)
                     out[k] = merged
-                    self._slot_merge_stats[k] = _st
                 else:
                     seen = list(out.get(k) or [])   # 旧行为（A/B 回滚用）
                     for item in v:

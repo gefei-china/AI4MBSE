@@ -543,7 +543,6 @@ class MemoryMixin:
         """
         try:
             from database import get_db
-            from core import config as _cfg0
             conn = get_db()
             try:
                 # 动态开关/预算（settings 表，管理界面可调；缺省 开启 / 600 字符）
@@ -827,8 +826,11 @@ class MemoryMixin:
                         print("[skill-feedback] 技能「%s」统计写入失败（已跳过，不影响其余）: %s: %s"
                               % (name, type(_one).__name__, str(_one)[:120]), flush=True)
                         continue
-        except Exception:
-            pass
+        except Exception as _e:                         # noqa: BLE001
+            # 最外层兜底：连接获取/建连后的任何非逐行异常都会让本轮**全部**技能统计
+            # （uses/success/fail/feedback_notes）整体丢失。不抛（不能因统计失败打断
+            # 对话），但必须留痕，否则"技能使用率长期为 0"将无从溯源。
+            logger.warning("技能使用统计写入失败（本轮统计整体丢弃）: %s", _e)
 
     def _build_report_material(self, report_type: str, retrieval: dict) -> str:
         """SP-R：类型化报告素材——变更影响（BFS 影响图）/ 预评审（校验清单）结构化数据块。

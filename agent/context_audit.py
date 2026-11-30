@@ -55,7 +55,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+
+logger = logging.getLogger("mbse.agent.context_audit")
 
 # 进程内聚合缓冲：一次装配可能产出 22 行，直接逐行 INSERT 太碎 ⇒ 先聚合再落库。
 # 2026-11-29 OCR 审查（medium）：原无上限——flush 长期不被调用（或写库一直失败）
@@ -123,8 +126,10 @@ def _audit_block_vocab(blocks: dict) -> list:
                                 "KNOWN_EVENT_TYPES: %r（读路径 validate_event 会拒绝它）"
                                 % name),
                      block=name)
-            except Exception:
-                pass
+            except Exception as _e:                     # noqa: BLE001
+                # 观测上报失败不能阻断主流程，但必须留痕：`note` 是"block_name 未登记"
+                # 的**唯一**信号源，静默吞掉等于该规则永不生效且无人知晓。
+                logger.debug("block_name 未登记上报失败（%r）: %s", name, _e)
         return fresh
     except Exception:
         return []

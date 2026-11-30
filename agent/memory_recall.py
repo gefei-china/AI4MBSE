@@ -212,17 +212,6 @@ def _cfg_int(key: str, default: int) -> int:
         return default
 
 
-def _cfg_bool(key: str, default: bool) -> bool:
-    try:
-        from core import config as _cfg
-        v = _cfg.get("rag", key, default)
-        if isinstance(v, bool):
-            return v
-        return str(v).strip().lower() in ("1", "true", "yes", "on")
-    except Exception:
-        return default
-
-
 def _clean(text: str, limit: int) -> str:
     """压缩空白 + 按长度截断（不截半句话优先）。记忆正文常含 Markdown/换行，压平便于入 prompt。"""
     s = " ".join(str(text or "").split())

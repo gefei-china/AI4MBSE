@@ -67,8 +67,13 @@ def split_calls(tool_calls, limit: int = MAX_TOOLS_PER_ROUND):
     return lst[:n], lst[n:]
 
 
-def skipped_results(tool_calls) -> list:
+def skipped_results(tool_calls, limit: int | None = None) -> list:
     """为**每个未执行**的 tool_call 生成一条"未执行"结果（协议配对用）。
+
+    # ★ 2026-11-30 OCR 审查（maintainability）：回执文案原先**写死**
+    #   `MAX_TOOLS_PER_ROUND`，但真正决定执行条数的是 `split_calls(.., limit)` 的入参。
+    #   一旦有调用方自定义 limit（如受限多步求解传更小的值），回执就会对模型
+    #   报告错误的上限，模型据此误判"还能再并发更多"。改为跟随入参。
 
     ⚠️ 三处不能省：
     1. `tool_call_id` **逐字回显** `tc["id"]`——协议靠它配对，重新生成会配不上；
@@ -86,7 +91,7 @@ def skipped_results(tool_calls) -> list:
             "name": name,
             "content": json.dumps({
                 "ok": False,
-                "result": (f"本轮工具并发数已达上限（{MAX_TOOLS_PER_ROUND} 个），"
+                "result": (f"本轮工具并发数已达上限（{limit or MAX_TOOLS_PER_ROUND} 个），"
                            f"「{name}」未被执行。"
                            f"**请勿重试同一个调用**——请基于已获得的信息回答，"
                            f"或下一轮改用其他工具。"),
@@ -155,6 +160,9 @@ def prefetch_readonly(exec_fn, entries, max_workers=READONLY_CONCURRENCY) -> dic
     out = {}
     entries = list(entries or [])
     if len(entries) < 2:
+        # 单笔（或空）**刻意不预取**：开一个线程池只为跑一笔，比同步执行更慢
+        # （池的创建/销毁成本 > 一次工具调用的调度收益）。返回空 dict 表示
+        # "没有预取结果"，调用方按原路径同步执行 —— 不是失败，也不是漏跑。
         return out
     from concurrent.futures import ThreadPoolExecutor, as_completed
     n = max(1, min(int(max_workers or READONLY_CONCURRENCY), len(entries)))

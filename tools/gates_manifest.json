@@ -3370,6 +3370,12 @@
    "tier": "pr",
    "timeout": 240,
    "reason": "ocr scan（agent 批）第九批「台账清零」的修复门禁（2026-11-30）：台账 docs/agent_medlow_triage_2026-11-29.md 最后 5 条待办（#66/#89/#99/#130/#135）闭环。这批表面像『需要产品决策/误拦率数据』，读实现后都是明确代码缺陷：A agent_todo 的 user_only 被声明成 kind 也映射到 ask_user，但 _OBSTACLE_PATTERNS 里没有任何一组能产出它 ⇒ ask_user_allowed 恒 False，『唯一合法停下』的分支永远进不去，遇到只有人能给的输入时只会盲重试 ⇒ 补带施动者的特征组并放在 capability 之后（能自愈就不麻烦人）、transient 之前（重试变不出人才能给的信息），同时守住『缺少依赖包』这类可自解决文本不被误判。B import_target_guard.judge 的 docstring 三处与实现不符（allow 早已从双向子串收紧为归一后完全相等、无候选走 unknown 而非 block），而它不在生产链路（生产走 write_target_resolver.check）⇒ 按实现改写文档。C loop_guard 的 pass 拦截是**一刀切**：本轮 pass 过一次后，换了产物（新视图/新包）也拦，而 validation_pass_blocked_payload 的文案承诺『换了产物才允许新一轮校验』——代码里没有任何路径兑现它 ⇒ 八视图流水线第 2~8 个视图永远验不了，模型看得见报错却被通知已通过（比不拦更糟）⇒ 记 pass 时的产物签名，按签名判拦截、按产物分桶计数，execute/stream 两条 ReAct 路径同步。D execute 收尾轮给了修复工具却丢掉返回的 tool_calls ⇒ 模型以为修了、代码一个字没改（与 2026-10-09『收尾轮不给工具』是同一缺陷的另一个入口）⇒ 抽 _run_repair_tool_rounds 补执行闭环：最多 2 轮、逐条按 OpenAI 协议配对回 role=tool、参数截断不执行、执行异常转 ok=false、重取失败保留旧正文。E orchestration._orchestrable_intents 每轮开库查 agents 表且排在噪声短路之前（连 hi 都开库）⇒ 进程内 TTL 缓存（失败不写缓存）+ 噪声短路前移。F 台账自身一致性：19 行处置状态与汇总数字必须等于逐条清单真实计数（防手写死数与清单脱节）。含 5 组变异自证（去掉 user_only 组 / 关掉 unknown 分支 / 退回一刀切 / 不真调 exec_one / TTL=0 关缓存），把修复还原成旧写法对应断言必翻红。"
+  },
+  {
+    "script": "verify_todo_run_evidence.py",
+    "tier": "pr",
+    "timeout": 120,
+    "reason": "ocr scan（agent 批）第十批『51 条纯可维护性逐条读实现 + 范围外 OCR 首扫』的收口门禁之一：A2『全仓零未定义名字』抓出 agent/todo_store.py 的 `_run_cols_ev` 定义在 list_todos() 函数体内、run_todos() 却直接引用 ⇒ 每次调用都 NameError，被 except Exception 吞掉后退回不带 evidence 的 6 列 legacy 查询（has_ev=False）⇒ 2026-11-27 注释承诺的『run_todos 必须带 evidence，否则仅自述在编排路径上再次隐身』从未生效。把 SQL 提为模块级 `_RUN_COLS_EV` 后又发现第二层缺陷：run_todos 的列下标仍是 legacy 6 列版（subject=r[1] 实际是 seq、verify_tool=r[4] 实际是 verify、verify_result=r[6] 实际是 blocked_by），11 列结果下字段整体错位且表面正常 ⇒ 必须按 has_ev 分叉下标。同轮修 compression.py 新增 except 留痕却没定义 logger（NameError 会盖掉原异常，由 A2 抓出）。门禁 14 项：源码形态 + 真内存库跨函数边界读回 + 非回归 + 2 组变异（旧名字 NameError 形态、SQL 把 evidence 取空），变异均自证『变异体真的改到了被测本体』。实测 14/14。"
   }
  ]
 }
