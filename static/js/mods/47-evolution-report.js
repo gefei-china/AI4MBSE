@@ -61,13 +61,18 @@
       <span class="badge">${esc(it.source_label)}</span>
       <span style="font-size:14.5px;font-weight:500;flex:1;">${esc(it.title)}</span>${extra || ''}</div>`;
     // ★真闭环：引擎给了 action 才渲染按钮
-    if (it.action) {
-      const alts = (it.action.alt || []).map(a =>
-        `<button class="btn sm" data-ev-act="${escA(a.payload.decision)}" data-ev-path="${escA(it.action.path)}">${esc(a.label)}</button>`).join('');
+    // ★ 2026-11-30：payload/path 是引擎产出的嵌套字段，缺一层就在这里 TypeError，
+    //   而它发生在模板里 ⇒ box.innerHTML = h 永远到不了 ⇒ 整页空白。
+    //   形状不对就降级成「只能看」说明条（与下面同一条分支）。
+    const _act = it.action;
+    const _okAct = !!(_act && _act.payload && _act.path);
+    if (_okAct) {
+      const alts = (_act.alt || []).filter(a => a && a.payload)
+        .map(a => `<button class="btn sm" data-ev-act="${escA(a.payload.decision)}" data-ev-path="${escA(_act.path)}">${esc(a.label)}</button>`).join('');
       return `<div style="padding:8px 0;border-bottom:1px solid var(--line);">
         ${head('')}
         <div style="display:flex;align-items:center;gap:8px;">
-          <button class="btn sm pri" data-ev-act="${escA(it.action.payload.decision)}" data-ev-path="${escA(it.action.path)}">${esc(it.action.label)}</button>
+          <button class="btn sm pri" data-ev-act="${escA(_act.payload.decision)}" data-ev-path="${escA(_act.path)}">${esc(_act.label)}</button>
           ${alts}
         </div>
         ${it.detail ? `<div style="font-size:12.5px;color:var(--mut);padding:0 0 8px;">${esc(it.detail)}</div>` : ''}
@@ -234,7 +239,9 @@
         try {
           // ★ 2026-11-06：旧写法传裸对象，fetch 会发 [object Object]，后端收不到 decision
           const r = await api(path, { method: 'POST', body: JSON.stringify({ decision }) });
-          if (r && r.ok === false) throw new Error(r.error || '操作失败');
+          // ★ 2026-11-30：api() 失败是 resolve {error}（无 ok 字段），只看 ok===false
+          //   会把 403/422 当成功 —— 用户被明确告知「已记录裁决」，实际服务端拒绝了。
+          if (!r || r.ok === false || r.error) throw new Error((r && (r.error || r.message)) || '操作失败');
           toast('已记录裁决，刷新查看最新状态');
           loadEvolutionReport();
         } catch (e) {

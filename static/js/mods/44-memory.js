@@ -268,7 +268,7 @@ async function memBatchEdit(ids) {
   _memOriginal = cur || {};
   const v = k => (cur && cur[k] != null ? String(cur[k]) : '');
   const sel = (id, pairs, curVal) => {
-    let opts = '<option value="">（不改）</option>';
+    let opts = '<option value="__keep__">（不改）</option>';
     const all = pairs.slice();
     if (curVal && !all.some(p => p[0] === curVal)) all.push([curVal, curVal]);
     opts += all.map(([val, label]) => '<option value="' + escA(val) + '"'
@@ -289,22 +289,22 @@ async function memBatchEdit(ids) {
     + '（编号 ' + picked.slice(0, 12).join(', ') + (picked.length > 12 ? '…' : '') + '）</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;">'
     + '<label style="font-size:12.5px;">类型<br><select id="mem-be-type" style="width:100%;border:1px solid var(--line);border-radius:5px;padding:4px;">'
-    + '<option value="">（不改）</option>' + typePairs.map(([val, label]) => '<option value="' + escA(val) + '"'
+    + '<option value="__keep__">（不改）</option>' + typePairs.map(([val, label]) => '<option value="' + escA(val) + '"'
       + (v('mem_type') === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>'
     + '<label style="font-size:12.5px;">层级<br><select id="mem-be-tier" style="width:100%;border:1px solid var(--line);border-radius:5px;padding:4px;">'
-    + '<option value="">（不改）</option>' + tierPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
+    + '<option value="__keep__">（不改）</option>' + tierPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
       + (v('tier') === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>'
     + _memField('Agent', 'mem-be-agent', v('agent_id'))
     + _memField('主题', 'mem-be-topic', v('mem_topic'))
     + '<label style="font-size:12.5px;">作用域<br><select id="mem-be-scope" style="width:100%;border:1px solid var(--line);border-radius:5px;padding:4px;">'
-    + '<option value="">（不改）</option>' + scopePairs.map(([val, label]) => '<option value="' + escA(val) + '"'
+    + '<option value="__keep__">（不改）</option>' + scopePairs.map(([val, label]) => '<option value="' + escA(val) + '"'
       + (curScope === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>'
     + _memField('作用域 ID', 'mem-be-scopeid', v('scope_id'))
     + '<label style="font-size:12.5px;">校验状态<br><select id="mem-be-verify" style="width:100%;border:1px solid var(--line);border-radius:5px;padding:4px;">'
-    + '<option value="">（不改）</option>' + verifyPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
+    + '<option value="__keep__">（不改）</option>' + verifyPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
       + (v('verify_state') === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>'
     + '<label style="font-size:12.5px;">软删<br><select id="mem-be-forgotten" style="width:100%;border:1px solid var(--line);border-radius:5px;padding:4px;">'
-    + '<option value="">（不改）</option>' + fgPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
+    + '<option value="__keep__">（不改）</option>' + fgPairs.map(([val, label]) => '<option value="' + escA(val) + '"'
       + (cur && String(cur.forgotten) === val ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select></label>'
     + _memField('相关性', 'mem-be-relevance', v('relevance'), 'number')
     + _memField('激活度', 'mem-be-activation', v('activation'), 'number')
@@ -319,17 +319,35 @@ async function memBatchEditSave() {
   const updates = {};
   // 单条编辑：表单预填了当前值，只提交与当前值不同的字段（避免无改动也清空向量）；
   // 多条编辑：留空=不改，填了才提交。
-  const put = (k, val) => {
-    if (!_memBatchIds || _memBatchIds.length !== 1) { if (val !== '') updates[k] = val; return; }
-    const old = _memOriginal[k] == null ? '' : String(_memOriginal[k]);
-    if (val !== old) updates[k] = val;
+  // ★ 2026-11-30：下拉的「（不改）」改用显式哨兵 __keep__。'' 曾经同时表示
+  //   「不改」与「global 作用域」两件事：①批量模式永远无法把作用域设回 global；
+  //   ②单条模式下把已经改过的项重新选回「（不改）」，'' !== 'project' 判定为"有改动"，
+  //   于是把作用域静默清成 global。
+  const _single = !!(_memBatchIds && _memBatchIds.length === 1);
+  const _oldOf = k => (_memOriginal[k] == null ? '' : String(_memOriginal[k]));
+  // 下拉字段：__keep__ = 不改；其余值照常（scope 的 __global__ 映射回 ''）
+  const putSel = (k, val, mapVal) => {
+    if (val === '__keep__') return;
+    const nv = mapVal ? mapVal(val) : val;
+    if (!_single) { updates[k] = nv; return; }
+    if (String(nv) !== _oldOf(k)) updates[k] = nv;
   };
-  put('mem_type', v('mem-be-type')); put('tier', v('mem-be-tier'));
-  put('agent_id', v('mem-be-agent')); put('mem_topic', v('mem-be-topic'));
-  const sc = v('mem-be-scope'); put('scope_type', sc === '__global__' ? '' : sc);
-  put('scope_id', v('mem-be-scopeid')); put('verify_state', v('mem-be-verify'));
-  put('forgotten', v('mem-be-forgotten')); put('relevance', v('mem-be-relevance'));
-  put('activation', v('mem-be-activation')); put('content', v('mem-be-content'));
+  // 文本/数字字段：单条模式下清空 = 清空该字段（表单已预填当前值）；批量模式下留空 = 不改
+  const putTxt = (k, val) => {
+    if (!_single) { if (val !== '') updates[k] = val; return; }
+    if (val !== _oldOf(k)) updates[k] = val;
+  };
+  putSel('mem_type', v('mem-be-type'));
+  putSel('tier', v('mem-be-tier'));
+  putTxt('agent_id', v('mem-be-agent'));
+  putTxt('mem_topic', v('mem-be-topic'));
+  putSel('scope_type', v('mem-be-scope'), x => (x === '__global__' ? '' : x));
+  putTxt('scope_id', v('mem-be-scopeid'));
+  putSel('verify_state', v('mem-be-verify'));
+  putSel('forgotten', v('mem-be-forgotten'));
+  putTxt('relevance', v('mem-be-relevance'));
+  putTxt('activation', v('mem-be-activation'));
+  putTxt('content', v('mem-be-content'));
   if (!Object.keys(updates).length) { toast.error('没有修改任何字段'); return; }
   try {
     const r = await api('/api/memory/batch', {

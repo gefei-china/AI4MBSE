@@ -232,11 +232,16 @@
   async function _refreshJobCard() {
     const box = document.getElementById('evm-job-card');
     if (!box) { _stopPoll(); return; }
-    let items = [];
+    // ★ 2026-11-30：请求失败时必须**完全不动**——旧实现把 items=[] 交给 _jobCardHTML
+    //   覆盖卡片（用户看到「暂无评测作业记录」），并据空列表判定「无在途作业」而
+    //   _stopPoll() + 重挂整页：一次瞬时 5xx 就停掉轮询、清空卡片。
+    //   用 null 表示"这轮没拿到数据"，只有拿到数据才渲染与判定 active。
+    let items = null;
     try {
       const r = await api('/api/jobs?limit=8');
-      items = (r && r.items) || [];
+      if (r && !r.error) items = Array.isArray(r.items) ? r.items : [];
     } catch (e) { /* 网络抖动：保 last 渲染，下轮再试 */ }
+    if (items === null) return;                 // 本轮失败：卡片与轮询状态都保持不变
     box.innerHTML = _jobCardHTML(items);
     const active = items.some(j => _isRelevantJob(j)
       && (j.status === 'queued' || j.status === 'running'));

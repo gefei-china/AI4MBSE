@@ -56,19 +56,41 @@
     },
     markRouteEnd(name) {
       const t = performance.now();
-      if (window.__perf._routeStart) {
-        const ms = Math.round(t - window.__perf._routeStart);
+      // ★ 2026-11-30 两处修正：
+      //   1) 用 != null 判空 —— performance.now() 可以返回 0（首帧），旧的真值判断
+      //      会把它当成「未开始」，该次切换直接丢失；
+      //   2) from 记真实来源（上一次成功打点的 to），不再硬编码 '(prev)'。
+      //   调用点：02-shell.js go() 的入口与 setTimeout(0) 收尾（实测有数据，
+      //   本次只修上面两个字段缺陷，不额外包一层 go()，避免重复打点）。
+      const _start = window.__perf._routeStart;
+      if (_start != null) {
+        const to = name || window.__perf._routeName || '?';
         store.routeChanges.push({
-          from: '(prev)', to: name || window.__perf._routeName || '?',
-          ms, ts: new Date().toISOString().slice(11, 19),
+          from: window.__perf._lastRoute || '(initial)', to,
+          ms: Math.round(t - _start), ts: new Date().toISOString().slice(11, 19),
         });
+        window.__perf._lastRoute = to;
         window.__perf._routeStart = null;
       }
     },
-    markTableRender(table, rows) {
+    markTableStart(table) {
+      window.__perf._tableStart = { t: performance.now(), table: table || '?' };
+    },
+    markTableRender(table, rows, startMs) {
+      // ★ 2026-11-30：旧实现读一个从未被写入的 _tableStart，回落到 performance.now()
+      //   ⇒ 每条记录都是 0ms 假数据、avg.tableRender_ms 恒 0，大表渲染这项 baseline
+      //   实际完全失效。现在支持显式开始时间或 markTableStart 记录；两者都没有就记
+      //   null（不写 0，避免「漏打点」伪装成「很快」）。
+      let ms = null;
+      const _st = window.__perf._tableStart;
+      if (typeof startMs === 'number') {
+        ms = Math.round(performance.now() - startMs);
+      } else if (_st && _st.t != null) {
+        ms = Math.round(performance.now() - _st.t);
+        window.__perf._tableStart = null;   // 消费后清空，防止下一张表误用同一时间戳
+      }
       store.tableRenders.push({
-        table, rows,
-        ms: Math.round(performance.now() - (window.__perf._tableStart || performance.now())),
+        table, rows, ms,
         ts: new Date().toISOString().slice(11, 19),
       });
     },
@@ -79,9 +101,14 @@
           routeChange_ms: store.routeChanges.length
             ? Math.round(store.routeChanges.reduce((a, b) => a + b.ms, 0) / store.routeChanges.length)
             : 0,
-          tableRender_ms: store.tableRenders.length
-            ? Math.round(store.tableRenders.reduce((a, b) => a + b.ms, 0) / store.tableRenders.length)
-            : 0,
+          tableRender_ms: (() => {
+            // ms 为 null 的记录表示「没有开始时间打点」，不能当 0 参与平均
+            // （否则漏打点会被平均成「很快」，掩盖真实耗时）。
+            const _ok = store.tableRenders.filter(x => typeof x.ms === 'number');
+            return _ok.length
+              ? Math.round(_ok.reduce((a, b) => a + b.ms, 0) / _ok.length)
+              : 0;
+          })(),
           longTaskCount: store.longTasks.length,
           longestTask_ms: store.longTasks.reduce((a, b) => Math.max(a, b.duration), 0),
         },

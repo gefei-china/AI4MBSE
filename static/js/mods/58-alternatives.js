@@ -54,7 +54,10 @@ function altCardFromTools(cd) {
   //   不合并的话，历史回放永远看不到"已经选过了"。
   const sel = cd && cd.alternatives && cd.alternatives.selected;
   if (sel && o.alternatives) o.alternatives.selected = sel;
-  return altCardHtml(o);
+  // ★ 2026-11-30：altCardHtml 会直接解引用 c.recommended / r.cells / c.missing_dimensions，
+  //   畸形 payload（columns 含 null、rows[i].cells 含 null）会在这里抛错并冒到历史回放渲染器，
+  //   整条消息卡崩掉。渲染失败降级为 null（交回通用文本展示）。
+  try { return altCardHtml(o); } catch (e) { return null; }
 }
 
 function altTryCard(name, resultStr, args) {
@@ -63,7 +66,7 @@ function altTryCard(name, resultStr, args) {
     try {
       const o = JSON.parse(resultStr);
       return altCardHtml(o);
-    } catch (e) { /* 非 JSON ⇒ 交回通用文本展示 */ }
+    } catch (e) { /* 非 JSON 或畸形结构 ⇒ 交回通用文本展示 */ }
   }
   return null;
 }
@@ -202,12 +205,17 @@ async function altSubmitSelect(btn){
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversation_id: cid, selected_name: name, reason: reason })
     });
-    const d = await resp.json();
-    if(!d.ok) throw new Error(d.error || ('HTTP ' + resp.status));
+    const d = await resp.json().catch(() => null);
+    // ★ 2026-11-30：旧实现只判 d.ok，成功分支又直接读 d.selection.by ——
+    //   服务端只回 {ok:true} 时这里抛 TypeError，被自己的 catch 抓成「选型失败」，
+    //   明明写成功却报了失败（且 outerHTML 没有替换，界面停在未选态）。
+    if(!resp.ok) throw new Error((d && (d.error || d.message)) || ('HTTP ' + resp.status));
+    if(!d || !d.ok) throw new Error((d && d.error) || ('HTTP ' + resp.status));
+    const _by = (d.selection && d.selection.by) || '';
     const ctl = wrap.querySelector('.alt-select');
     if(ctl) ctl.outerHTML = '<div class="rc-chip g" style="margin-top:8px;">✅ 已选定：<b>'+_esc(name)+'</b>'
       + (reason ? ' · 理由：'+_esc(reason) : '')
-      + '<span style="font-weight:normal;font-size:12px;color:var(--mut);">（'+_esc(d.selection.by)+'）</span></div>';
+      + (_by ? '<span style="font-weight:normal;font-size:12px;color:var(--mut);">（'+_esc(_by)+'）</span>' : '')+'</div>';
   } catch(e) {
     btn.disabled = false; btn.textContent = '✔ 选定';
     alert('选型失败：' + (e.message || e));

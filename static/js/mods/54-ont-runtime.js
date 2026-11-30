@@ -26,13 +26,22 @@ function _ontCard(label, value, sub, tone) {
 
 async function loadOntRuntimeMetrics(body) {
   // 五个数据源互不阻塞：单个失败不影响其它卡片（降级可见，不静默）
-  const [chk, shacl, cq, cohorts, inferred] = await Promise.all([
+  let [chk, shacl, cq, cohorts, inferred] = await Promise.all([
     api('/api/knowledge/ontology/validate?deep=1&record=0&cq=0').catch(e => ({ __err: String(e) })),
     api('/api/governance/shacl-findings?limit=1').catch(e => ({ __err: String(e) })),
     api('/api/knowledge/ontology/cqs/logs?limit=100').catch(e => ({ __err: String(e) })),
     api('/api/knowledge/reasoning/cohorts').catch(e => ({ __err: String(e) })),
     api('/api/knowledge/reasoning/inferred?limit=1').catch(e => ({ __err: String(e) })),
   ]);
+  // ★ 2026-11-30：api() 在非 2xx 时 resolve {error} 而不是 reject —— 上面的 .catch 永不触发，
+  //   于是 __err 永远不存在：errs 恒 0（「0 项读取失败」），而失败响应会被当成业务数据
+  //   （实例扫描 0 / 校验发现 0），在治理页上就是谎报。这里统一补 __err 标记。
+  const _markErr = x => {
+    if(!x || x.__err) return x;
+    const _e = x.error || x.detail;
+    return _e ? Object.assign({}, x, {__err: String(_e)}) : x;
+  };
+  [chk, shacl, cq, cohorts, inferred] = [chk, shacl, cq, cohorts, inferred].map(_markErr);
 
   const scanned = chk && !chk.__err ? (chk.instances_scanned ?? 0) : 0;
   const checked = chk && chk.instances_checked ? '已开启' : '未开启';
