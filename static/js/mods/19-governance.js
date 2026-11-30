@@ -172,15 +172,29 @@ async function govSaveFix(){
   const id = idEl.value; if(!id){ toast('缺少实体 id'); return; }
   if(typeof branchWritable==='function' && !branchWritable()) return;
   const props = {};
+  const touched = [];
   document.querySelectorAll('#gov-shacl-r .govfx-val').forEach(el=>{
     const k = el.dataset.name; if(!k) return;
+    touched.push(k);
     let v = el.type==='checkbox' ? (el.checked?'true':'false') : el.value;
-    if(v !== '' && v != null) props[k] = v;
+    // 显式判空（不用 != null）：空串表示「清空该属性」，必须与「未渲染」区分开——
+    // 旧实现 v !== '' 直接跳过 ⇒ SHACL 报「必须为空/缺失」的违规永远修不掉。
+    if(v !== null && v !== undefined && String(v).trim() !== '') props[k] = v;
   });
   const e = await api('/api/knowledge/entities/' + encodeURIComponent(id));
   if(e.error){ toast('实例加载失败：'+(e.error||'')); return; }
+  // ★ 2026-11-30：PUT 是整表替换。旧实现只把「本体 schema 渲染出的字段」当 properties 发上去，
+  //   任何 schema 之外既有属性（导入附加属性、别名等）都会被静默抹掉——用户只想修一条 SHACL 违规，
+  //   却丢了数据。这里以库里现有 properties 为底，只覆盖用户实际编辑的键，清空的键才删除。
+  let curProps = {};
+  try{
+    curProps = (typeof e.properties === 'string' ? JSON.parse(e.properties||'{}') : (e.properties||{})) || {};
+  }catch(x){ curProps = {}; }
+  const merged = Object.assign({}, curProps);
+  Object.keys(props).forEach(k=>{ merged[k] = props[k]; });
+  touched.forEach(k=>{ if(!(k in props)) delete merged[k]; });
   const br = (typeof getCurrentBranch==='function') ? getCurrentBranch() : 'dev';
-  const r = await api('/api/knowledge/graph/nodes/' + encodeURIComponent(id), {method:'PUT', body:JSON.stringify({name:e.name||id, entity_type:e.entity_type||'', properties:props, branch:br})});
+  const r = await api('/api/knowledge/graph/nodes/' + encodeURIComponent(id), {method:'PUT', body:JSON.stringify({name:e.name||id, entity_type:e.entity_type||'', properties:merged, branch:br})});
   if(r.error){ toast('保存失败：'+(typeof r.error==='string'?r.error:JSON.stringify(r.error))); return; }
   toast('✅ 实体已更新，重新校验中…');
   govShaclCheck();
@@ -222,6 +236,15 @@ async function loadDuplicates(status, channel) {
       api(`/api/knowledge/entity-dups`),
       api('/api/knowledge/entity-merges?limit=500'),
     ]);
+    // ★ 2026-11-30：api() 在非 2xx 时 resolve {error}，旧实现直接当数据用 ⇒ 空数组 +
+    //   「✅ 重复消歧已清零」的假全清。治理页面上的假全清比报错更危险，必须先判错。
+    const _dupErr = dups && dups.error, _mrgErr = merges && merges.error;
+    if(_dupErr || _mrgErr){
+      el.innerHTML = `<div style="padding:12px;color:#C53030;font-size:13px;line-height:1.8;">
+        ⚠ 去重数据加载失败：${esc(String(_dupErr || _mrgErr))}
+        <div style="color:var(--mut);font-size:12.5px;margin-top:4px;">此处不显示「已清零」——请稍后重试。</div></div>`;
+      return;
+    }
     // Q2：统一口径（entity-dups 待审全量 pending；entity-merges 返回 {items,total}）
     const mergeList = Array.isArray(merges) ? merges : (merges.items||[]);
     const autoAll = mergeList.filter(m=>m.operator==='auto'&&m.status==='merged');
@@ -428,6 +451,10 @@ async function dupEvidence(keepId, dupId) {
       api('/api/knowledge/entities/' + encodeURIComponent(keepId)),
       api('/api/knowledge/entities/' + encodeURIComponent(dupId)),
     ]);
+    // 错误 payload 若被当成实体：parseP 返回 {}、relations 为空 ⇒ 预览显示「无属性差异、无关系」，
+    // 用户会据此点合并。必须先拦截（同为 2026-11-30 的「假全清」同类修复）。
+    const _evErr = (k && k.error) || (d && d.error);
+    if(_evErr){ toast('证据加载失败：' + _evErr); return; }
     const parseP = e => { try { return JSON.parse(e.properties||'{}'); } catch(x) { return {}; } };
     const kp = parseP(k), dp = parseP(d);
     const allKeys = [...new Set([...Object.keys(kp), ...Object.keys(dp)])];
@@ -572,6 +599,11 @@ async function loadEntityAliases(entityId) {
   try {
     const q = entityId ? `?entity_id=${encodeURIComponent(entityId)}` : '';
     const r = await api(`/api/knowledge/entity-aliases${q}`);
+    // {error} 不能被当成「没有别名」——治理页面上静默清空等于谎报状态。
+    if(r && r.error){
+      el.innerHTML = `<div style="padding:10px;color:#C53030;font-size:13px;">⚠ 别名加载失败：${esc(String(r.error))}</div>`;
+      return;
+    }
     _aliasData = r.aliases || [];
     if(!_aliasData.length) {
       el.innerHTML = `<div style="padding:10px;color:var(--mut);font-size:13.5px;">

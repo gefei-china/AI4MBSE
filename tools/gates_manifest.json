@@ -3454,6 +3454,12 @@
          "tier": "pr",
          "timeout": 180,
          "reason": "前端 bug high 第三波（rest 批 73 条 bug 中 8 条）：07-norm 单行勾选只调 _nrUpdateSel（只数 DOM 复选框）从不写回 st.sel，而批量动作只读 st.sel ⇒ 逐行勾选后报『请先勾选行』或对错行执行，且重渲染复选框不带 checked 视觉与状态背离 → 新增 _nrToggleRowSel 回写并用 st.sel 派生 checked；_nrFooterHtml 只在 st.applied 时走 _nrAppliedHtml，而失败时 applied 恒为 null、只有 applyError 有值 ⇒ 红色失败面板永不渲染 → 改为 applied || applyError。08-sysmlview 的 fmtLocalTime 用 /[TZ]|\\+/ 判时区，replace 出来的日期分隔符 T 恒命中 ⇒ Z 永不追加、UTC 串被当本地时间解析（东八区偏 8 小时）→ 改为结尾时区正则，跑四种时间串验证。09-impact 的 renderImpactGraph 把 return cy 写在 __cyIdleMount 的 mountFn 里，调用方永远拿不到实例 → 改用第三参数 doneFn；大屏打开/复位用固定 150ms 后 impactViewerEvents，此时 _cyInstances[gid] 常未注册 ⇒ 点节点无响应 → 事件绑定移入 mount 完成回调；先 DELETE 旧报告再 createNew，POST 失败会永久丢失会话里唯一的影响分析报告 → 改为先建新、成功后再删 staleId。10-chatinput 两处 forEach 先取 a.id / a.filename 再判空，响应含 null 条目即抛 TypeError 被外层 catch 吞掉 ⇒ 文件列表空/残缺 → 先判空；pickKBTags 只拼 #文本不挂附件（与 2026-10-20 attachKbDocToBar 修复矛盾）⇒ 多选引用后 attachments=[]、模型读不到文档 → 用 ensureKbTagsCache 解析 doc_id 并 attachKbDocToBar。判据 20 项，含 4 组变异自证（旧写法 st.sel 为空 / 旧正则恒不补 Z / 旧序 POST 失败归零 / 旧写法遇 null 抛错）。实测 20/20。"
+      },
+      {
+         "script": "verify_frontend_bug4.py",
+         "tier": "pr",
+         "timeout": 180,
+         "reason": "前端 bug high 第四波（rest 批 73 条 bug 中 10 条）：15-kb 同一作用域有两份 kbDrill（单参/三参），函数声明提升后单参版永不可达 → 删除并注明；tripleGotoGraph 判 window.graphState，而 graphState 是顶层 let 不挂 window（23-ontform 注释已写明）⇒ 视图状态从未切到「草稿+已发布」，随后 loadGraph 读旧状态 → 改 typeof 守卫。18-glossary 的状态治理只在流转按钮（conceptFlow）上生效：表单里直接把 cf-status 改成 approved/deprecated 再保存会绕过 ISO 704 全部约束（无定义也能批准、无替代概念也能弃用）→ cptSave 补同样拦截；缩写批量 POST 完全不看返回值，失败也弹「✅ 已保存」把人造的部分成功当全成功 → 捕获 ra.error 并明确提示「概念已保存、缩写写入失败」。19-governance 的 govSaveFix 把「本体 schema 渲染出的字段」当完整 properties 整表 PUT，schema 之外的既有属性（导入附加属性/别名）被静默抹掉，且 v!=='' 跳过空值导致「必须为空」类违规永远修不掉 → 以库里 properties 为底合并、只覆盖用户编辑键、清空的键才删除；loadDuplicates/dupEvidence/loadEntityAliases 全都不检查 api() 的 {error}，把失败当空数据 ⇒ 治理页显示「✅ 重复歧义已清零」的假全清 → 三处先判 error 并渲染失败态。20-docs 的抽取统计以文件名为键聚合，而 dup_name_policy=warn 允许同名文档共存 ⇒ 候选数被合并、点「待审」可能跳到另一份同名文档的批次 → 记录 batches 并在同名/多批次时标记 ambiguous、不给具体批次入口；viewDocTrace 无 try/catch（失败静默无面板）且 version/embed_version/entity_type 未转义 → 补捕获与 esc。22-ontgraph 把类型名裸插进属性选择器（含 \" 或 [ ] 即非法，querySelector 抛 DOMException 中断拖动）→ CSS.escape + body 判空；拖节点/平移只在画布 body 的 mouseup 清理，在侧栏或窗口外松手会让 ogDrag/oiPanOn 永久为真 → document mouseup + window blur 兜底。判据 20 项，含 5 组变异自证（函数提升覆盖 / 状态守卫四组合 / 整表替换丢属性 / 同名文档聚合指向错批次 / 选择器引号未转义非法）。实测 20/20。"
       }
    ]
 }

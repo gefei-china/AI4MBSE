@@ -201,7 +201,11 @@ function ogNodeDown(ev, name) {
   // Ctrl+拖线：从该节点拖出临时线到另一节点 → 新建关系类型（不动节点布局）
   if(ev.ctrlKey) { ogLinkStart(ev, name); return; }
   const body = document.getElementById('ont-graph-body');
-  const g = body.querySelector(`g[data-name="${name}"]`);
+  if(!body) return;
+  // 属性选择器里的名字必须转义：含 " / [ / ] / 换行 的类型名会让选择器非法，
+  // querySelector 抛 DOMException ⇒ 拖动起点与后续 mousemove 全部中断。
+  let g = null;
+  try{ g = body.querySelector(`g[data-name="${CSS.escape(name)}"]`); }catch(e){ g = null; }
   if(!g) return;
   const p = ogToUser(body, ev.clientX, ev.clientY);
   if(!p) return;
@@ -215,6 +219,19 @@ function ogNodeDragEnd() { ogDrag = null; }
 function oiBindInteractions(body) {
   if(body._oiBound) return;
   body._oiBound = true;
+  // ★ 2026-11-30：拖节点/平移的状态原先只由 body 上的 mouseup 清理。
+  //   若在画布外（侧栏、窗口外）松开鼠标，ogDrag / oiPanOn 会永久为真，
+  //   之后每次划过画布都在拖节点或平移视图。改为 document 级 mouseup + window.blur 兜底。
+  const _relOutside = () => {
+    let changed = false;
+    if(ogDrag) { ogNodeDragEnd(); changed = true; }
+    if(oiPanOn) { oiPanOn = false; changed = true; }
+    if(changed) body.style.cursor = 'grab';
+  };
+  body.addEventListener('mousedown', () => {
+    document.addEventListener('mouseup', _relOutside, {once:true});
+  });
+  window.addEventListener('blur', _relOutside);
   body.addEventListener('wheel', ev=>{
     if(ev.target.closest('.og-node')) return;
     ev.preventDefault();

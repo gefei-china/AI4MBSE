@@ -325,6 +325,16 @@ async function cptSave(cid){
   const body = _cptFormVals();
   if(_hlRequired('cf-label')){ toast('规范词为必填项'); return; }
   if(!body.pref_label){ toast('规范词必填'); return; }
+  // ★ 2026-11-30：状态治理不能只在「流转」按钮（conceptFlow）上生效。
+  //   用户在表单里直接把 cf-status 改成 approved / deprecated 再点保存，
+  //   旧实现只校验 pref_label ⇒ 绕过 ISO 704 的全部约束（无定义也能批准、
+  //   无替代概念也能弃用）。这里补同样的拦截。
+  if(body.concept_status === 'approved' && _hlRequired('cf-def')){
+    toast('批准拦截：定义为必填项（ISO 704）——请填写定义后再保存'); return;
+  }
+  if(body.concept_status === 'deprecated' && !body.replaced_by){
+    toast('弃用拦截：必须指定替代概念（replaced_by）后才能保存'); return;
+  }
   if((window._cptEditOrigin||{}).concept_status==='approved' && (window._cptEditOrigin||{}).concept_status===body.concept_status){
     cptPromptModal('变更理由', '变更理由 *', null, v=>{
       body.change_reason = v || '维护性修改';
@@ -338,13 +348,21 @@ async function _cptSaveDo(cid, body){
   const r = await api(`/api/glossary/concepts/${encodeURIComponent(cid)}`, {method:'PUT', body:JSON.stringify(body)});
   if(r.error){ toast('失败：'+r.error); return; }
   const abbr = (body.abbr||'').split(/[;；]/).map(s=>s.trim()).filter(Boolean);
+  let abbrErr = '';
   if(abbr.length){
-    await api(`/api/glossary/concepts/${encodeURIComponent(cid)}/terms/batch`,
+    const ra = await api(`/api/glossary/concepts/${encodeURIComponent(cid)}/terms/batch`,
       {method:'POST', body:JSON.stringify({terms:abbr.join(';'), term_kind:'abbr', lang:'en'})});
+    // 概念本体已保存成功，但缩写批量写入可能失败；旧实现完全不看返回值，
+    // 仍弹「✅ 已保存」⇒ 用户以为缩写也落库了（部分成功被伪装成全成功）。
+    if(ra && ra.error) abbrErr = ra.error;
   }
   window._cptFormDirty = false;
   conceptOptionsInvalidate();
-  toast('✅ 已保存');
+  if(abbrErr){
+    toast('⚠ 概念已保存，但缩写术语写入失败：' + abbrErr + '（请重试缩写项）');
+  } else {
+    toast('✅ 已保存');
+  }
   conceptsLoad();          // 树徽标/计数刷新（会重新拉取编辑表单）
 }
 

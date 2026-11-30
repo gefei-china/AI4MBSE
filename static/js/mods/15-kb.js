@@ -47,14 +47,9 @@ function kbScopeTag(scope) {
 function kbStatusSt(status) {
   return { ok: 'ok', warn: 'w', alert: 'r' }[status] || 'g';
 }
-/* 指标下钻：page='kb-b' 等走 go('kb', page)；page='branch' 由其重定向到 kb-d 合并请求 Tab */
-function kbDrill(page) {
-  if (!page) return;
-  try {
-    const p = String(page);
-    if (p.indexOf('kb-') === 0) go('kb', p); else go(p);
-  } catch (e) {}
-}
+/* 指标下钻：见文件末尾的 kbDrill(page, kind, value) —— 三参版是唯一实现。
+   这里原先还有一份单参 kbDrill，函数声明提升后会被后者覆盖、永不可达，
+   容易让人误以为「下钻不带筛选态」，已于 2026-11-30 删除。 */
 
 /* 双作用域 KPI 对照：权威基线(release) vs 工作分支(当前)
    —— 直接消解"61 vs 183"式困惑：两侧口径不同，故必须分列并各自标注 scope */
@@ -276,7 +271,10 @@ window.tripleAct = async function(triple_id, decision){
 function tripleGotoGraph(){
   const subj = (window._tripleReviewList||[]).map(t=>t.subject_name).filter(Boolean);
   try{ if(typeof go==='function') go('kb','kb-d'); }catch(e){}
-  if(window.graphState){ graphState.view = graphState.view||{}; graphState.view.status = 'active'; }
+  // ⚠️ graphState 由 23-ontform.js 以 `let` 声明 → 顶层 let 不挂 window，
+  //    旧写法 window.graphState 恒 undefined ⇒ 视图状态从未切到「草稿+已发布」，
+  //    随后 loadGraph() 读到的还是旧状态（2026-11-30 修复）。
+  if(typeof graphState !== 'undefined'){ graphState.view = graphState.view||{}; graphState.view.status = 'active'; }
   window._tripleGraphSubjects = subj;
   setTimeout(()=>{ try{ if(typeof loadGraph==='function') loadGraph(); }catch(e){} 
     if(subj.length){ try{ if(typeof toast==='function') toast('👁 图谱已按「草稿+已发布」展示；本次三元组主体 '+subj.length+' 个'); }catch(e){} } }, 600);

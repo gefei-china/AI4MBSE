@@ -624,10 +624,22 @@ async function loadDocs() {
       (bs||[]).forEach(b=>{
         const doc = (b.source_docs&&b.source_docs[0]) || '';
         if(!doc) return;
-        const e = docExtMap[doc] = docExtMap[doc] || {pending:0, confirmed:0, rejected:0, batch:''};
+        const e = docExtMap[doc] = docExtMap[doc] || {pending:0, confirmed:0, rejected:0, batch:'', batches:{}, ambiguous:false};
         e.pending += b.pending_n; e.confirmed += b.confirmed_n; e.rejected += b.rejected_n;
+        if(b.batch_id) e.batches[b.batch_id] = 1;
         if(b.pending_n > 0 && !e.batch) e.batch = b.batch_id;
         else if(!e.batch) e.batch = b.batch_id;
+      });
+      // ★ 2026-11-30：batch_stats 只带 source_docs（文件名），而 dup_name_policy=warn 允许同名文档共存。
+      //   以文件名为键聚合时，同名 doc 的候选数会被合并、批次归属也无法区分，
+      //   点「待审」可能跳到另一份同名文档的批次。此处显式标记 ambiguous，
+      //   渲染时不再提供「直达某一批」的确定性入口（改为不带批次过滤的治理中心）。
+      const _nameCount = {};
+      (docs||[]).forEach(d=>{ if(d && d.filename) _nameCount[d.filename] = (_nameCount[d.filename]||0) + 1; });
+      Object.keys(docExtMap).forEach(k=>{
+        const e = docExtMap[k];
+        e.ambiguous = (_nameCount[k]||0) > 1 || Object.keys(e.batches||{}).length > 1;
+        if(e.ambiguous) e.batch = '';
       });
     } catch(e) {}
     _docExtMap = docExtMap;
@@ -691,10 +703,15 @@ function renderDocs() {
       // 抽取列：展示既有候选统计（真实数据）；无候选时按开关状态提示「未抽取/—」
       let extCell;
       if(ex && (ex.pending+ex.confirmed+ex.rejected) > 0) {
+        const _amb = !!ex.ambiguous;
+        const _tip = _amb
+          ? '同名文档/多批次共用统计，无法定位单一批次；点击打开抽取治理中心（不带批次过滤）'
+          : '点击直达抽取治理中心（按批次过滤）';
+        const _on = _amb ? `onclick="gotoV2GBatch('')"` : `onclick="gotoV2GBatch('${escQ(ex.batch)}')"`;
         extCell = `<span style="font-size:12.5px;">
-            <span class="st w" style="cursor:pointer;font-size:12px;" onclick="gotoV2GBatch('${escQ(ex.batch)}')" title="点击直达抽取治理中心（按批次过滤）">待审 ${ex.pending}</span>
+            <span class="st w" style="cursor:pointer;font-size:12px;" ${_on} title="${_tip}">待审 ${ex.pending}</span>
             <span style="color:var(--grn);font-size:12px;">✓${ex.confirmed}</span>
-            <span style="color:var(--red);font-size:12px;">✗${ex.rejected}</span></span>`;
+            <span style="color:var(--red);font-size:12px;">✗${ex.rejected}</span>${_amb?'<span style="color:var(--mut);font-size:11.5px;" title="同名文档或跨批次共用同一统计行">·合并统计</span>':''}</span>`;
       } else {
         let _pd = {}; try { _pd = JSON.parse(d.pipeline_detail||'{}')||{}; } catch(e) {}
         extCell = _pd.extraction === 'disabled'
@@ -1072,22 +1089,30 @@ async function retryDoc(id) {
    保留本函数名，兼容既有调用点（列表「预览」按钮、追溯面板「查看完整文档」）。 */
 async function viewDocSource(id) { return openFilePreview({ doc_id: id }); }
 async function viewDocTrace(id) {
-  const d = await api(`/api/documents/${id}`);
+  let d;
+  try{
+    d = await api(`/api/documents/${id}`);
+    if(d && d.error) throw new Error(String(d.error));
+  }catch(e){
+    // 旧实现无 try/catch：接口失败就是未捕获 rejection，面板不弹、用户看不到任何提示。
+    toast('文档追溯加载失败：' + ((e && e.message) || '未知错误'));
+    return;
+  }
   const chunks = (d.chunks||[]).map(c=>`
     <div style="border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:6px;font-size:13.5px;">
-      <small style="color:var(--mut);">chunk#${c.chunk_index} ${c.section?'· '+esc(c.section):''} · ${c.embed_version}</small>
+      <small style="color:var(--mut);">chunk#${c.chunk_index} ${c.section?'· '+esc(c.section):''} · ${esc(String(c.embed_version==null?'':c.embed_version))}</small>
       <div style="margin-top:3px;">${esc(c.content)}</div>
     </div>`).join('') || '<div style="color:var(--mut);font-size:13.5px;">无分块</div>';
-  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${e.id}')" style="cursor:pointer;">${esc(e.name)}(${e.entity_type})</span>`).join(' ') || '-';
+  const ents = (d.linked_entities||[]).map(e=>`<span class="tag" onclick="viewEntity('${escQ(String(e.id))}')" style="cursor:pointer;">${esc(e.name)}(${esc(e.entity_type)})</span>`).join(' ') || '-';
   openPanel(`📚 文档追溯：${d.filename}`, `
     <div class="kv"><span>标题</span><b>${esc(d.title||'-')}</b></div>
-    <div class="kv"><span>作者 / 版本</span><b>${esc(d.author||'-')} / ${d.version}</b></div>
+    <div class="kv"><span>作者 / 版本</span><b>${esc(d.author||'-')} / ${esc(String(d.version==null?'':d.version))}</b></div>
     <div class="kv"><span>上传人 / 时间</span><b>${esc(d.uploaded_by||'-')} / ${esc((d.created_at||'').slice(0,16))}</b></div>
     <div class="kv"><span>状态</span><b><span class="st ${d.parse_status==='completed'?'ok':d.parse_status==='failed'?'r':'w'}">${d.parse_status==='completed'?'已完成':d.parse_status==='failed'?'失败':(d.parse_status==='queued'?'排队中':'解析中')}</span></b></div>
     ${d.parse_status==='failed'&&d.error_msg?`<div style="font-size:12.5px;color:var(--red);margin-top:4px;">✗ 失败原因：${esc(d.error_msg)}</div>`:''}
     <div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:8px;font-size:13.5px;color:var(--mut);">管道阶段明细：</div>
     ${stageTable(d.pipeline_detail)}
-    <div class="kv"><span>块数 / 向量</span><b>${d.chunk_count||0} / ${d.embed_version}</b></div>
+    <div class="kv"><span>块数 / 向量</span><b>${d.chunk_count||0} / ${esc(String(d.embed_version==null?'':d.embed_version))}</b></div>
     ${qualityRow(d)}
     <div style="margin-top:8px;"><button class="btn sm ghost" onclick="viewDocSource(${id})">📖 查看完整文档</button></div>
     <div style="margin-top:10px;border-top:1px dashed var(--line);padding-top:10px;font-size:13.5px;color:var(--mut);">关联实体（图谱追溯）：</div>
