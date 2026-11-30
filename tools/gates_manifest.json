@@ -3412,6 +3412,12 @@
    "tier": "pr",
    "timeout": 180,
    "reason": "下一批 W3 重规划/编排/身份 12 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md）：replan_confirm 的 confirm_id 用秒级时间戳生成，同秒两次 open_ 得到相同 id 且返回时在锁外重生成与入库不一致；resolve 不校验 confirm_id 无条件消费 arr[-1]（用户看到卡 A 却批了卡 B），且 pop 与 _DECIDED 留痕分两次加锁，空窗期 wait_for 见队列空直接报无决策；改为单调序号 + 只生成一次 + 校验 id + 同锁写回。replan_redraw 三入口的终态过滤只挡 done、漏 cancelled 与 canceled 两种拼写（用户取消的任务复活），改用 _no_redraw（不含 failed，failed 正是要重画的）；重派 context 先拼新原因再 [:1000] 截掉尾部新信息，改为先截旧再拼新。orch_supervisor 续跑线程闭包漏绑 mode（所有线程审计到最后的 mode）、每日预算在循环外取一次快照导致一轮可超额、工作线程在事务提交前启动看到旧检查点状态；改为绑 mode + 实时预算 + 提交后再起线程。entity_resolver 的阈值被 staging_fuse 默认值恒覆盖（未配置时 get_fuse_config 也返回 0.9/0.7）⇒ 只认 settings 显式键；候选幂等判据缺 branch ⇒ 同 id 对两分支只建一条；merge_entities 在调用方已开事务时异常不回滚⇒ 半合并落盘，改用 SAVEPOINT 精确回滚。判据 20 项（含 6 条变异自证），实测 20/20。"
+},
+  {
+   "script": "verify_scan_w4_fixes.py",
+   "tier": "pr",
+   "timeout": 180,
+   "reason": "下一批 W4 工具安全与配置保持 6 项修复门禁（计划见 docs/next_batch_p1_p2high_plan_2026-11-30.md；前端 esc 引号的 P1 另作一批）：file_tools._resolve 原用 abspath，白名单目录内软链指向 ../mbse.db 时路径看起来仍在白名单内、关键点与后缀检查全放行，实际读写数据库；改 realpath。check_write_path 的 deny_roots 默认空串而 docstring 承诺默认含系统目录，调用方不传时一个都不拒；补 DEFAULT_DENY_ROOTS（Windows/ProgramData/AppData）。methodology_profile_tools 的 doc_ids 传字符串 123 时逐字符迭代成 [1,2,3] 读错文档；阶段切片 STAGE_SLICES 用点分子键，而渲染处用精确成员判断，N2 阶段整块规约丢失却提示已裁剪；改 _hit 支持顶层.子键。register_alternatives_tools 的默认策略行每次重跑无条件 UPDATE，运营在前端改过的维度/权重被重置成出厂值；差集清理把运维手工绑定也 DELETE；改为只 INSERT OR IGNORE、跳过 created_by 非空的绑定。job_queue 的 heartbeat 有定义但零调用方，长作业默认租约 300s 而实测工程入库 13.4 分钟，作业还在跑就被第二个 worker 合法领取双跑；_run_one 加后台心跳线程（60s 一跳）并在结束时回收。判据 14 项（含 4 条变异自证），实测 14/14。"
 }
  ]
 }

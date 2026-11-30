@@ -35,6 +35,9 @@ import threading
 import time
 import traceback
 import uuid
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["submit", "get", "cancel", "pick_next", "heartbeat", "report",
            "set_conn_factory",
@@ -412,6 +415,24 @@ def _run_one(job: dict) -> None:
     kind = job.get("kind") or ""
     fn = _HANDLERS.get(kind)
     conn = _conn()
+    # ⚠️ 长作业的租约默认只有 300s，而工程入库实测 13.4 分钟、编排 344~1155s
+    #    ⇒ 作业还在正常跑，租约就过期了，第二个 worker 合法领取同一作业 ⇒ 双跑。
+    #    heartbeat() 存在但没有任何调用方（7 处定义、0 处使用）——这里补上后台心跳。
+    _stop = threading.Event()
+
+    def _beat():
+        # 每 60s 续一次（远小于 300s 租约，留有网络抖动余量）
+        while not _stop.wait(60.0):
+            try:
+                if not heartbeat(_conn(), int(job["id"]), lease_s=300):
+                    logger.warning("job #%s 心跳续租失败", job.get("id"))
+            except Exception as _be:      # noqa: BLE001
+                # 心跳线程绝不许把作业带崩；续租失败由下次 tick 重试，但必须留痕
+                logger.warning("job #%s 心跳线程异常（下次 tick 重试）: %s", job.get("id"), _be)
+
+    _hb = threading.Thread(target=_beat, daemon=True,
+                           name="job-heartbeat-%s" % job.get("id"))
+    _hb.start()
     try:
         if fn is None:
             # ★ 2026-11-30（services 定向扫描 critical）：`,".sorted(...)` 调用
@@ -429,6 +450,8 @@ def _run_one(job: dict) -> None:
                error="%s: %s" % (type(e).__name__, str(e)[:400])
                      + (" | " + traceback.format_exc()[-300:] if _cfg("debug", "trace", False) else ""))
     finally:
+        _stop.set()
+        _hb.join(timeout=1.0)
         try:
             conn.close()
         except Exception:

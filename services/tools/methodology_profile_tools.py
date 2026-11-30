@@ -173,7 +173,13 @@ def _load_doc_layer(conn, doc_ids, max_chars=2400):
     """A 文档型：从 document_chunks 取原文片段（只作参考，不作规约）。"""
     if not doc_ids:
         return []
-    ids = [int(x) for x in doc_ids if str(x).isdigit()]
+    # ⚠️ doc_ids 是字符串 "123" 时，原写法逐字符迭代 ⇒ 得到 [1,2,3] 三条
+    #    完全无关的文档 id（而不是文档 123），读出的"原文片段"张冠李戴。
+    #    先归一成单元素列表再判数字。
+    _raw = doc_ids
+    if isinstance(_raw, (str, bytes, int)):
+        _raw = [_raw]
+    ids = [int(x) for x in (_raw or []) if str(x).strip().isdigit()]
     if not ids:
         return []
     qs = ",".join("?" * len(ids))
@@ -210,7 +216,17 @@ def _render(card, stage, layers):
         L.append(f"（已按阶段 {stage} 裁剪，只给该阶段需要的规则子集）")
         L.append("")
 
-    if "syntax_rules" in keys and card["syntax_rules"]:
+    def _hit(k: str) -> bool:
+        """切片键允许 `顶层.子键`：如 `view_requirements.required_views` 表示
+        整块 view_requirements 都要（子键只是文档里的定位提示）。
+
+        ⚠️ 原实现各处用 `if "view_requirements" in keys` 精确比对，而 N2 切片
+        写的是 `view_requirements.required_views` ⇒ N2 阶段⑥整块丢失，
+        且"已按阶段裁剪"的提示让用户以为拿到了完整规约。
+        """
+        return any(k == x or x.startswith(k + ".") for x in (keys or []))
+
+    if _hit("syntax_rules") and card["syntax_rules"]:
         L.append("── ① 语法强制规则（enforce 分级决定能否自动执行）──")
         for r in card["syntax_rules"]:
             lvl = r.get("enforce", "lint")
@@ -228,7 +244,7 @@ def _render(card, stage, layers):
             L.append(f"      {rule_text}{src}")
         L.append("")
 
-    if "forbidden_rules" in keys:
+    if _hit("forbidden_rules"):
         forb = [c for c in card.get("ontology_constraints", []) if c.get("forbidden")]
         if forb:
             L.append("── ② 禁止使用 ──")
@@ -236,7 +252,7 @@ def _render(card, stage, layers):
                 L.append(f"  {c['metaclass']}：禁止 {'、'.join(c['forbidden'])}")
             L.append("")
 
-    if "ontology_constraints" in keys and card.get("ontology_constraints"):
+    if _hit("ontology_constraints") and card.get("ontology_constraints"):
         L.append("── ③ 本体约束（能用什么）──")
         for c in card["ontology_constraints"]:
             bits = []
@@ -248,7 +264,7 @@ def _render(card, stage, layers):
                 L.append(f"  {c['id']} {c['metaclass']}：{'；'.join(bits)}")
         L.append("")
 
-    if keys and "naming_conventions" in " ".join(keys):
+    if _hit("naming_conventions"):
         L.append("── ④ 命名规范（可直接喂给正则检查）──")
         for k, v in card["naming_conventions"].items():
             if k == "note" or not isinstance(v, str):
@@ -256,7 +272,7 @@ def _render(card, stage, layers):
             L.append(f"  {k}: {v}")
         L.append("")
 
-    if "mandatory_properties" in " ".join(keys):
+    if _hit("mandatory_properties"):
         L.append("── ⑤ 最小必填属性 ──")
         for k, v in card["mandatory_properties"].items():
             if k == "note":
@@ -265,7 +281,7 @@ def _render(card, stage, layers):
         L.append(f"  注：{card['mandatory_properties'].get('note','')}")
         L.append("")
 
-    if "view_requirements" in keys:
+    if _hit("view_requirements"):
         vr = card["view_requirements"]
         L.append("── ⑥ 视图齐备要求 ──")
         L.append(f"  必需视图：{'、'.join(vr['required_views'])}")

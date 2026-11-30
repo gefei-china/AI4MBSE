@@ -85,12 +85,28 @@ MAX_LIST_DEPTH = 3              # 递归列举深度上限
 # ── 平台运行时关键文件保护（删除/覆盖拒绝，读不限）──
 _CRITICAL_SUFFIX = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
 
+#: 未显式传 deny_roots 时的默认拒绝根（与 check_write_path docstring 的承诺一致）。
+#: 只列**平台/系统**目录，不列工作区（否则正常工具调用全被拒）。
+DEFAULT_DENY_ROOTS = os.pathsep.join(
+    p for p in (os.environ.get("WINDIR", r"C://Windows"),
+                os.environ.get("SystemRoot", r"C://Windows"),
+                os.environ.get("ProgramData", r"C://ProgramData"),
+                os.path.join(os.path.expanduser("~"), "AppData"))
+    if p and os.path.isdir(p))
+
 
 def _resolve(p: str) -> str:
-    """规范化绝对路径（~ 展开 + abspath）。"""
+    """规范化绝对路径（~ 展开 + **realpath**，跟随符号链接）。
+
+    ⚠️ 原实现用 abspath：白名单目录 `/workspace` 里放一个软链
+    `/workspace/note.txt -> ../../mbse.db`，abspath 后的"路径"仍落在白名单内，
+    关键点检查和后缀判断都放行，实际读写的却是数据库/配置文件。
+    `check_write_path` 虽自己套了 realpath，但 7 个具体实现走的是本函数 ⇒
+    那一层保护被绕过。统一在这里 realpath，所有调用点同时受益。
+    """
     if not p or not str(p).strip():
         raise ValueError("path 不能为空")
-    return os.path.abspath(os.path.expanduser(str(p).strip()))
+    return os.path.realpath(os.path.abspath(os.path.expanduser(str(p).strip())))
 
 
 def _critical_files() -> set:
@@ -190,7 +206,11 @@ def check_write_path(path: str, allow_roots="", deny_roots="") -> tuple:
     if not path or not str(path).strip():
         return False, "path 不能为空"
     ap = os.path.realpath(_resolve(path))
-    for r in split_roots(deny_roots):
+    # ⚠️ docstring 声称"默认含系统目录"，原实现 deny_roots 默认空串 ⇒
+    #    调用方不传时**一个都不拒**（日志里却写着"系统目录默认禁止"）。
+    #    只有调用方显式传了值才用它；空串 = 用内置系统目录清单。
+    _roots = split_roots(deny_roots) if str(deny_roots or "").strip() else split_roots(DEFAULT_DENY_ROOTS)
+    for r in _roots:
         if _under(ap, r):
             return False, "目标位于受保护目录 %s（系统目录默认禁止写入/删除）" % r
     allow = split_roots(allow_roots)

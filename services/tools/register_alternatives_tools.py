@@ -329,9 +329,12 @@ def main() -> None:
                 "INSERT OR IGNORE INTO generate_rules (rule_key, rule_value, description) "
                 "VALUES (?,?,?)", (key, value, desc))
             r_ins += cur.rowcount
-            conn.execute("UPDATE generate_rules SET rule_value=?, description=? WHERE rule_key=?",
-                         (value, desc, key))
-            r_upd += 1
+            # ⚠️ 这些 rule_key 是**运维可在前端编辑**的策略（维度/权重/门槛）。
+            #    原实现无条件 UPDATE rule_value ⇒ 每次重跑注册脚本都把运营改过的
+            #    配置重置成代码里的出厂值，且没有提示（"我明明上周改过权重"）。
+            #    INSERT OR IGNORE 已负责首次落库，已存在的行不再覆盖。
+            if cur.rowcount == 0:
+                r_upd += 1
         conn.commit()
         print(f"[register] generate_rules：新增 {r_ins} 条，刷新 {r_upd} 条"
               f"（{', '.join(k for k, _, _ in RULE_ROWS)}）")
@@ -396,6 +399,19 @@ def main() -> None:
                 "WHERE t.tool_name=? AND t.tool_type=?", (_tn, _tt)).fetchall()]
             for _en in _existing:
                 if _en not in _should:
+                    # ⚠️ `resolve_bindings` 只返回**规则算出**的 Agent；运维手工给的
+                    #    绑定（created_by 非空 / source='manual'）也落在 _existing 里，
+                    #    原实现一律 DELETE ⇒ 每次重跑都静默删掉人工绑定。
+                    #    只清自动来源（created_by 为空或标记为 register）。
+                    _cols = {r[1] for r in conn.execute(
+                        "PRAGMA table_info(agent_tools)").fetchall()}
+                    if "created_by" in _cols:
+                        _row = conn.execute(
+                            "SELECT created_by FROM agent_tools WHERE tool_type=? AND tool_name=? "
+                            "AND agent_id=(SELECT id FROM agents WHERE name=?)",
+                            (_tt, _tn, _en)).fetchone()
+                        if _row and _row[0] and str(_row[0]).lower() not in ("register", "system"):
+                            continue
                     conn.execute(
                         "DELETE FROM agent_tools WHERE tool_type=? AND tool_name=? "
                         "AND agent_id=(SELECT id FROM agents WHERE name=?)", (_tt, _tn, _en))
