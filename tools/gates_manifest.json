@@ -3490,6 +3490,12 @@
          "tier": "pr",
          "timeout": 180,
          "reason": "services 定向扫描 high 第二批 6 条：capability_admin._get_one 的 agent 分支写 `d.pop('system_prompt', None) if len(str(...)) < 0 else None`，判据恒假 ⇒ 脱敏是死代码，配合 SELECT * 把整段系统提示词与 agents 全部列原样交给模型 → 无条件 pop 并只留 system_prompt_len；tool 分支同样 SELECT * 返回 config（HTTP 工具的 url/headers/body 常含 API Key、Bearer Token）→ 改显式列清单、不返回 config、用 config_redacted 表达『有配置但已脱敏』（与 skills 分支剥 package_path 同口径）。capability_graph 的 MCP 提示用 length(tool_meta) 当闸门却解析另一列 tools，json.loads 无保护、重查 _one(conn,'SELECT tools...')['tools'] 遇 None 直接 TypeError ⇒ judge_binding → agent_bindings → audit 整条审计链被一条脏数据打断 → 同一列读同一列数（_count_tools 兜底：非 JSON/None/非数组一律按 0）。is_builtin 把 `source=='builtin'` OR 进判据，而 _builtin_names 的 docstring 明说它与注入集不等价（entity_create 有 builtin 行却不在 BUILTIN_DESC；validate 行停用仍被注入）⇒ 停用的『builtin 来源但非注入集』工具被报 bypass/生效 → 只认 BUILTIN_DESC 键。view_generator 的 `if not types` 把 INTENT_VIEWS 中 knowledge_qa/chat 的空列表（语义=不生成视图）当成『未指定』⇒ 反而生成全部 10 张图 → 区分 None（未指定）与 []（明确不生成）。_load_graph 解析了 project_id 却从不用于查询 ⇒ 同分支下所有项目的实体/关系混进同一张视图 → 限定『本项目 + 未归属项目（空串）』，未配置项目时保持全量（旧行为不变）。判据 23 项，含 5 组变异自证（恒假脱敏判据/SELECT * 带出 Token/脏 tools 抛异常/OR builtin 误判/空列表落全量）。实测 23/23。"
+      },
+      {
+         "script": "verify_services_high3.py",
+         "tier": "pr",
+         "timeout": 180,
+         "reason": "services 定向扫描 high 第三批 6 条：datasource_service 把 config.table 直接拼进 SQL，`x; DROP TABLE documents; --` 原样执行（limit 有 int 钳制、table 没有任何校验）→ 只允许标识符/schema.table 并加双引号。api 源只有 test() 校验 http(s) 前缀，preview()/ingest() 经 _fetch_records → _http_get 完全不过闸 ⇒ file:// 读本地文件、169.254.169.254 与内网地址 SSRF → 闸门移进 _http_get（scheme + 解析后 IP 段，is_global/private/loopback/link_local/reserved 全拦），并留 DATASOURCE_ALLOW_PRIVATE_HOSTS=1 与 DATASOURCE_ALLOW_HOSTS 显式放行口（私有部署对接内网源是真实需求）。ontology_cq 执行侧用 re.sub 去注释（截断 <http://ex#Foo> 这类 IRI），PREFIX 后有空行/注释行时 head 为空 ⇒ ASK 掉进 SELECT 分支 ⇒ expected=empty 的 CQ 假通过 → 与校验侧共用 _strip_sparql_comments + 跳空行的 _main_verb，且 head 不在 select/ask 时显式 skip 而不是按 0 行判。_SPARQL_FORBIDDEN 不含 SERVICE、也不拦 FROM <http://…> ⇒ 用户注册的 CQ 可让 Fuseki 向任意内网地址发请求（SSRF/端口扫描）→ 两者都拒。sparql_sync 属性值用 isinstance(v,(int,float)) 分流而 bool 是 int 子类 ⇒ True/False 输出裸大写（N-Triples 必须小写）导致整块 INSERT DATA 失败、而调用方已 CLEAR DEFAULT ⇒ 数据集半加载；None 落进 str 分支变成字面量 'None' → 先判 bool/None。build_entities_ttl 的 project_id 只过滤 entities，relations 一条不滤 ⇒ 单项目同步把其它项目的关系导进镜像（悬空 IRI + 跨项目泄漏）→ 关系表同口径过滤 project_id 与 is_current（列存在才加，兼容老库）。判据 24 项，含 5 组变异自证（拼串进 SQLite/旧注释正则+不跳空行/禁用集无 service/旧 bool 分流/旧 SQL 无项目过滤）。实测 24/24。"
       }
    ]
 }

@@ -12,9 +12,13 @@ SRS 对拍：KG-FQ 数据导入（数据库/接口两类多源接入）+ 数据�
 - 预览确认再提交：preview() 给样例数据，前端确认后再 ingest（SRS 用例「检查预览结果」）
 - db 连接强制只读（sqlite 用 URI mode=ro）；postgres/mysql 驱动缺失时给出明确指引
 """
+import ipaddress
 import json
 import os
+import re
+import socket
 import sqlite3
+import urllib.parse
 import urllib.request
 
 from services.base import BaseService
@@ -22,6 +26,8 @@ from repositories.datasource_repo import DataSourceRepo
 
 _DS_TYPES = ("file", "db", "api")
 _DEFAULT_LIMIT = 200
+#: 表名/视图名白名单：只允许 标识符 或 schema.标识符（不允许 ; 空格 括号 子查询 等）
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
 
 
 class DataSourceService(BaseService):
@@ -101,7 +107,49 @@ class DataSourceService(BaseService):
         raise ValueError(f"不支持的 connection 串（当前支持 sqlite:///）: {cs[:60]}")
 
     # ── api 连接器（stdlib，零新依赖） ──
+    _ALLOW_PRIVATE_ENV = "DATASOURCE_ALLOW_PRIVATE_HOSTS"
+    _ALLOW_HOSTS_ENV = "DATASOURCE_ALLOW_HOSTS"
+
+    @classmethod
+    def _check_url_safe(cls, url: str) -> None:
+        """api 源出站校验（SSRF 防线）。
+
+        ★ 2026-11-30（services 定向扫描 security）：此前只有 `test()` 校验 http(s) 前缀，
+        `preview()` / `ingest()` 走 `_fetch_records → _http_get` **完全不过闸**：
+        `file://` 可读任意本地文件（urllib 支持），`http://169.254.169.254/` 或内网地址
+        可被用来做 SSRF / 端口扫描。闸门必须放在 `_http_get` 里，所有路径才都覆盖。
+
+        放行内网/回环的口子：环境变量 `DATASOURCE_ALLOW_PRIVATE_HOSTS=1`
+        （私有部署里对接内网数据源是真实需求），或 `DATASOURCE_ALLOW_HOSTS=a,b` 显式列主机。
+        """
+        p = urllib.parse.urlsplit(url or "")
+        if p.scheme not in ("http", "https"):
+            raise ValueError(f"数据源 URL 只支持 http(s)，拒绝 {p.scheme or '(空)'}：{url[:80]}")
+        host = (p.hostname or "").strip()
+        if not host:
+            raise ValueError(f"数据源 URL 缺少主机名：{url[:80]}")
+        allow_hosts = {h.strip().lower() for h in
+                       (os.environ.get(cls._ALLOW_HOSTS_ENV) or "").split(",") if h.strip()}
+        if host.lower() in allow_hosts:
+            return
+        if str(os.environ.get(cls._ALLOW_PRIVATE_ENV) or "").strip() in ("1", "true", "yes"):
+            return
+        try:
+            infos = socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80),
+                                       proto=socket.IPPROTO_TCP)
+        except OSError as e:
+            raise ValueError(f"数据源主机无法解析：{host}（{e}）")
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            # is_global 同时覆盖 loopback/私网/链路本地/保留/CGNAT 等；显式再列一遍便于排障
+            if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                    or ip.is_multicast or ip.is_unspecified or not ip.is_global):
+                raise ValueError(
+                    "数据源目标地址属于内网/回环/保留段，已拒绝（如需对接内网源，"
+                    f"请设 {cls._ALLOW_PRIVATE_ENV}=1 或用 {cls._ALLOW_HOSTS_ENV} 显式放行）：{host}")
+
     def _http_get(self, url: str, cfg: dict, timeout: int = 20) -> bytes:
+        self._check_url_safe(url)
         headers = dict(cfg.get("headers") or {})
         token = self._env(cfg, "token_env")
         if token and not any(k.lower() == "authorization" for k in headers):
@@ -116,10 +164,18 @@ class DataSourceService(BaseService):
         if dtype == "db":
             conn = self._db_connect(cfg)
             try:
-                sql = cfg.get("sql") or (f"SELECT * FROM {cfg['table']} LIMIT {limit}"
-                                         if cfg.get("table") else None)
+                sql = cfg.get("sql")
                 if not sql:
-                    raise ValueError("db 源需在配置中提供 sql 或 table")
+                    table = str(cfg.get("table") or "").strip()
+                    if not table:
+                        raise ValueError("db 源需在配置中提供 sql 或 table")
+                    # ★ 2026-11-30（services 定向扫描 security）：table 直接拼进 SQL ⇒
+                    #   `x; DROP TABLE documents; --` 会被原样执行。表名只能是标识符，
+                    #   且用双引号包起来（保留大小写/特殊字符的合法表名仍可用）。
+                    if not _IDENT_RE.match(table):
+                        raise ValueError(f"表名不合法（只允许标识符或 schema.table）：{table[:60]}")
+                    sql = "SELECT * FROM %s LIMIT %d" % (
+                        ".".join('"%s"' % part for part in table.split(".")), limit)
                 cur = conn.execute(sql)
                 cols = [d[0] for d in cur.description]
                 return [dict(zip(cols, r)) for r in cur.fetchmany(limit)]

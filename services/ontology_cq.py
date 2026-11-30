@@ -44,8 +44,14 @@ _FORBIDDEN = {
 # 这类不叫 update 但会改图的）
 _SPARQL_FORBIDDEN = {
     "insert", "delete", "drop", "clear", "load", "create", "move", "copy",
-    "add", "construct"  # construct 本身只读，但返回图而非布尔/绑定，CQ 判定用不到，先拒
+    "add", "construct",  # construct 本身只读，但返回图而非布尔/绑定，CQ 判定用不到，先拒
+    # ★ 2026-11-30（services 定向扫描 security）：SERVICE 是联邦查询入口，
+    #   Fuseki 会替客户端去访问任意地址 ⇒ `SERVICE <http://169.254.169.254/...>` 就是
+    #   SSRF / 内网端口扫描。CQ 是"本图谱有没有某事实"，不需要联邦。
+    "service",
 }
+#: 联邦数据集子句：`FROM <http://...>` / `FROM NAMED <http://...>` 同样会让 Fuseki 出站。
+_SPARQL_FROM_URL_RE = re.compile(r"\bfrom\s+(?:named\s+)?<\s*https?://", re.I)
 _SPARQL_OK_HEADS = ("select", "ask")
 
 SEEDS = [
@@ -189,6 +195,29 @@ def validate_query(query: str) -> tuple[str, str]:
     return True, ""
 
 
+def _main_clause(query: str) -> str:
+    """剥掉 `#` 注释与 PREFIX/BASE 前导（含空行）后的主句文本。
+
+    ★ 2026-11-30（services 定向扫描 bug）：此前"取主句动词"在**校验侧**与
+    **执行侧**各写了一份，且执行侧用 `re.sub(r"#[^\\n]*","")` 去注释 —— 那正是
+    `_strip_sparql_comments` 文档里点名的历史缺陷（会截断 `<http://ex#Foo>` 这类 IRI）。
+    两份实现一旦漂移，就会出现"校验看到的语句"与"发给 Fuseki 的语句"不一致。
+    ⇒ 收敛成这一个函数的单一实现，两侧共用。
+    """
+    q = _strip_sparql_comments(str(query or ""))
+    lines = q.splitlines()
+    while lines and (not lines[0].strip()
+                     or re.match(r"^\s*(prefix|base)\b", lines[0], re.I)):
+        lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def _main_verb(query: str) -> str:
+    """主句首个动词（小写）。空查询/只有声明 ⇒ 空串。"""
+    m = re.match(r"^([A-Za-z]+)", _main_clause(query))
+    return m.group(1).lower() if m else ""
+
+
 def validate_sparql(query: str) -> tuple[str, str]:
     """SPARQL 档只读白名单。返回 (ok, err)。
 
@@ -197,18 +226,15 @@ def validate_sparql(query: str) -> tuple[str, str]:
     首版漏了它 ⇒ 带 PREFIX 的合法 CQ 全被拒、降级成 skip —— 真机抓到）；
     ③ 主句以 SELECT/ASK 开头（CQ 是布尔/绑定问题，不收 CONSTRUCT/DESCRIBE ——
     返回图没法判 empty/nonempty）；④ 无 SPARQL Update 写动词（含 LOAD/CLEAR
-    这类不叫 update 但会改图的）；⑤ 无分号（拒多语句）。
+    这类不叫 update 但会改图的；以及 SERVICE/FROM <url> 这类联邦出站）；
+    ⑤ 无分号（拒多语句）。
     """
     q = _strip_sparql_comments(str(query or "")).strip()
     if not q:
         return False, "查询为空"
     if ";" in q:
         return False, "不允许分号（仅单条查询）"
-    # 剥掉开头的 PREFIX/BASE 声明（可多行），再看主句动词
-    lines = [ln for ln in q.splitlines()]
-    while lines and re.match(r"^\s*(prefix|base)\b", lines[0], re.I):
-        lines.pop(0)
-    main = "\n".join(lines).strip()
+    main = _main_clause(q)
     if not main:
         return False, "除 PREFIX/BASE 声明外没有查询主体"
     if not re.match(r"^(select|ask)\b", main, re.I):
@@ -216,6 +242,8 @@ def validate_sparql(query: str) -> tuple[str, str]:
     for w in _SPARQL_FORBIDDEN:
         if re.search(r"\b" + w + r"\b", q, re.I):
             return False, f"只读白名单：不允许 {w.upper()}"
+    if _SPARQL_FROM_URL_RE.search(q):
+        return False, "只读白名单：不允许 FROM <URL> 联邦数据集（会替客户端向任意地址发请求）"
     return True, ""
 
 
@@ -270,11 +298,17 @@ def _run_sparql_cq(query: str, expected: str, freshness: dict | None = None) -> 
         #   `prefix`，于是 ASK 结果被当成 SELECT 处理：`results.bindings` 为空 ⇒
         #   判成"返回 0 行" ⇒ 该 CQ 恒 fail。真机在 id=47 上抓到
         #   （与校验侧漏放 PREFIX 是同一族错误：**两处各写一份"取首个动词"**）。
-        _no_comment = re.sub(r"#[^\n]*", "", query or "")
-        _lines = [ln for ln in _no_comment.splitlines()]
-        while _lines and re.match(r"^\s*(prefix|base)\b", _lines[0], re.I):
-            _lines.pop(0)
-        head = (_lines[0].strip().split(None, 1)[0].lower() if _lines and _lines[0].strip() else "")
+        # ★ 2026-11-30：改用与 validate_sparql 共用的 _main_verb —— 同时修掉
+        #   ① 用正则去注释会截断 IRI（`<http://ex#Foo>`）导致误判动词；
+        #   ② PREFIX 后有空行/注释行时 _lines[0] 为空串 ⇒ head="" ⇒ ASK 掉进 SELECT 分支
+        #      ⇒ `expected=empty` 的 CQ **假通过**（问题其实从未被回答）。
+        head = _main_verb(query)
+        if head not in _SPARQL_OK_HEADS:
+            # 取不到合法主句动词 ⇒ 不能落进 SELECT 分支按 0 行判（那会让
+            # expected='empty' 的 CQ 假通过）。显式降级 skip 并说明原因。
+            item["message"] = ("无法识别查询主句（只支持 SELECT / ASK），本条降级 skip："
+                               f"head={head or '(空)'}")
+            return item
         if head == "ask":
             b = res.get("boolean")
             item["row_count"] = 1 if b else 0

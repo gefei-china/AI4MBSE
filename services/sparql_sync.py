@@ -284,7 +284,16 @@ def entity_lines(d: dict) -> list:
         props = {}
     for k, v in props.items():
         prop_iri = _ttl_iri(k)
-        if isinstance(v, (int, float)):
+        # ★ 2026-11-30（services 定向扫描 bug）：`bool` 是 `int` 的子类，
+        #   True/False 会走数值分支输出裸 `True`/`False` —— SPARQL/N-Triples 的
+        #   布尔字面量必须小写（`true`/`false`），否则整块 INSERT DATA 失败，
+        #   而调用方已经 CLEAR DEFAULT ⇒ 数据集停在半加载状态。
+        #   None 则落进 else 变成字面量 "None"（伪造出一条事实）。
+        if v is None:
+            continue
+        if isinstance(v, bool):
+            lines.append(f"{iri} {prop_iri} {'true' if v else 'false'} .")
+        elif isinstance(v, (int, float)):
             lines.append(f"{iri} {prop_iri} {v} .")
         else:
             lines.append(f"{iri} {prop_iri} {_ttl_escape(v)} .")
@@ -319,10 +328,20 @@ def build_entities_ttl(conn, project_id=None) -> str:
         params.append(project_id)
     for d in _exec_dict(conn, q, params):
         lines.extend(entity_lines(d))
-    for d in _exec_dict(conn,
-        "SELECT source_id, target_id, relation_type, properties FROM relations "
-        "WHERE status<>'deprecated'"
-    ):
+    # ★ 2026-11-30（services 定向扫描 bug）：项目过滤此前只加在 entities 查询上，
+    #   relations 一条都不滤 ⇒ 单项目同步会把**其它项目**的关系也导进镜像，而它们
+    #   指向的实体 IRI 从未被插入 ⇒ 悬空三元组 + 跨项目数据泄漏。
+    #   关系表同样有 project_id 列；再补 is_current（与 entities 同口径）。
+    _rq = ("SELECT source_id, target_id, relation_type, properties FROM relations "
+           "WHERE status<>'deprecated'")
+    _rargs = []
+    _rcols = {r[1] for r in conn.execute("PRAGMA table_info(relations)").fetchall()}
+    if "is_current" in _rcols:
+        _rq += " AND COALESCE(is_current,1)=1"
+    if project_id and "project_id" in _rcols:
+        _rq += " AND project_id=?"
+        _rargs.append(project_id)
+    for d in _exec_dict(conn, _rq, _rargs):
         lines.append(relation_line(d))
     return "\n".join(lines)
 
