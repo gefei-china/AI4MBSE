@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """verify_p2_secret_stdin.py — OCR P2 第十一批：stdin 载荷 / 模板注入 / 登录注入 / SPARQL 前缀。
 
-覆盖（rest 扫描 891 条中未被前十一批改掉的高价值项）：
+覆盖（A 来自 core 扫描 P2 存量；B/C/D 来自 rest 扫描高价值项，均未被前几批改掉）：
   A  executor：SKILL.md / MCP params 经 stdin 传递，不进 argv（凭据泄露 + E2BIG）
   B  view_engine_template：__VIEWDATA__ JSON 文本转义 < > &；模型派生文本统一 escHtml
   C  static/login.html：SSO URL 不再拼进 inline onclick，改 DOM API 绑定
