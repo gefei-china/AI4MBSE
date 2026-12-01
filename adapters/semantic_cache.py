@@ -43,14 +43,18 @@ def cache_scope(user) -> str:
 
     形态：``"u:<key>"``；无法识别身份 ⇒ ``"u:"``（匿名域）。
     """
-    if isinstance(user, dict):
+    # sqlite3.Row / 自定义用户模型都可能有 keys()，但它们不是 dict：
+    # 直接 str(user) 得到 <User object at 0x...> ⇒ 每轮都是新域、缓存永不命中。
+    if isinstance(user, dict) or hasattr(user, "keys"):
+        data = user if isinstance(user, dict) else dict(user)
         for k in ("id", "user_id", "uid", "username", "email"):
-            v = user.get(k)
+            v = data.get(k)
             if v not in (None, ""):
                 return "u:" + str(v).strip()
         return "u:"
-    s = "" if user is None else str(user).strip()
-    return "u:" + s
+    if isinstance(user, (str, int)) and str(user).strip():
+        return "u:" + str(user).strip()
+    return "u:"
 
 
 class SemanticCache:
@@ -63,6 +67,7 @@ class SemanticCache:
         用户 B 问同一句话会拿到用户 A 的答案（含 A 的项目数据）。scope 为空 =
         匿名域，只与匿名域互相命中；已登录用户永远读不到匿名域行（反之亦然）。
         """
+        owned = not conn.in_transaction
         try:
             if not query:
                 return None
@@ -102,10 +107,12 @@ class SemanticCache:
                 conn.execute(
                     "UPDATE semantic_cache SET hit_count=hit_count+1, "
                     "last_hit_at=datetime('now','localtime') WHERE id=?", (best_id,))
-                conn.commit()
+                if owned:
+                    conn.commit()
                 return best
-        except Exception:
-            pass
+        except Exception as e:
+            # 命中失败要可见：否则缓存整体悄悄全 miss，看起来只是「没生效」。
+            logger.warning("semantic_cache.get 失败（按未命中处理）: %s", e)
         return None
 
     @staticmethod
@@ -115,6 +122,7 @@ class SemanticCache:
         2026-11-29 OCR 审查（medium/安全）：写入必须带 `scope`，且淘汰计数也按域统计
         —— 否则一个域把缓存塞满会把别的域的条目淘汰掉（跨域互相挤占）。
         """
+        owned = not conn.in_transaction
         try:
             if not query or not answer:
                 return
@@ -123,11 +131,25 @@ class SemanticCache:
             if qver == "bigram-tf" or not qvec:
                 return
             _scope = str(scope or "")
+            # 高频重复问题原本每次 INSERT 新行，N 份副本迅速占满 max_entries
+            # 并把别的问题挤掉。同 scope + 同版本 + 同 query 覆盖已有行。
+            _q = str(query)[:300]
+            _old = conn.execute(
+                "SELECT id FROM semantic_cache WHERE query=? AND embed_version=? "
+                "AND COALESCE(scope,'')=? ORDER BY id DESC LIMIT 1",
+                (_q, qver, _scope)).fetchone()
             try:
-                conn.execute(
-                    "INSERT INTO semantic_cache (query, query_embedding, embed_version, answer, scope) "
-                    "VALUES (?,?,?,?,?)",
-                    (str(query)[:300], json.dumps(qvec[0]), qver, str(answer)[:4000], _scope))
+                if _old is not None:
+                    _old_id = _old["id"] if hasattr(_old, "keys") else _old[0]
+                    conn.execute(
+                        "UPDATE semantic_cache SET query_embedding=?, answer=?, "
+                        "last_hit_at=datetime('now','localtime') WHERE id=?",
+                        (json.dumps(qvec[0]), str(answer)[:4000], _old_id))
+                else:
+                    conn.execute(
+                        "INSERT INTO semantic_cache (query, query_embedding, embed_version, answer, scope) "
+                        "VALUES (?,?,?,?,?)",
+                        (_q, json.dumps(qvec[0]), qver, str(answer)[:4000], _scope))
             except sqlite3.OperationalError as e:
                 if "no such column" in str(e).lower():
                     _warn_missing_scope()
@@ -142,11 +164,12 @@ class SemanticCache:
                         "DELETE FROM semantic_cache WHERE id IN "
                         "(SELECT id FROM semantic_cache WHERE COALESCE(scope,'')=? "
                         "ORDER BY id LIMIT ?)", (_scope, cnt - max_entries))
-            except Exception:
-                pass
-            conn.commit()
-        except Exception:
-            pass
+            except Exception as e:
+                logger.warning("semantic_cache 淘汰失败（缓存可能超限）: %s", e)
+            if owned:
+                conn.commit()
+        except Exception as e:
+            logger.warning("semantic_cache.put 失败（按未写入处理）: %s", e)
 
 
 # 便捷入口

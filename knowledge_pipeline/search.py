@@ -316,7 +316,8 @@ def reindex_document(conn, doc_id: int) -> dict:
         if not doc:
             return {"doc_id": doc_id, "parse_status": "failed", "chunk_count": 0, "error": "document not found"}
         chunks = conn.execute(
-            "SELECT id, content, section, hyde_questions FROM document_chunks WHERE document_id=? ORDER BY chunk_index",
+            "SELECT id, content, section, hyde_questions, embed_version "
+            "FROM document_chunks WHERE document_id=? ORDER BY chunk_index",
             (doc_id,)).fetchall()
         if not chunks:
             return {"doc_id": doc_id, "parse_status": "failed", "chunk_count": 0, "error": "无分块"}
@@ -332,6 +333,18 @@ def reindex_document(conn, doc_id: int) -> dict:
                 embed_texts.append(content)
         embedder = Embedder(conn)
         vectors, embed_version = embedder.embed_with_version(embed_texts)
+        # 2026-12-01 P2：embedder 不可用时会返回 bigram-tf；若库内已是真向量，
+        # 重索引将不可逆地把 BGE-M3 向量覆盖成词面向量，却仍报 completed。
+        # 这不是「降级」，是数据损坏 —— 直接失败，保留原向量等下一次重试。
+        _old_versions = set()
+        for c in chunks:
+            _v = c["embed_version"] if hasattr(c, "keys") else c[4]
+            if _v:
+                _old_versions.add(str(_v))
+        if embed_version == "bigram-tf" and any(v != "bigram-tf" for v in _old_versions):
+            return {"doc_id": doc_id, "parse_status": "failed", "chunk_count": 0,
+                    "embed_version": embed_version,
+                    "error": "embedder 不可用（bigram-tf），拒绝覆盖已有真向量 %s" % sorted(_old_versions)}
         # hyde_embedding：真向量模式下重算（与 ingest 一致）
         hyde_texts, hyde_vecs = [], []
         for c in chunks:

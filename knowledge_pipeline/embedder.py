@@ -88,7 +88,10 @@ class Embedder:
             self._probe_api(conn)
 
     # P2-1 缓存：60s 内不重复 probe（避免每次查询查 llm_providers 表）
-    _PROBE_CACHE = None
+    # 2026-12-01 P2：改为按连接键分桶 —— 原单值缓存让 A 库探测到的
+    # (base_url, api_key, model) 在 60s 内被 B 库直接复用（多租户串配置）。
+    # 失败探测（None）不缓存，避免新建 provider 后被旧 None 挡住一个 TTL。
+    _PROBE_CACHE = {}
     _PROBE_STAMP = 0.0
     _PROBE_TTL = 60.0
 
@@ -233,11 +236,27 @@ class Embedder:
     _QUERY_TTL = 60.0
     _QUERY_MAX = 512
 
+    @staticmethod
+    def _conn_key(conn):
+        """连接身份 = 主库文件路径（内存库退回 id），用于隔离探测缓存。"""
+        try:
+            rows = conn.execute("PRAGMA database_list").fetchall()
+            for r in rows:
+                if r[1] == "main" and r[2]:
+                    return ("file", os.path.realpath(r[2]))
+        except Exception:
+            pass
+        return ("conn", id(conn))
+
     def _probe_api(self, conn) -> None:
         import time as _t
-        if Embedder._PROBE_CACHE is not None and _t.time() - Embedder._PROBE_STAMP < Embedder._PROBE_TTL:
-            self._api = Embedder._PROBE_CACHE
-            return
+        ck = self._conn_key(conn)
+        cache = Embedder._PROBE_CACHE
+        if isinstance(cache, dict):
+            hit = cache.get(ck)
+            if hit and hit[0] is not None and _t.time() - hit[1] < Embedder._PROBE_TTL:
+                self._api = hit[0]
+                return
         try:
             # 向量模型优先：model_type='embedding'；无则回退任意有 key 的 provider（兼容旧配置）
             row = conn.execute(
@@ -266,7 +285,10 @@ class Embedder:
                              str(row["model_name"] or "").strip())
         except Exception:
             self._api = None
-        Embedder._PROBE_CACHE = self._api
+        if self._api is not None and isinstance(Embedder._PROBE_CACHE, dict):
+            Embedder._PROBE_CACHE[ck] = (self._api, _t.time())
+            if len(Embedder._PROBE_CACHE) > 64:
+                Embedder._PROBE_CACHE.clear()
         Embedder._PROBE_STAMP = _t.time()
 
     def embed(self, texts: list) -> list:
@@ -282,7 +304,7 @@ class Embedder:
             except Exception as e:
                 blocked = self._note_quota_error(e)
                 if blocked and self._on_quota_exhausted() == "block":
-                    raise EmbedQuotaExceeded(self._quota_message())
+                    raise EmbedQuotaExceeded(self._quota_message()) from e
                 if self._note_unavail_error(e):
                     logger.warning("embedding 服务不可用，短熔断 %ds：%s",
                                    int(self._UNAVAIL_BLOCK_SEC), type(e).__name__)
@@ -327,9 +349,12 @@ class Embedder:
         """
         if not texts:
             return [], "bigram-tf"
+        # key 必须无条件先算：两个守卫之间有配额状态变化窗口，原来在第一个分支里
+        # 定义 key，另一个线程改状态后第二个分支为真 ⇒ 写缓存时 UnboundLocalError。
+        # 模型/base_url/key 也进键：切换模型后旧向量不可比，不能跨模型命中。
+        key = ("q", tuple(self._api or ()), texts[0]) if len(texts) == 1 else None
         # P2-1 query 缓存：单文本调用（查询侧）命中直返，省一次 embedding API 往返
         if self._api and not self.quota_blocked() and not self.unavail_blocked() and len(texts) == 1:
-            key = ("q", texts[0])
             hit = Embedder._QUERY_CACHE.get(key)
             if hit and time.time() - hit[1] < Embedder._QUERY_TTL:
                 return [hit[0]], "openai-compat"
@@ -350,7 +375,7 @@ class Embedder:
             except Exception as e:
                 blocked = self._note_quota_error(e)
                 if blocked and self._on_quota_exhausted() == "block":
-                    raise EmbedQuotaExceeded(self._quota_message())
+                    raise EmbedQuotaExceeded(self._quota_message()) from e
                 if self._note_unavail_error(e):
                     logger.warning("embedding 服务不可用，短熔断 %ds：%s",
                                    int(self._UNAVAIL_BLOCK_SEC), type(e).__name__)
@@ -393,8 +418,26 @@ class Embedder:
                           timeout=30)
         resp.raise_for_status()
         data = resp.json()
-        rows = sorted(data["data"], key=lambda x: x["index"])
-        return [r["embedding"] for r in rows]
+        # 2026-12-01 P2：不校验服务端回包条数/形态 ⇒ 少回一条就让整批向量
+        # 静默错位（第 i 条文本拿到第 i+1 条的向量），写进库后无法事后区分。
+        rows = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            raise ValueError("embedding 回包条数不符：期望 %d，实收 %s" %
+                             (len(texts), len(rows) if isinstance(rows, list) else type(rows).__name__))
+        out = [None] * len(texts)
+        for r in rows:
+            if not isinstance(r, dict):
+                raise ValueError("embedding 回包项不是对象: %r" % (r,))
+            idx, vec = r.get("index"), r.get("embedding")
+            if not isinstance(idx, int) or not 0 <= idx < len(texts) or out[idx] is not None:
+                raise ValueError("embedding 回包 index 非法/重复: %r" % (idx,))
+            if not isinstance(vec, list) or not vec or not all(
+                    isinstance(x, (int, float)) and not isinstance(x, bool) for x in vec):
+                raise ValueError("embedding 回包向量非法: index=%s" % idx)
+            out[idx] = [float(x) for x in vec]
+        if any(v is None for v in out):
+            raise ValueError("embedding 回包缺条：%s" % [i for i, v in enumerate(out) if v is None])
+        return out
 
     def _embed_bigram(self, texts: list) -> list:
         # B2 修复：固定维度哈希 bigram TF（替代旧 Counter.values() 维度漂移实现）

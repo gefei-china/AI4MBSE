@@ -338,8 +338,11 @@ def _check_json(client, cfg, headers, model: str) -> dict:
     return _done(c, "pass", "response_format=json_object 生效且可解析", txt[:80], lat)
 
 
-def _check_vision(client, cfg, headers, model: str) -> dict:
-    c = _mk("vision", "视觉输入（多模态）", required=False)
+def _check_vision(client, cfg, headers, model: str, required: bool = False) -> dict:
+    # 2026-12-01 P2 遗留：声明为 multimodal 的模型，视觉是其核心契约，
+    # 失败必须是致命项；只对该模型做探测时才执行，因此 required 由调用方传入。
+    # 默认 False 保持直接调用（门禁/独立诊断）的旧行为不变。
+    c = _mk("vision", "视觉输入（多模态）", required=required)
     t0 = time.time()
     try:
         r = client.post(cfg["_chat_url"], headers=headers, json={
@@ -447,7 +450,7 @@ def _run(client, cfg: dict, model: str, mtype: str, deep: bool) -> dict:
                                        required=("tools" in tags or "function_call" in tags)))
             checks.append(_check_json(client, cfg, headers, model))
             if mtype == "multimodal":
-                checks.append(_check_vision(client, cfg, headers, model))
+                checks.append(_check_vision(client, cfg, headers, model, required=True))
             # 核对实际模型名（用基础对话返回的 model 字段 —— 不从文案里反解析）
             checks.append(_check_model_name(checks[0]["level"] == "pass",
                                             checks[0].get("returned_model") or "", model))

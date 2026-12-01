@@ -217,9 +217,14 @@ _ex._run_script = _fake_run_script
 _plugin = {"plugin_id": "p1", "manifest_json": "{}"}
 _store_dir = tempfile.mkdtemp(prefix="mbse_h17_")
 import plugin_system.store.files as _psfiles
+import plugin_system.store.base as _psbase
 _orig_plugin_dir = getattr(_psfiles, "PLUGIN_DIR", None)
+_orig_base_plugin_dir = _psbase.PLUGIN_DIR
 try:
+    # 2026-12-01 P2 路径收口后 files 通过 base._plugin_dir 解析目录，
+    # 夹具必须同时改 base.PLUGIN_DIR，否则读到的是真插件目录（C1 假红）。
     _psfiles.PLUGIN_DIR = _store_dir
+    _psbase.PLUGIN_DIR = _store_dir
     os.makedirs(os.path.join(_store_dir, "p1"), exist_ok=True)
     with open(os.path.join(_store_dir, "p1", "server.json"), "w", encoding="utf-8") as _f:
         json.dump({"base_url": "http://127.0.0.1:9/x", "transport": "streamable_http",
@@ -233,6 +238,7 @@ finally:
     _ex._run_script = _orig_run_script
     if _orig_plugin_dir is not None:
         _psfiles.PLUGIN_DIR = _orig_plugin_dir
+    _psbase.PLUGIN_DIR = _orig_base_plugin_dir
 
 check("C2 外层 MCP_TIMEOUT 严格大于内层之和（8+8+15=31）",
       _ex.MCP_TIMEOUT > 31,
