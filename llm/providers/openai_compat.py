@@ -1111,8 +1111,19 @@ class OpenAICompatProvider(BaseLLM):
         except Exception:
             pass      # 运行时状态模块不可用 ⇒ 保持原 timeout（绝不因为观测设施挂掉而阻断调用）
         resp = httpx.post(url, json=payload, headers=headers, timeout=_to)
-        data = resp.json()
-        if resp.status_code != 200 or not data.get("choices"):
+        # 先判状态码再解析：网关 502/504、配额页、WAF 拦截页都是 HTML/纯文本，
+        # 旧顺序（先 resp.json()）会抛 JSONDecodeError，把真正的状态码与上游报文
+        # 一起吃掉，最终只报「Expecting value: line 1 column 1」。
+        if resp.status_code != 200:
+            raise ValueError(f"LLM API {resp.status_code}: {self._resp_error(resp)}")
+        try:
+            data = resp.json()
+        except ValueError:
+            raise ValueError(
+                f"LLM API {resp.status_code}: 响应不是 JSON"
+                f"（content-type={resp.headers.get('content-type', '?')}）: "
+                f"{(resp.text or '')[:200]}")
+        if not isinstance(data, dict) or not data.get("choices"):
             raise ValueError(f"LLM API {resp.status_code}: {str(data)[:200]}")
         # ★ 2026-10-09：部分模型（实测 deepseek-v4-flash）**不总是**把工具调用
         #   放进标准 `tool_calls` 字段，而是把`<｜｜DSML｜｜ calls>` 这类标记

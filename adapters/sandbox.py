@@ -4,8 +4,17 @@
 对齐调研报告「代码节点在安全沙箱中运行代码（Python/JS 脚本执行、数据转换、自定义逻辑）」：
 - 进程隔离：subprocess 启动独立解释器进程，恶意/崩溃代码不影响主服务
 - 超时控制：subprocess.run(timeout=...) 强杀超时进程，防死循环
-- 受限环境：builtins 白名单 + import 模块白名单 + 禁用反射/文件/网络原语
+- 受限环境：builtins 白名单 + import 模块白名单 + 子进程环境变量白名单
 - 双语言：python（内置）+ js（Node vm 受限上下文，无 require/process/Buffer）
+
+⚠️ 能力边界（勿误读为安全边界）：
+    本模块是**尽力而为的受限执行上下文**，不是安全沙箱。进程内 `exec`/`vm` 无法
+    阻断属性反射——Python 侧 `().__class__.__base__.__subclasses__()` 可取回真
+    builtins，Node 侧 `this.constructor.constructor('return process')()` 可取回
+    process。因此本模块只用于**降低误伤**（死循环、误删文件、误发网络请求），
+    对**不可信来源的代码**必须叠加 OS 级隔离（独立低权用户 / Job Object /
+    cgroup / 只读挂载 / 网络命名空间）。已做的实际收敛：子进程只继承环境变量
+    白名单（不携带 LLM key 与库凭据），故即使逃逸也拿不到服务凭据。
 
 对外接口：
     run_code(code, language="python", inputs=None, timeout=10, max_output=2000) -> dict
@@ -70,6 +79,24 @@ except BaseException as e:
     "{!MODS!}", json.dumps(sorted(_PY_ALLOW_IMPORTS)))
 
 
+# 子进程允许继承的环境变量白名单：只留解释器启动与临时目录所需，
+# 不携带 LLM key / 数据库凭据 / 代理口令 —— 直接 `{**os.environ}` 会把服务凭据
+# 交给用户代码（沙箱逃逸时即等于泄露）。
+_ENV_ALLOW = {
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+    "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    "LANG", "LC_ALL", "LC_CTYPE", "TZ", "OS", "NUMBER_OF_PROCESSORS",
+}
+
+
+def _child_env() -> dict:
+    """子进程环境：白名单过滤 + 强制 UTF-8（Windows 管道默认 cp936 会乱码）。"""
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ENV_ALLOW}
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 # ── JS 沙箱执行器（Node vm 受限上下文；payload 经 stdin JSON 传入）──
 _JS_RUNNER = r"""
 const fs = require('fs');
@@ -109,8 +136,9 @@ def _run_python(code: str, inputs: dict, timeout: float, max_output: int) -> dic
     payload = base64.b64encode(
         json.dumps({"code": code, "inputs": inputs or {}}, ensure_ascii=False).encode("utf-8")).decode()
     # 强制子进程 UTF-8 模式：Windows 管道 stdout 默认按 locale 编码（cp936），
-    # 中文内容会产出非 UTF-8 字节导致父进程 decode 乱码
-    _env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    # 中文内容会产出非 UTF-8 字节导致父进程 decode 乱码。
+    # 环境变量走白名单（见 _child_env）：用户代码拿不到服务凭据。
+    _env = _child_env()
     try:
         p = subprocess.run(
             [sys.executable, "-c", _PY_RUNNER], input=payload.encode("utf-8"),
@@ -129,10 +157,22 @@ def _run_js(code: str, inputs: dict, timeout: float, max_output: int) -> dict:
     try:
         p = subprocess.run(
             [node, "-e", _JS_RUNNER], input=payload.encode("utf-8"),
-            capture_output=True, timeout=timeout + 2)
+            capture_output=True, timeout=timeout + 2, env=_child_env())
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"执行超时（>{timeout}s），已强制终止", "outputs": {}}
     return _parse_runner_output(p, max_output)
+
+
+def _marker_at(out: str, marker: str) -> int:
+    """取**最后一个**标记位（-1 表示没有）。
+
+    不能假设标记在首字节：`print` 在 _PY_BUILTINS 白名单里、JS 侧也暴露了
+    console.log，用户代码任何一句输出都会排在标记之前；旧实现用
+    `out.startswith("__OUT__")` ⇒ 用户 print 一句就让整个结果解析失败（表现为
+    「代码跑完了但没有 outputs」）。用户代码也无法伪造：真标记由 runner 在最后写，
+    取 rfind 永远命中真标记。
+    """
+    return out.rfind(marker)
 
 
 def _parse_runner_output(p, max_output: int) -> dict:
@@ -140,22 +180,31 @@ def _parse_runner_output(p, max_output: int) -> dict:
     if p.returncode != 0 and not out:
         err = (p.stderr or b"").decode("utf-8", "replace")[:300]
         return {"ok": False, "error": f"解释器异常退出（code={p.returncode}）: {err}", "outputs": {}}
-    if out.startswith("__ERR__"):
+    at_err = _marker_at(out, "__ERR__")
+    at_out = _marker_at(out, "__OUT__")
+    prefix = out[:max(at_err, at_out)].strip() if max(at_err, at_out) >= 0 else out.strip()
+    if at_err > at_out:
+        tail = out[at_err + len("__ERR__"):]
         try:
-            e = json.loads(out[len("__ERR__"):])
-            return {"ok": False, "error": f"{e.get('type')}: {e.get('msg')}", "outputs": {}}
+            e = json.loads(tail)
+            return {"ok": False, "error": f"{e.get('type')}: {e.get('msg')}",
+                    "outputs": {}, "stdout": prefix[:max_output]}
         except Exception:
-            return {"ok": False, "error": out[len("__ERR__"):][:300], "outputs": {}}
+            return {"ok": False, "error": tail[:300], "outputs": {},
+                    "stdout": prefix[:max_output]}
     outputs = {}
-    if out.startswith("__OUT__"):
+    if at_out >= 0:
         try:
-            outputs = json.loads(out[len("__OUT__"):])
+            outputs = json.loads(out[at_out + len("__OUT__"):])
         except Exception:
             outputs = {}
     content = json.dumps(outputs, ensure_ascii=False) if outputs else "代码执行完成（未写入 _out）"
     if len(content) > max_output:
         content = content[:max_output] + "…(已截断)"
-    return {"ok": True, "outputs": outputs, "content": content, "error": ""}
+    # 用户 print 的内容单独回传（不进 content：content 的契约是 outputs 的 JSON 文本，
+    # 混入 stdout 会让「content 是合法 JSON」的调用方解析失败）
+    return {"ok": True, "outputs": outputs, "content": content, "error": "",
+            "stdout": prefix[:max_output]}
 
 
 def run_code(code: str, language: str = "python", inputs: dict | None = None,

@@ -183,6 +183,15 @@ class RefineGate:
             for round_i in range(1, cls._max_rounds() + 2):  # 首评 + 最多 max_rounds 次修订
                 rounds = round_i
                 ev = FlowNodesMixin._evaluate_content(content, _eval_criteria)
+                _d = ev.get("_diag") or {}
+                if _d.get("error_type") or _d.get("raw_len") is not None:
+                    # 评审**本身**失败（调用异常 / 回包无法解析）。这不是「评了没过」，
+                    # 而 `passed` 的 None 口径已经这么定了；此处必须同样停手：
+                    # 旧实现会拿「评审调用异常」当评审意见继续走 `_refine` ⇒
+                    # ① 用基础设施故障去重写用户可见正文；② 每轮再烧一次评审调用；
+                    # ③ 最终正文被改坏且没有任何评审依据。降级口径见模块头注：
+                    # 返回原始汇总 + 显式说明评审未完成。
+                    break
                 if ev.get("passed") or ev.get("score", 0) >= cls._pass_score():
                     break
                 if round_i > cls._max_rounds():

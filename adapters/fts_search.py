@@ -72,12 +72,28 @@ def ensure_fts(conn) -> None:
         for op, evt in (("ai", "INSERT"), ("au", "UPDATE"), ("ad", "DELETE")):
             tname = f"fts_{table}_{op}"
             conn.execute(f"DROP TRIGGER IF EXISTS {tname}")
+            _del = f"DELETE FROM {_FTS_TABLE} WHERE kind='{spec['kind']}' AND ref_id=OLD.id"
+            _ins = (f"INSERT INTO {_FTS_TABLE} (kind, ref_id, title, body) "
+                    f"VALUES ('{spec['kind']}', {spec['ref']}, {spec['title']}, {spec['body']})")
             if op == "ad":
-                body = f"DELETE FROM {_FTS_TABLE} WHERE kind='{spec['kind']}' AND ref_id=OLD.id"
+                body = _del
+            elif op == "au":
+                # UPDATE 必须「先删旧行再插新行」：旧实现 ai/au 共用同一 INSERT
+                # body ⇒ 每次 UPDATE 追加一条同 ref_id 的索引行，索引无界增长，
+                # 且旧标题/旧正文继续可命中（实体改名后搜旧名仍中）。
+                body = f"{_del}; {_ins}"
             else:
-                body = (f"INSERT INTO {_FTS_TABLE} (kind, ref_id, title, body) "
-                        f"VALUES ('{spec['kind']}', {spec['ref']}, {spec['title']}, {spec['body']})")
+                body = _ins
             conn.execute(f"""CREATE TRIGGER {tname} AFTER {evt} ON {table} BEGIN {body}; END""")
+    # 一次性清理历史重复行（旧触发器留下的），否则存量库仍带重复命中
+    _dups = conn.execute(
+        f"SELECT COUNT(*) FROM (SELECT 1 FROM {_FTS_TABLE} "
+        f"GROUP BY kind, ref_id HAVING COUNT(*) > 1)").fetchone()[0]
+    if _dups:
+        conn.execute(
+            f"DELETE FROM {_FTS_TABLE} WHERE rowid NOT IN "
+            f"(SELECT MAX(rowid) FROM {_FTS_TABLE} GROUP BY kind, ref_id)")
+        logger.info("FTS5 清理历史重复索引行：%d 组 (kind, ref_id)", _dups)
     conn.commit()
     # 主表有数据但索引为空 → 自动重建（首次启用）
     n_idx = conn.execute(f"SELECT COUNT(*) FROM {_FTS_TABLE}").fetchone()[0]

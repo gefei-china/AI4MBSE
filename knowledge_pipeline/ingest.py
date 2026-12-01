@@ -714,8 +714,11 @@ def ingest_document(conn, filename: str, file_type: str, content: bytes,
                              (str(e)[:300], doc_id))
 
                 conn.commit()
-        except Exception as e:
-            logger.warning("失败状态回写失败: %s", e)
+        except Exception as _we:
+            # 内层异常**不能**再绑 `e`：Python 3 在 except 块结束时删除该名字，
+            # 外层 `e` 会被一起抹掉 ⇒ 下面 `str(e)` 抛 UnboundLocalError，
+            # 于是「入库失败」变成 500，parse_status 与 error_msg 反而写不进去。
+            logger.warning("失败状态回写失败: %s", _we)
         return {"doc_id": doc_id, "parse_status": "failed", "chunk_count": 0, "error": str(e)[:200]}
 
 

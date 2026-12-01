@@ -49,6 +49,26 @@ def chunk_text(text: str, size: int = 600, overlap: int = 90, min_chunk: int = 5
     text = re.sub(r"\n{3,}", "\n\n", text or "").strip()
     if not text:
         return []
+    # 参数自证：硬切用 `range(0, len(s), size - overlap)`，step ≤ 0 会抛 ValueError
+    # 或死循环。size 来自配置（chunking_params 的 size_by_type 可能很小），
+    # overlap 由 `max(size // 7, 60)` 算出 ⇒ 小 size 时 overlap 已可能 ≥ size。
+    try:
+        size = int(size)
+        overlap = int(overlap)
+        min_chunk = int(min_chunk)
+    except (TypeError, ValueError):
+        raise ValueError(f"分块参数必须为整数：size={size!r} overlap={overlap!r}")
+    if size < 1:
+        raise ValueError(f"分块 size 必须 ≥ 1（收到 {size}）")
+    if overlap < 0:
+        raise ValueError(f"分块 overlap 必须 ≥ 0（收到 {overlap}）")
+    if overlap >= size:
+        # 收敛而不是报错：调用方传的是配置默认值，直接失败会让整条入库链断掉；
+        # 语义上「重叠 ≥ 块长」等于「永不前进」，取 size//4 仍保留重叠意图。
+        overlap = max(0, size // 4)
+    step = size - overlap
+    if step < 1:  # 双保险（上面已保证 overlap < size）
+        step = 1
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     chunks, buf, buf_len = [], [], 0
 
@@ -76,7 +96,7 @@ def chunk_text(text: str, size: int = 600, overlap: int = 90, min_chunk: int = 5
                     _flush()
                 if len(s) > size:
                     # 单句仍超长：硬切（滑动窗口，相邻块重叠 = overlap）
-                    for i in range(0, len(s), size - overlap):
+                    for i in range(0, len(s), step):
                         chunks.append(s[i:i + size])
                 else:
                     buf.append(s)

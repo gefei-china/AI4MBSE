@@ -455,6 +455,23 @@ class ToolExecutor:
                 "run_id": int(getattr(self, "_flow_run_id", 0) or 0),
                 "task_key": str(getattr(self, "_flow_task_key", "") or ""),
             })
+        # ── web_search / web_fetch：联网检索与抓取（只读，免确认）──
+        #   ⚠️ 三者此前只登记进 BUILTINS、没有分派分支 ⇒ 过得了 `name not in BUILTINS`
+        #   这道闸、又匹配不到任何 `_*_TOOL_NAMES` / `_is_capability`，最终落成
+        #   「未知工具」——而模型会据此去改工具名，方向完全错。本文件与
+        #   `agent/pipeline_parts/tools.py` 必须同序同语义。
+        if name in ("web_search", "web_fetch"):
+            from adapters import web_tools as _wt
+            return _wt.exec_tool(name, arguments or {})
+        # ── save_artifact：AI 显式归档产物（写；conv 由 FlowExecutor 注入）──
+        if name == "save_artifact":
+            from services.tools import artifact_tools as _at
+            return _at.exec_tool(name, arguments or {},
+                                 conversation_id=int(getattr(self, "_flow_conversation_id", 0) or 0))
+        # ── sys_query_*：系统管理域只读查询（用户/角色/权限/审计/监控/会话）──
+        if name.startswith("sys_query_"):
+            from services.tools.sysadmin_tools import exec_tool as _exec_sysadmin
+            return _exec_sysadmin(name, arguments or {})
         # ── 自注册能力（source='capability'）：名字由模型起，无前缀约定，须兜底判定 ──
         try:
             if _is_capability(name):
@@ -462,5 +479,4 @@ class ToolExecutor:
         except Exception:
             pass
         return {"ok": False, "result": f"未知工具: {name}"}
-
 

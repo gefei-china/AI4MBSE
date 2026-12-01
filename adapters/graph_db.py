@@ -693,6 +693,21 @@ class FusekiWriter(GraphDBWriter):
         pass
 
 
+def _prop_key(p) -> str:
+    """谓词 → 合法 Cypher 属性键。
+
+    属性键**不能**由查询参数提供（`SET s.$p = $v` 是语法错误，Neo4j 会直接抛
+    SyntaxError），只能出现在语句文本或映射键里。因此这里做保守归一化：非标识符
+    字符折成 `_`（保留中文），数字开头补前缀，超长截断。
+    """
+    k = re.sub(r"[^\w\u4e00-\u9fff]", "_", str(p or "").strip())
+    if not k:
+        k = "p_unnamed"
+    if k[0].isdigit():
+        k = "p_" + k
+    return k[:64]
+
+
 class Neo4jWriter(GraphDBWriter):
     """Neo4j 属性图适配器（P2 骨架）：懒加载 neo4j driver，Cypher MERGE 写入。
 
@@ -733,10 +748,12 @@ class Neo4jWriter(GraphDBWriter):
                     {"s": s_uri, "o": o_uri, "p": str(d.get("p")),
                      "sn": str(d.get("s")), "on": str(d.get("o") or d.get("o_value"))})
             else:
+                _val = str(d.get("o_value") if d.get("o_value") is not None else "")
+                # 用映射合并（`SET s += $props`）写动态属性键：键来自映射参数，
+                # 既不复用非法语法 `SET s.$p = $v`，也不必把谓词拼进语句文本。
                 self._cypher(
-                    "MERGE (s:Entity {uri:$s}) SET s.$p = $v",
-                    {"s": s_uri, "p": str(d.get("p")),
-                     "v": str(d.get("o_value") if d.get("o_value") is not None else "")})
+                    "MERGE (s:Entity {uri:$s}) SET s += $props",
+                    {"s": s_uri, "props": {_prop_key(d.get("p")): _val}})
             n += 1
         return {"written": n, "meta": 0}
 

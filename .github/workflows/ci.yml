@@ -635,6 +635,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_services_high12.py
 
+      - name: Guard OCR-P0 十条（26 项 + 10 变异：沙箱环境白名单/FTS au 触发器/工具分派可达性/异常变量遮蔽/Cypher 属性键）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_services_high13.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）
