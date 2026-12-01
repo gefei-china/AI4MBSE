@@ -96,6 +96,20 @@ def expected_base_triples(conn, project_id=None) -> set:
     return {ln.strip() for ln in ttl.splitlines() if ln.strip().endswith(" .")}
 
 
+#: `services.sparql_sync.entity_lines` 把这些类型的属性值输出成**裸 token**
+#: （`5` / `1.5` / `true`），而 SPARQL JSON 会回 `type=literal` +
+#: `datatype=xsd:integer`。若照 JSON 原样拼成 `"5"^^<...#integer>`，
+#: 与 builder 的行永远不相等 ⇒ 精确档对任何含数值属性的库**恒报 stale**
+#: （假告警，重灌循环也修不好 —— 两边口径本来就不同）。
+_XSD = "http://www.w3.org/2001/XMLSchema#"
+_XSD_BARE = {
+    "integer", "int", "long", "short", "byte",
+    "nonNegativeInteger", "positiveInteger", "negativeInteger",
+    "unsignedInt", "unsignedLong", "unsignedShort", "unsignedByte",
+    "decimal", "double", "float", "boolean",
+}
+
+
 def _binding_term(b: dict) -> str:
     """SPARQL JSON  binding → N-Triples 词项（与 builder 输出同一文本口径）。"""
     t = b.get("type")
@@ -105,13 +119,25 @@ def _binding_term(b: dict) -> str:
     if t == "bnode":
         return "_:" + v
     if t == "literal":
-        s = '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+        raw_v = str(v)
+        s = '"' + raw_v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
         dt = b.get("datatype")
         lang = b.get("xml:lang") or b.get("lang")
         if dt:
-            s += "^^<" + dt + ">"
-        elif lang:
-            s += "@" + lang
+            local = dt[len(_XSD):] if dt.startswith(_XSD) else None
+            if local in _XSD_BARE:
+                # builder 侧是裸 token：数值原样、布尔小写
+                return raw_v.lower() if local == "boolean" else raw_v
+            if local == "string":
+                # builder 侧是裸 `"text"`（无 ^^xsd:string）。Jena/Fuseki 对普通
+                # 字符串字面量常回 xsd:string ⇒ 照抄 datatype 会恒不相等。
+                return s
+            return s + "^^<" + dt + ">"
+        if lang:
+            # builder 不产带语言标记的字面量（`_ttl_escape` 只加引号）。
+            # 这里保留 @lang：带 lang 的行只可能来自外部写入 —— 若期望侧确实
+            # 产出过无 lang 的同一文本，报 missing 是**真实不一致**，不该被抹平。
+            return s + "@" + lang
         return s
     return "<" + str(v) + ">"
 

@@ -89,6 +89,26 @@ def _empty_entry() -> dict:
     }
 
 
+def _fetch_dicts(conn, sql, params=()):
+    """执行查询并统一成 dict 行（兼容 sqlite3.Row / tuple 两种连接）。
+
+    ⚠️ 原实现在各处分别写 `dict(r) if hasattr(r, "keys") else {}` 或 `r["id"]`：
+       bare 连接（未设 row_factory）返回 tuple ⇒ 前者得到 {} 被 `if not d: continue`
+       **整表跳过**，后者直接 TypeError 被外层 except 吞 ⇒ 注册表映射 / agent 名 /
+       MCP 工具归属全为空，而调用方看到的是"这些能力没被登记、没有主"。
+       统一成按 cursor.description 组装，两种连接都正确。
+    """
+    cur = conn.execute(sql, params)
+    cols = [d[0] for d in (cur.description or ())]
+    out = []
+    for r in cur.fetchall():
+        if hasattr(r, "keys"):
+            out.append(dict(r))
+        else:
+            out.append(dict(zip(cols, r)))
+    return out
+
+
 def collect_declared(conn) -> dict:
     """汇总 4 条**声明入口**。
 
@@ -335,17 +355,19 @@ def collect_plugin_usage(conn) -> dict:
     # agents / mcp_servers 的 id→名、名→工具
     agent_names: dict = {}
     try:
-        for r in conn.execute("SELECT id, name, display_name FROM agents").fetchall():
-            agent_names[int(r["id"])] = (r["name"] or "", r["display_name"] or "")
+        for d in _fetch_dicts(conn, "SELECT id, name, display_name FROM agents"):
+            agent_names[int(d["id"])] = (d.get("name") or "", d.get("display_name") or "")
     except Exception:
         pass
     server_tools: dict = {}
     try:
         from core.capability_registry import extract_mcp_tool_names
-        for r in conn.execute("SELECT name, tools, capabilities, server_info, tool_meta "
-                              "FROM mcp_servers").fetchall():
-            server_tools[r["name"]] = extract_mcp_tool_names(
-                r["capabilities"], r["server_info"], r["tool_meta"]) or _json_list(r["tools"])
+        for d in _fetch_dicts(conn, "SELECT name, tools, capabilities, server_info, tool_meta "
+                               "FROM mcp_servers"):
+            server_tools[d["name"]] = (
+                extract_mcp_tool_names(d.get("capabilities"), d.get("server_info"),
+                                       d.get("tool_meta"))
+                or _json_list(d.get("tools")))
     except Exception:
         pass
 
@@ -475,12 +497,11 @@ def build_ledger(conn, days: int = 30) -> dict:
     rows = []
     reg_names = set()
     try:
-        reg_rows = conn.execute(
-            "SELECT * FROM capability_registry ORDER BY kind, capability_id").fetchall()
+        reg_rows = _fetch_dicts(
+            conn, "SELECT * FROM capability_registry ORDER BY kind, capability_id")
     except Exception:
         reg_rows = []
-    for r in reg_rows:
-        d = dict(r) if hasattr(r, "keys") else {}
+    for d in reg_rows:
         if not d:
             continue
         cid = d.get("capability_id") or ""

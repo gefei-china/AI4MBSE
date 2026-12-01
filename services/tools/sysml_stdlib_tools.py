@@ -59,8 +59,13 @@ _PKG_RE = re.compile(r"^\s*(?:standard\s+library\s+)?package\s+(\w+)\s*\{", re.M
 #   判据：`tools/verify/verify_stdlib_index_coverage.py`（含变异自证）。
 _DEF_RE = re.compile(
     r"^[ \t]*(?P<kind>(?:[a-z]\w*\s+)*?def)\s+(?P<name><[^>\n]+>|\w+)"
-    r"(?:\s*:\s*(?P<typed>[^:>{\n]+?))?"
-    r"(?:\s*:\s*(?P<sp>[^:>{\n]+?))?"
+    # ⚠️ 2026-12-01（services 定向扫描 high）：`typed` 原来是**懒量词且后面全是可选组**，
+    #   正则引擎在最短路成功即停 ⇒ `attribute def X : MassUnit {` 的 typed 只捕到 "M"，
+    #   其余被尾部 `[^\n{;]*` 吃掉；更糟的是 `attribute def X : MassUnit :> Base` 也因
+    #   "已成功"而再也走不到 parent 分支 ⇒ 继承链丢失。补一条 lookahead 逼 typed 跑到
+    #   真正的终止符（`:` / `{` / `;` / 行尾）。`sp` 同款，一并修。
+    r"(?:\s*:\s*(?P<typed>[^:>{\n;]+?)(?=\s*[:{;]|$))?"
+    r"(?:\s*:\s*(?P<sp>[^:>{\n;]+?)(?=\s*[:{;]|$))?"
     r"(?:\s*:\s*>\s*(?P<parent>[\w:]+?)\s*(?=[{\s;]|$))?"
     r"(?:\s*:\s*>>\s*(?P<redf>[\w:]+?)\s*(?=[{\s;]|$))?"
     r"[^\n{;]*\{?", re.M)
@@ -146,6 +151,48 @@ def _fmt_pkgs(idx, limit=60):
         out.append(f"  · {name:32} {n:4} 成员  [{kinds}]  ← {f}")
     if len(rows) > limit:
         out.append(f"  …… 另有 {len(rows) - limit} 个包，可用 package 参数指定")
+    return "\n".join(out)
+
+
+def _fmt_search(idx, query, limit=40):
+    """按子串检索标准库（契约参数 `query` 的真实实现）。
+
+    ⚠️ 原实现把 `query` 写进 `_known` 却从不读取 ⇒ `sysml_stdlib_meta(query="Mass")`
+       拿回**全部包清单**，而且因为 query 在 `_known` 里，连"参数不在契约里"的提示
+       都不给 —— 一次静默空操作，模型会以为"标准库里没有 Mass"。
+    """
+    q = str(query or "").strip().lower()
+    if not q:
+        return "query 为空：请给出要检索的包名/成员名片段，或用 package 参数列某包成员。"
+    pkg_hits = [(n, len(p["members"]), p["file"])
+                for n, p in idx["packages"].items() if q in n.lower()]
+    mem_hits = []
+    for n, p in idx["packages"].items():
+        for m in p["members"]:
+            if q in str(m.get("name") or "").lower():
+                mem_hits.append((m.get("name"), m.get("kind"), n,
+                                 m.get("typed") or "", m.get("parent") or ""))
+    out = ['【SysML 标准库检索】query="%s"（子串，不区分大小写）' % query, ""]
+    if pkg_hits:
+        out.append("命中包 %d 个：" % len(pkg_hits))
+        for n, cnt, f in pkg_hits[:limit]:
+            out.append("  · %-32s %4d 成员  ← %s" % (n, cnt, f))
+        out.append("")
+    if mem_hits:
+        out.append("命中成员 %d 个（前 %d）：" % (len(mem_hits), min(len(mem_hits), limit)))
+        for name, kind, pkg, typed, parent in mem_hits[:limit]:
+            extra = []
+            if typed:
+                extra.append(": " + typed)
+            if parent:
+                extra.append(":> " + parent)
+            out.append("  · %-28s [%s] %s%s" % (name, kind, pkg, "".join(extra)))
+        if len(mem_hits) > limit:
+            out.append("  …… 另有 %d 个，请缩小关键词" % (len(mem_hits) - limit))
+        out.append("")
+    if not pkg_hits and not mem_hits:
+        out.append("⚠️ 未命中任何包或成员。这不代表标准库缺该元类 —— 报『未找到』时"
+                   "请如实说明『检索未命中』，不要臆造元类名；可改用 package 参数看语义相近的包。")
     return "\n".join(out)
 
 
@@ -283,6 +330,9 @@ def _stdlib_meta(args):
         text = _fmt_one(idx, name)
     elif pkg:
         text = _fmt_members(idx, pkg)
+    elif str(args.get("query") or "").strip():
+        # _known 里列了 query 就必须真的用它（否则是"看起来成功的空操作"）
+        text = _fmt_search(idx, args.get("query"))
     else:
         text = _fmt_pkgs(idx)
 

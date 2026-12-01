@@ -315,21 +315,25 @@ def _apply_head(conn, rule_id, h, b):
         obj_id = obj["id"] if isinstance(obj, dict) else obj
         return {"rule_id": rule_id, "fact_type": "ObjectPropertyAssertion",
                 "subject": subj_id, "predicate": pred, "object": obj_id, "confidence": 1.0}
-    # data 属性
-    subj = None
-    for arg in args:
-        if is_var(arg) and arg in b:
-            subj = b[arg]
-            break
+    # data 属性：形参顺序是 (subject, value)，主语**只能**是 args[0]。
+    # ⚠️ 原实现「取第一个已绑定变量当主语」，于是 `dataProp(?x, ?y)` 在 body 只绑到
+    #   ?y 时把 ?y 当主语，宾语又 `b.get(args[1], args[1])` 回落成字面量 '?y'
+    #   ⇒ 推出的 DataPropertyAssertion 主语错、宾语是一个变量名字符串
+    #   （与 relation 分支同一类缺陷，但那支已修，这支漏了）。
+    subj = b.get(args[0]) if is_var(args[0]) else args[0]
     if subj is None:
         return None
     subj_id = subj["id"] if isinstance(subj, dict) else subj
-    obj = None
-    if len(args) >= 2:
-        obj = b.get(args[1], args[1]) if is_var(args[1]) else strip_literal(args[1])
+    if len(args) < 2:
+        # 单参数 head：宾语留空（历史行为，不在此改变语义）
+        return {"rule_id": rule_id, "fact_type": "DataPropertyAssertion",
+                "subject": subj_id, "predicate": pred, "object": "", "confidence": 1.0}
+    obj = b.get(args[1]) if is_var(args[1]) else strip_literal(args[1])
+    if obj is None:
+        return None                      # 未绑定变量 ⇒ 本条事实不成立（不回退成 '?y'）
     return {"rule_id": rule_id, "fact_type": "DataPropertyAssertion",
             "subject": subj_id, "predicate": pred,
-            "object": str(obj) if obj is not None else "", "confidence": 1.0}
+            "object": str(obj), "confidence": 1.0}
 
 
 def materialize(conn: sqlite3.Connection, rules: list) -> list:

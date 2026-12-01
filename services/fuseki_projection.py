@@ -123,13 +123,19 @@ def capture_before(conn, kind: str, obj_id) -> set:
 
 
 def mark(conn, kind: str, obj_id, before: set) -> None:
-    """登记待投影差量。同一对象多次写：保留**首次** before，after 由 flush 现场取。"""
+    """登记待投影差量。同一对象多次写：**保留首次 before**，after 由 flush 现场取。
+
+    ⚠️ 原实现 `pending[key]["before"] |= before` 把后一次的 before 并进第一次的
+      基线，而 docstring 写的是"保留首次"。合并会直接吃掉增量：同一对象写两次
+      （先新增行 X，再改别的字段），第二次的 before 已含 X ⇒ 基线里出现 X，
+      `delta(before, after)` 认为 X 本来就在 ⇒ X **永远不会被投影到 Fuseki**
+      （图库缺行且没有任何报错）。
+    """
     pending = _PENDING.setdefault(conn, {})
     key = (kind, str(obj_id))
-    if key in pending:
-        pending[key]["before"] |= set(before or set())
-    else:
+    if key not in pending:
         pending[key] = {"before": set(before or set())}
+    # 已存在 ⇒ 基线一字不动（后一次写入的差量由同一条 after 一起覆盖）
 
 
 def discard(conn) -> None:

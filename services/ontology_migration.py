@@ -74,8 +74,22 @@ def _xsd_convert(v, to_type):
     """属性值类型转换（op=convert_prop_values 用）。成功返回新值，失败返回 None。"""
     try:
         if to_type in ("int", "integer"):
-            f = float(str(v))
-            return int(f) if f == int(f) else None
+            # ⚠️ 原实现 `int(float(str(v)))`：>2^53 的整数被浮点截断
+            #   （1234567890123456789 → 1234567890123456768），转完是**另一个数**，
+            #   而且 dry-run 会把它算成"可转换"，于是静默写坏数据。
+            #   先按十进制整数解析（无损），失败再退到浮点路径兼容 "1e3"/"12.0"。
+            if isinstance(v, bool):
+                return int(v)
+            if isinstance(v, int):
+                return v
+            if isinstance(v, float):
+                return int(v) if float(v).is_integer() else None
+            s = str(v).strip()
+            try:
+                return int(s, 10)
+            except ValueError:
+                f = float(s)
+                return int(f) if f.is_integer() else None
         if to_type in ("decimal", "float", "double"):
             return float(str(v))
         if to_type == "boolean":
