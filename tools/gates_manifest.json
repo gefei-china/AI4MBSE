@@ -3514,6 +3514,12 @@
          "tier": "pr",
          "timeout": 180,
          "reason": "services 定向扫描 high 第六批 9 条（工具参数/导出/队列/注册）：① sysml_import_graph_tools 用 bool(args['confirm']) 判确认，\"false\"/\"0\" 均为真 ⇒ 预览调用直接写库（该工具无撤销）；抽出 _as_bool 只认 true/1/yes/on/是 与非零数字。② sysadmin_tools.q_perms 构造英文 key 的行却用中文表头当 key 渲染 ⇒ 角色权限表全空单元格；显式传 keys。③ code_tools._clamp_timeout 只判 <=0，float('nan')/inf 原样透给 subprocess 超时；非有限值回默认。④ coverage_tools 异常关系统计只按 branch 过滤，_load_graph 已带 project_id ⇒ 多项目库把别项目断链算进本项目；补同口径过滤。⑤ report_generator.export_pdf 的标题/元数据/小标题裸拼进 ReportLab Paragraph（XML 解析）⇒ 含 <b>/< 时整份 PDF 抛 ParseError 或注入标记；统一 _esc_xml。⑥ replan_health.protect_explicit_required 用 dict(t['config']) ⇒ config 为 JSON 字符串时 ValueError 整条计划崩；按 dict/JSON 字符串分流。⑦ conv_summary._build_prompt 尾部窗口 msgs[-4:] 在 4~6 条消息时与 head 重叠 ⇒ 同一句进 prompt 两次；tail 从 head 末尾之后取。⑧⑨ register_alternatives_tools / register_sysml_check_tools 的 resolve_bindings 吞掉规则发现异常，而返回值决定 main 的差集清理要删哪些 agent_tools 行 ⇒ schema 漂移时规则派生的绑定被静默全删；改 fail-closed 抛 RuntimeError。判据 17 项 + 8 组变异自证。实测 17/17；pytest 184 passed；conv_summary_fallback 10/0；verify_scan_w4_fixes 14/0（D1 判据随心跳函数抽取同步）。"
+      },
+      {
+         "script": "verify_services_high7.py",
+         "tier": "pr",
+         "timeout": 180,
+         "reason": "services 定向扫描 high 第七批 5 条（沙箱收尾/工单认领/改名/收编/记忆投影），共性都是『两步之间没有原子性、没有按真实键比较』：① sandbox.evaluate 把 RUN_DONE 落账后的 progress 回调与 repo.get_run() 留在同一个 try ⇒ 回调抛异常时 except 再 finish_run(RUN_FAILED)，把已完成运行改判失败并丢 verdict；改为落账后置 _finalized，收尾异常只记日志。② event_service.claim_for_execute 是 check-then-act：两个 worker 同读 open 都写 running ⇒ 同一工单并发执行、observe 期『写库 0 条』判据失效；event_repo.set_workitem_state 增加 expected_state（CAS），rowcount=0 返回 state_raced。③ norm_apply._apply_rename_code 逐个 sub 链式替换：{A→B, B→C} 会把 A 直接变成 C（用户只要求 A→B）；改为单趟 alternation + 回调映射。④ artifact_ingest 查重判据拿 documents.id 与 artifacts.id 比，数值碰巧相等就跳过归属查询 ⇒ 别的产物的近重复被当成本产物旧版本放行；只按 source_artifact_id 判归属。⑤ memory_stats._recallable 的 WHERE 按实际列兜底、SELECT 却硬写 mem_topic/access_count/embed_version ⇒ 老库缺列时整条查询 OperationalError，周报没有分母；投影列也按 cols 拼。判据 10 项 + 5 组变异自证。实测 10/10；pytest 184 passed；verify_event_driven / verify_sandbox / verify_ingest_tx 无回归（verify_event_type_split S3b 为改动前即红的既有问题）。"
       }
    ]
 }

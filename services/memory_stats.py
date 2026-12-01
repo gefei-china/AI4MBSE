@@ -59,8 +59,13 @@ def _recallable(conn) -> list:
         where.append("COALESCE(superseded_by,0)=0")
     if "valid_to" in cols:
         where.append("(valid_to IS NULL OR TRIM(valid_to)='')")
-    _sel = ["id", "content", "embedding", "embed_version", "access_count", "mem_topic",
-            "created_at"]
+    # ★ 2026-12-01（services 定向扫描 high）：投影列也要按**实际列**拼。
+    #   WHERE 已按 cols 兜了缺列，SELECT 却硬写 mem_topic/access_count/embed_version
+    #   ⇒ 老库/夹具缺任一列时整条查询 OperationalError，周报直接拿不到分母。
+    _sel = [c for c in ("id", "content", "embedding", "embed_version", "access_count",
+                        "mem_topic", "created_at") if c in cols]
+    if "id" not in _sel:
+        _sel.insert(0, "id")          # id 是主键，正常必有；缺失时也让 SQL 如实报错
     if {"scope_type", "scope_id"} <= cols:
         _sel += ["scope_type", "scope_id"]
     sql = ("SELECT " + ", ".join(_sel) + " FROM agent_memory WHERE " + " AND ".join(where)

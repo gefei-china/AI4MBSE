@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shlex
@@ -62,6 +63,8 @@ import sys
 import tempfile
 import time
 from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
 
 # ── 产品契约常量（API/门禁/前端三方共用，勿在调用处另写字面量）─────────────
 VERDICT_PASS = "pass"
@@ -512,6 +515,12 @@ def evaluate(conn, run_id: int, *, job: Optional[dict] = None,
     key = next(iter((shadow.get(section) or {}).keys()), "")
     repo.mark_running(int(run_id))
     tmpdir = ""
+    # ★ 2026-12-01（services 定向扫描 high）：`finish_run` 是无条件 UPDATE。
+    #   原实现把 RUN_DONE 落账之后的 progress 回调与 repo.get_run() 留在同一个 try 里
+    #   ⇒ 回调一旦抛异常，except 会再 finish_run(RUN_FAILED) 把**已完成的运行改判失败**
+    #   （verdict 与门禁结果全部丢失，作业重试还会看到终态 failed）。
+    #   ⇒ 落账后置 _finalized；except 只在未落账时改判，收尾异常只记日志。
+    _finalized = False
     snap_before = _source_fingerprint()
     try:
         if progress:
@@ -571,10 +580,20 @@ def evaluate(conn, run_id: int, *, job: Optional[dict] = None,
         repo.finish_run(int(run_id), status=RUN_DONE,
                         verdict=verdict["verdict"],
                         summary_json=json.dumps(summary, ensure_ascii=False))
+        _finalized = True
         if progress:
-            progress(100, "完成：%s（%s）" % (verdict["verdict"], verdict["reason"] or "无回归"))
+            try:
+                progress(100, "完成：%s（%s）" % (verdict["verdict"], verdict["reason"] or "无回归"))
+            except Exception as _pe:              # noqa: BLE001
+                # 进度回调是 UI 侧代码：它坏了不能把已完成的运行改判失败
+                logger.warning("沙箱进度回调异常（运行已完成，不改判）: %s", _pe)
         return repo.get_run(int(run_id))
     except Exception as e:                              # noqa: BLE001
+        if _finalized:
+            # 落账之后的收尾异常（回调/get_run）不改判，如实返回当前记录
+            logger.warning("沙箱收尾异常（运行已完成，不改判）: %s: %s",
+                           type(e).__name__, str(e)[:200])
+            return repo.get_run(int(run_id))
         repo.finish_run(int(run_id), status=RUN_FAILED, verdict="",
                         summary_json=json.dumps(
                             {"error": "%s: %s" % (type(e).__name__, str(e)[:400])},

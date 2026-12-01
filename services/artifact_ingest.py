@@ -146,7 +146,11 @@ def ingest_artifact(conn, artifact_id: int, knowledge_category: str = "",
         return {"ok": False, "error": "产物无可序列化内容（无落盘文件/sections/preview）"}
     # ① 查重（防近重复污染检索池；同产物再收编 = 版本升级，直接放行走取代链）
     sim = find_similar(conn, content)
-    if sim and not override and sim.get("similar_doc_id") != a.get("id"):
+    # ★ 2026-12-01（services 定向扫描 high）：原判据 `sim.similar_doc_id != a["id"]`
+    #   拿 **documents.id** 与 **artifacts.id** 比 —— 两个自增序列毫无关系。
+    #   一旦数值碰巧相等就跳过下面的归属查询，把"别的产物的近重复"当成
+    #   "本产物的旧版本"放行（版本升级的豁免被误用）。归属只认 source_artifact_id。
+    if sim and not override:
         prev = conn.execute(
             "SELECT id FROM documents WHERE source_artifact_id=? AND id=?",
             (artifact_id, sim["similar_doc_id"])).fetchone()

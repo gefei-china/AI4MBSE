@@ -170,18 +170,29 @@ def _apply_rename_views(views: dict, rename: dict) -> tuple:
 
 
 def _apply_rename_code(code: str, rename: dict) -> str:
-    """V2 源码改名：按词边界替换，长名优先（避免子串误伤）。"""
+    """V2 源码改名：按词边界替换，长名优先（避免子串误伤）。
+
+    ★ 2026-12-01（services 定向扫描 high）：必须**单趟同时替换**。
+      原实现按 old 逐个 sub：A→B 改完后，下一轮 B→C 又把刚生成的 B 改成 C
+      ⇒ 链式改名（A→B、B→C 同时存在于词表）会把 A 直接变成 C，
+      而用户只要求 A 改成 B。单趟 alternation 保证每个位置只按"原文"匹配一次。
+    """
     if not code or not rename:
         return code or ""
-    out = code
-    for old in sorted(rename.keys(), key=len, reverse=True):
-        new = rename[old]
-        try:
-            out = re.sub(r"(?<![" + _WORD + r"])" + re.escape(old) + r"(?![" + _WORD + r"])",
-                         new.replace("\\", "\\\\"), out)
-        except Exception:
-            out = out.replace(old, new)
-    return out
+    names = [n for n in sorted(rename.keys(), key=len, reverse=True) if n]
+    if not names:
+        return code
+    pat = re.compile(r"(?<![" + _WORD + r"])(?:"
+                     + "|".join(re.escape(n) for n in names)
+                     + r")(?![" + _WORD + r"])")
+
+    def _sub(m):
+        return str(rename.get(m.group(0), m.group(0)))
+
+    try:
+        return pat.sub(_sub, code)
+    except Exception:
+        return code
 
 
 # ────────────────────────────── 词库同步（概念层） ──────────────────────────────

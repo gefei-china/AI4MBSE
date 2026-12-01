@@ -172,18 +172,28 @@ class EventRepo(BaseRepo):
         return self.rows(sql, params)
 
     def set_workitem_state(self, wid: str, state: str, result: str = "",
-                           error: str = "") -> int:
+                           error: str = "", expected_state: str = "") -> int:
         """改工单状态。**状态机判定在 service 层做**，这里只落库。
 
         ⚠️ 同时刷新 `updated_at`（停滞检测的判据基准）。
         ⚠️ 时间戳用 SQLite 的 CURRENT_TIMESTAMP（**UTC**）——
            与本仓其它表一致；⚠️ 不可用 Python datetime.now()（本地时间 UTC+8）
            ⇒ 与 CURRENT_TIMESTAMP 相减会凭空多 8 小时（`agent/orch_checkpoint.py` 同源坑）。
+
+        ★ 2026-12-01：新增 `expected_state`（CAS）。"读状态 → 判定 → 写状态"两步之间
+          没有锁，两个 worker 都能读到 open 再各自写 running；带期望态后第二条
+          UPDATE 的 rowcount=0，调用方据此得知"没抢到"（返回 0）。
         """
-        cur = self.conn.execute(
-            "UPDATE ev_workitems SET state=?, result=?, error=?, "
-            "updated_at=CURRENT_TIMESTAMP WHERE id=?",
-            (state, result, error, wid))
+        if expected_state:
+            cur = self.conn.execute(
+                "UPDATE ev_workitems SET state=?, result=?, error=?, "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=? AND state=?",
+                (state, result, error, wid, expected_state))
+        else:
+            cur = self.conn.execute(
+                "UPDATE ev_workitems SET state=?, result=?, error=?, "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (state, result, error, wid))
         self.conn.commit()
         return cur.rowcount
 

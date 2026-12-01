@@ -234,7 +234,13 @@ class EventService:
         ok, why = decide_workitem_transition(wi.get("state", "open"), "running")
         if not ok:
             return {"ok": False, "reason": why, "state": wi.get("state")}
-        self.repo.set_workitem_state(workitem_id, "running")
+        # ★ 2026-12-01（services 定向扫描 high）：判定与写入之间必须用**期望态 CAS**。
+        #   原实现 check-then-act：两个 worker 同时读 open → 都判定可执行 →
+        #   都写 running → 同一个工单被并发执行（observe 期"写库 0 条"的判据失效）。
+        n = self.repo.set_workitem_state(workitem_id, "running",
+                                         expected_state=str(wi.get("state") or ""))
+        if not n:
+            return {"ok": False, "reason": "state_raced", "state": wi.get("state")}
         return {"ok": True, "reason": why, "state": "running",
                 "action": wi.get("action", "")}
 
