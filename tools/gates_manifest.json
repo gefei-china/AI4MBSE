@@ -3588,6 +3588,12 @@
          "reason": "OCR P2 第八批：planner 死代码与统计口径。① _orch_error 死状态删除（写 3 处读 0 处：common 初始化 + orchestration 两处赋值，全仓含门禁零读取点）——logger.warning 已是留痕，不再保留无人消费的字段。② _last_direct_delivery 死状态删除（写 4 处读 0 处；docstring 声称「观测/门禁用」为假）——直答区是否前置的唯一事实源是正文本身；决策逻辑（ensure_direct_delivery/dedupe/collapse/ordfix）原样保留。③ 编排可观测点口径统一：`[orch-batch]` 原 print(flush=True) 在服务部署下不进日志聚合，改 logger.info（与同文件 write_scope 的 mbse.planner 口径一致）。④ 汇总前写确认入队失败原静默 fail-open（_n_queued=0 无痕）——子任务暂存的平台写入不进人工确认单，表现为「写操作没生效」却无从归因；改 warning 留痕。判据 14 项（含 4 组变异自证：恢复死字段赋值/恢复 print/恢复静默 fail-open，源码级可区分断言）。实测 14/0。"
       },
       {
+         "script": "verify_p2_residual_cluster.py",
+         "tier": "pr",
+         "timeout": 120,
+         "reason": "OCR P2 第九批：图库删除 IRI 口径 / 出站 API 失败回退 / 熔断单调钟 / 插件授权管理员真源。① graph_db 三个后端按名删除此前与写入侧 ent_uri 口径不一致：Pyoxigraph 未 percent-encode 的中文前缀恒不命中、Fuseki 裸拼名漏 loc_key 归一、MockWriter 拿原始名比 IRI 键恒删 0；统一复用 ent_uri（loc_key 归一 + local 编码）并保留完整 IRI 精确删除。② web_tools API 异常改返回 None 且 warning 留痕；「已配置但空结果」也只降级——web_search 仅在 ok=True 时短路，失败原因并入错误清单后继续免费引擎链（此前一次超时/空结果就让整条可用链短路）。③ llm/circuit_breaker 的 deadline 算术从墙钟 time.time 改为单调钟 time.monotonic（NTP 校时/手动改时间不再把 OPEN 窗口提前或拉长）；假时钟 OPEN→HALF_OPEN→CLOSED 状态机不回退。④ plugin_system/store/queries.grant_visible 的 inline 管理员判据改走 base.is_admin 真源（原判据漏掉 ai_studio:publish 的内容级管理员，与其可编辑/可删除身份自相矛盾）。判据 26 项（20 行为 + 6 变异自证：裸前缀/Mock 裸名/非 None 即短路/墙钟/内联权限），变异后对应判据均翻红。运行时验证：真 pyoxigraph 内存库中文/标点实体删除、真 FusekiWriter 捕获查询文本、真 MockWriter、伪 API 超时与空结果驱动 web_search 全链、真 CircuitBreaker 假时钟状态机、真 SQLite 授权表。实测 26/0。"
+      },
+      {
          "script": "verify_p2_plugin_store_misc.py",
          "tier": "pr",
          "timeout": 180,

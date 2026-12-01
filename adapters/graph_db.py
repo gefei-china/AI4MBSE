@@ -277,7 +277,11 @@ class PyoxigraphWriter(GraphDBWriter):
             if str(s).startswith(NS_ENT):
                 uris = [str(s)]
             else:
-                prefix = NS_ENT + loc_key(s)
+                # 2026-12-01 OCR P2：前缀必须与写路径同一口径——写侧 IRI 由
+                # `ent_uri(...)` 统一构造（loc_key 归一 + local percent-encode），
+                # 原 `NS_ENT + loc_key(s)` 保留中文原字符 ⇒ strstarts 恒不命中，
+                # 中文实体静默删 0。直接复用 ent_uri，避免两处编码规则漂移。
+                prefix = ent_uri(s)
                 rows = self.query_sparql(
                     'SELECT DISTINCT ?s WHERE { GRAPH ?g { ?s ?p ?o . '
                     'FILTER(strstarts(str(?s), "' + prefix + '")) } }', limit=200)
@@ -554,7 +558,9 @@ class FusekiWriter(GraphDBWriter):
             if str(s).startswith(NS_ENT):
                 uris = [str(s)]
             else:
-                prefix = NS_ENT + str(s)
+                # 2026-12-01 OCR P2：与 FusekiWriter._subj 的 ent_uri 口径对齐
+                # （loc_key 归一名 + percent-encode），原裸拼前缀漏归一化/编码。
+                prefix = ent_uri(s)
                 rows = self.query_sparql(
                     'SELECT DISTINCT ?s WHERE { GRAPH ?g { ?s ?p ?o . '
                     'FILTER(strstarts(str(?s), "' + _iri_encode(prefix) + '")) } }')
@@ -656,14 +662,23 @@ class FusekiWriter(GraphDBWriter):
             return []
 
     def query_bind(self, query: str, binds: dict, limit: int = 50) -> list:
-        """Fuseki HTTP 无 substitutions——把绑定项注入查询文本（IRI 编码）。"""
+        """Fuseki HTTP 无 substitutions——把绑定项注入查询文本（IRI 编码）。
+
+        ⚠️ 2026-12-01 OCR P2：裸 `str.replace("?s", ...)` 是前缀不安全的 ——
+        绑定 `s` 会把 `?subject`/`?s_id` 也替换掉（产出 `<iri>ject` 这类坏查询）。
+        改用词边界正则：变量名后必须紧跟非 word 字符。
+        """
+        import re as _re
         q = query
         for k, v in (binds or {}).items():
             cls = type(v).__name__.lower()
             if "namednode" in cls:
-                q = q.replace(f"?{k}", f"<{_iri_encode(v.value)}>")
+                _rv = f"<{_iri_encode(v.value)}>"
             else:
-                q = q.replace(f"?{k}", f'"{_nt_escape(getattr(v, "value", ""))}"')
+                _rv = f'"{_nt_escape(getattr(v, "value", ""))}"'
+            # lambda 替换：_rv 里的 `\"` 等转义不再被 re.sub 当替换转义二次处理
+            q = _re.sub(r"\?" + _re.escape(str(k)) + r"(?![A-Za-z0-9_])",
+                        lambda _m, _rv=_rv: _rv, q)
         return self.query_sparql(q, limit)
 
     def export_nq(self, path: str) -> int:
@@ -837,8 +852,12 @@ class MockWriter(GraphDBWriter):
 
     def delete_subjects(self, subjects: list, graph: str = "dev") -> dict:
         before = len(self._data)
+        # 2026-12-01 OCR P2：Mock 也必须与写入侧 ent_uri 同口径——原比较用
+        # 原始名称，而 _data 的键是 ent_uri(...) 生成的 IRI，按名删除恒 0。
+        targets = {str(s) if str(s).startswith(NS_ENT) else ent_uri(s)
+                   for s in subjects}
         self._data = {k: v for k, v in self._data.items()
-                      if str(k[1]) not in {str(s) for s in subjects}}
+                      if str(k[1]) not in targets}
         return {"deleted": before - len(self._data)}
 
     def query_sparql(self, query: str, limit: int = 50) -> list:

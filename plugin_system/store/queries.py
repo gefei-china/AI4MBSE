@@ -191,7 +191,10 @@ def grant_visible(conn, plugin_id, user):
         return True
     role_name = (user or {}).get("role_name") or ""
     dept = (user or {}).get("department") or ""
-    is_admin = bool((user or {}).get("permissions") and (user["permissions"].get("admin")))
+    # 2026-12-01 OCR P2：管理员放行必须走 `base.is_admin` 真源 —— 原内联
+    # `bool(permissions["admin"])` 比真源窄（ai_studio:publish 的创作者按真源
+    # 是内容级管理员，这里却看不见受限授权条目，与其可编辑/可删除矛盾）。
+    _adm = is_admin(user)
     for g in grants:
         if g["target_type"] == "all":
             return True
@@ -199,7 +202,7 @@ def grant_visible(conn, plugin_id, user):
             return True
         if g["target_type"] == "team" and g["target_id"] == dept:
             return True
-    return is_admin
+    return _adm
 
 
 def list_market(conn, user, ptype="", q="", sort="hot"):

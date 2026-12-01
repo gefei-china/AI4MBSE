@@ -16,6 +16,7 @@
 """
 import http.cookiejar
 import html as _html
+import logging
 import re
 import urllib.parse
 import urllib.request
@@ -280,7 +281,13 @@ def _api_search(query: str, limit: int) -> dict | None:
         lines.append("（信息来自互联网搜索，注意核对时效与来源）")
         return {"ok": True, "result": "\n".join(lines)}
     except Exception as e:    # noqa: BLE001
-        return {"ok": False, "result": f"{provider} API 调用失败: {type(e).__name__}: {str(e)[:120]}"}
+        # 2026-12-01 OCR P2：返回 None（而非 False 结果）—— 一次 API 抖动（超时/
+        # 配额耗尽/key 临时失效）不应让整条可用的免费搜索链短路。调用方对 None
+        # 的语义就是「API 通道本次不可用，继续走引擎链」。
+        logging.getLogger("mbse.web_tools").warning(
+            "%s API 调用失败（回落免费搜索链）: %s: %s",
+            provider, type(e).__name__, str(e)[:120])
+        return None
 
 
 def web_search(args: dict) -> dict:
@@ -293,9 +300,13 @@ def web_search(args: dict) -> dict:
     except Exception:
         limit = 5
     _api = _api_search(query, limit)
-    if _api is not None:
+    if _api is not None and _api.get("ok") is True:
         return _api
     _errs = []
+    if _api is not None:
+        # 2026-12-01 OCR P2：API「已配置但返回空结果」也是本次不可用，
+        # 失败原因并入错误清单后继续走免费链（与异常分支返回 None 同语义）。
+        _errs.append("api: " + str(_api.get("result") or "本次不可用")[:120])
     # 两轮引擎循环：Bing 对代理出口 IP 有**间歇性降级**（同一 URL 时好时坏，
     # 2026-10-17 实测），第一轮全败后隔 3s 重试一轮（只重试 Bing 系）。
     import time as _time

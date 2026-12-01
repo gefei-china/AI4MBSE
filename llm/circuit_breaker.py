@@ -75,8 +75,14 @@ class CircuitBreaker:
         self._tripped = {}         # provider_key -> 最近一次熔断原因（供 UI/日志）
 
     def _t(self) -> float:
-        """当前时间。**仅测试可覆写**（子类化或直接改实例属性）。"""
-        return time.time()
+        """当前时间。**仅测试可覆写**（子类化或直接改实例属性）。
+
+        ⚠️ 2026-12-01 OCR P2：必须用**单调钟** `time.monotonic` —— 墙钟
+        （NTP 校时 / DST / 手动改时间）回拨会让 `now - opened_at` 变负数，
+        OPEN 窗口被拉长或立即进入 HALF_OPEN；向前跳则熔断窗口瞬间过期。
+        熔断的语义是「经过多少秒」，与墙上几点无关。测试注入假时钟的用法不变。
+        """
+        return time.monotonic()
 
     # ── 状态查询 ────────────────────────────────────────────────
     def _state(self, key: str) -> _State:
