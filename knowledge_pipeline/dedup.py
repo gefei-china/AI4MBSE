@@ -81,9 +81,14 @@ def stamp_content_hash(conn, doc_id: int, content: bytes) -> str:
     sha = content_sha256(content)
     if not doc_id or not sha:
         return ""
+    # 事务归属：本函数是上传路径的**旁路**，不得替调用方提交。
+    # 调用方常把「建 documents 行 + 建分块 + 写指纹」放在同一事务里，这里无条件
+    # commit 会把它尚未完成的其他写入一起提交（后续失败就留下半套数据）。
+    _own_tx = not getattr(conn, "in_transaction", False)
     try:
         conn.execute("UPDATE documents SET content_sha256=? WHERE id=?", (sha, int(doc_id)))
-        conn.commit()
+        if _own_tx:
+            conn.commit()
     except Exception as e:
         logger.warning("内容指纹写入失败（不阻断入库）: %s", e)
         return ""

@@ -23,8 +23,17 @@ Anthropic《The components of agent memory》把 `transcripts (a searchable even
 """
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger("mbse.adapters.transcript_fts")
+
 _FTS = "transcript_fts"
 _BODY_CAP = 4000
+
+# 最近一次 MATCH 失败的原因（空串=没失败）。索引损坏与「确实没有证据」在返回值上
+# 长得一样，调用方（core/memory_dream.py 的笔记纠错）据此区分，避免把坏索引当成
+# 「查不到反证」而继续保留未验证笔记。
+LAST_MATCH_ERROR = ""
 
 # kind / 源表 / title 表达式 / body 表达式 / 全量重建 SELECT
 _SOURCES = {
@@ -153,6 +162,8 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
     原兜底返回 `snippet="(LIKE 兜底)"` **占位符**，没有任何正文 ⇒ 上层判定
     「证据里有没有否定词」永远拿不到文本，等于假绿。现在按源表拼真实片段。
     """
+    global LAST_MATCH_ERROR
+    LAST_MATCH_ERROR = ""
     q = (query or "").strip()
     if not q:
         return []
@@ -170,7 +181,12 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
             sql += " ORDER BY rank LIMIT ?"
             args.append(int(limit))
             rows = [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
-        except Exception:
+        except Exception as e:
+            # FTS 索引损坏/虚表结构漂移：不能当成「没有证据」静默返回空。
+            # 留日志 + 全局标记，让上层能区分「查不到」与「查不了」。
+            LAST_MATCH_ERROR = "%s: %s" % (type(e).__name__, str(e)[:200])
+            logger.warning("transcript FTS MATCH 失败（降级 LIKE 兜底）q=%r kind=%r: %s",
+                           q[:40], _k, LAST_MATCH_ERROR)
             rows = []
     if rows:
         return rows

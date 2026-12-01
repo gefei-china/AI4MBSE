@@ -1197,6 +1197,13 @@ class FlowPlannerMixin:
         executed = []
         _plan_error = ""   # ★ 2026-11-04：落库/执行中断的真实原因（此前被 except 吞掉）
         _done_items = []   # T7：已完成子任务结果（供依赖任务注入上下文快照）
+        # ★ 2026-12-01（OCR high）：`_replan_notes` / `_done_lats` 原先在 try **内部**
+        #   初始化，却在 return 的 data 里无条件读取 ⇒ 只要 try 里在它们之前就抛
+        #   （如 `TaskQueue.clear_run` 失败），降级响应本应返回 degraded，实际直接
+        #   抛 NameError ⇒ 调用方拿到 500 而不是「计划失败但已有结论」。
+        #   与 `executed` / `_plan_error` 同置 try 之前，任何路径都有值。
+        _replan_notes: list = []   # 决策摘要（进 data，供审计/前端展示）
+        _done_lats: list = []      # done 任务耗时（M4 预算偏离的滑动窗口）
         try:
             if _given_run_id:
                 TaskQueue.clear_run(conn, run_id)
@@ -1249,8 +1256,8 @@ class FlowPlannerMixin:
                 logging.getLogger("mbse.planner").warning(
                     "重规划决策器不可用（已跳过重规划，执行不受影响）：%s", str(_e)[:160])
                 _rl = None
-            _replan_notes: list = []   # 决策摘要（进 data，供审计/前端展示）
-            _done_lats: list = []      # done 任务耗时（M4 预算偏离的滑动窗口）
+            # _replan_notes / _done_lats 已在 try 之前初始化（见上），此处不再重复定义——
+            # 一旦在此重新初始化为空，反而会把 try 前已有的决策摘要清掉。
             while TaskQueue.pending_count(conn, run_id) > 0 and guard < 200:
                 guard += 1
                 # ── P4 边界点：本批产出刚落库，是「计划还健康吗 / 目标达成了吗」

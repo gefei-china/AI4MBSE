@@ -639,6 +639,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_services_high13.py
 
+      - name: Guard OCR-P1 第二批（14 项 + 5 变异：静默失败/事务归属/句柄泄漏）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_services_high14.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

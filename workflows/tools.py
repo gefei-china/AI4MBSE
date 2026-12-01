@@ -111,8 +111,17 @@ class ToolRegistry:
 
     def _load_from_db(self, conn) -> None:
         """从 tools / mcp_servers / skills 三表加载可配置工具。"""
+        # ★ 2026-12-01（OCR high）：原先一个 try 包住整个逐行循环，任意一行字段缺失
+        #   （老库缺 input_schema/version/side_effect）就 IndexError 中断整个加载，
+        #   后半段工具**静默消失**——表现是「工具明明绑了却不在候选里」。现在：
+        #   读表失败只降级为「仅内置工具」（且留日志），单行解析失败只跳过该行。
         try:
-            for row in conn.execute("SELECT * FROM tools WHERE status='active'").fetchall():
+            _rows = conn.execute("SELECT * FROM tools WHERE status='active'").fetchall()
+        except Exception as e:
+            _rows = []
+            logger.warning("tools 表读取失败（降级为仅内置工具）：%s", str(e)[:200])
+        for row in _rows:
+            try:
                 _schema = row["input_schema"]
                 try:
                     _schema = json.loads(_schema or "{}")
@@ -131,14 +140,15 @@ class ToolRegistry:
                     "input_schema": _schema,
                     "health": "ok",
                 })
-        except Exception:
-            pass  # 表结构缺失时降级为仅内置工具
+            except Exception as e:
+                logger.warning("工具行解析失败（跳过该行，其余照常加载）：%s", str(e)[:200])
         try:
             # 内置工具全状态跟踪（TR-P2a：停用/弃用的内置工具从注册表消失）
             for row in conn.execute("SELECT name, status FROM tools WHERE source='builtin'").fetchall():
                 self._builtin_db_status[row["name"]] = row["status"]
-        except Exception:
-            pass
+        except Exception as e:
+            # 读不到状态 ⇒ 停用/弃用的内置工具会「复活」。留痕让这条降级可被发现。
+            logger.warning("内置工具状态读取失败（停用/弃用可能不生效）：%s", str(e)[:200])
         try:
             for row in conn.execute("SELECT * FROM mcp_servers WHERE status='online'").fetchall():
                 try:

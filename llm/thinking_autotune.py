@@ -49,8 +49,11 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
+
+logger = logging.getLogger("mbse.llm.thinking_autotune")
 
 # 允许 `python llm/thinking_autotune.py` 直接跑（自检）
 if __package__ in (None, ""):
@@ -110,6 +113,7 @@ def suggest_thinking_off(*, min_ratio: float | None = None,
         return []
 
     import sqlite3
+    conn = None
     try:
         # ★ **只读**打开（`mode=ro`）：本模块绝不写库。
         #   `COALESCE(call_failed,0)=0` —— 失败调用没有有效 usage，混进来会拉低占比。
@@ -123,9 +127,14 @@ def suggest_thinking_off(*, min_ratio: float | None = None,
             "WHERE COALESCE(call_failed,0)=0 AND intent<>'' "
             "GROUP BY intent"
         ).fetchall()
-        conn.close()
-    except Exception:
+    except Exception as e:
+        # 库损坏/缺表/权限错误与「没有需要思考的意图」在返回值上都是 []，
+        # 但前者会让调参永久静默失效 —— 至少留一条可检索的日志。
+        logger.warning("思考链自适应统计读取失败（本次不调参）：%s", str(e)[:200])
         return []
+    finally:
+        if conn is not None:
+            conn.close()   # 原先只在成功路径 close ⇒ 异常时句柄泄漏
 
     out: list[dict] = []
     for intent, n, rt, ct, av in rows:

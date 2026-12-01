@@ -47,7 +47,11 @@ def read_server_json(plugin_id):
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except Exception as e:
+        # 「文件坏了/读不了」与「没有 server.json」是两件事：前者会让插件静默退化成
+        # 无端点状态，排障时只能靠猜。至少留一条可检索的日志。
+        logger.warning("server.json 读取/解析失败（按无配置处理）plugin=%s path=%s: %s",
+                       plugin_id, path, str(e)[:200])
         return None
 
 
