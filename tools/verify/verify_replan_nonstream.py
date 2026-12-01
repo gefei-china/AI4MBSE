@@ -105,7 +105,8 @@ def run_once(conn, *, early_stop, probe, required_flags, run_id, fail_keys=()):
     calls = []
 
     def fake_run_task(self, tk, goal, conn_, attachments=None, done_items=None,
-                      artifact_digest=None, plan=None, branch="dev", user=None):
+                      artifact_digest=None, plan=None, branch="dev", user=None,
+                      parent_user_msgs=None):
         calls.append(tk["task_key"])
         if tk["task_key"] in fail_keys:
             return "", {}, False, "桩：故意失败"

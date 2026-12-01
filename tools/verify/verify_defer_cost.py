@@ -102,7 +102,8 @@ def run_once(conn, *, defer: bool, fail_t1: bool, run_id: int, early_stop=True):
     rounds = [0]
 
     def fake_run_task(self, tk, goal, conn_, attachments=None, done_items=None,
-                      artifact_digest=None, plan=None, branch="dev", user=None):
+                      artifact_digest=None, plan=None, branch="dev", user=None,
+                      parent_user_msgs=None):
         time.sleep(TASK_SEC)
         calls.append(tk["task_key"])
         if fail_t1 and tk["task_key"] == "t1":

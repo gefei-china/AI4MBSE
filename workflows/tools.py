@@ -234,9 +234,15 @@ class ToolExecutor:
 
     # ── D2 工具容错：重试策略 + 降级链 ──
     def _tool_meta(self, name: str) -> dict:
-        """读取工具容错元数据（重试策略/降级目标），实例级缓存。"""
-        if name in self._tool_meta_cache:
-            return self._tool_meta_cache[name]
+        """读取工具容错元数据（重试策略/降级目标），实例级缓存（30s TTL）。
+
+        2026-12-01 OCR P2：原缓存永不过期 ⇒ 管理端改了 tools 表的 retry_policy/
+        fallback_to 后，旧 ToolExecutor 实例（长会话/常驻编排器）永远读旧值，
+        表现为「配置改了但不生效」。加 30s TTL：热路径仍免查询，配置变更半分钟内生效。
+        """
+        _hit = self._tool_meta_cache.get(name)
+        if _hit and (time.time() - _hit[1]) < 30.0:
+            return _hit[0]
         meta = {"source": "", "kind": "", "retry_policy": {}, "fallback_to": ""}
         try:
             from database import get_db
@@ -258,7 +264,7 @@ class ToolExecutor:
                     conn.close()
         except Exception:
             pass
-        self._tool_meta_cache[name] = meta
+        self._tool_meta_cache[name] = (meta, time.time())
         return meta
 
     def execute(self, name: str, arguments: dict, branch: str = "dev") -> dict:
@@ -284,9 +290,13 @@ class ToolExecutor:
             r = self._safe_execute(name, arguments or {}, branch)
         # 降级链：失败且配置了 fallback_to
         if not r.get("ok") and meta["fallback_to"] and meta["fallback_to"] != name:
+            # 2026-12-01 OCR P2：原实现只落 fallback 的结果 ⇒ tool_call_logs 里
+            # 记的是「fallback 工具名 + fallback 的成败」，原工具**失败过这一次**
+            # 这件事在日志里完全消失，故障归因与重试统计都失真。
+            self._log_wf_tool_call(name, meta, r, _t0)
             r2 = self._safe_execute(meta["fallback_to"], arguments or {}, branch)
             r2 = {**r2, "degraded_from": name, "fallback_to": meta["fallback_to"]}
-            self._log_wf_tool_call(name, meta, r2, _t0)
+            self._log_wf_tool_call(meta["fallback_to"], meta, r2, _t0)
             return r2
         self._log_wf_tool_call(name, meta, r, _t0)
         return r
@@ -394,7 +404,11 @@ class ToolExecutor:
                 return {"ok": False, "result": f"MCP 调用失败: {str(e)[:200]}"}
             return {"ok": False, "result": f"未知工具: {name}"}
 
-        rag = self._get_rag()
+        # 2026-12-01 OCR P2：`_get_rag()` 原在此处无条件执行 ⇒ file_*/report_export/
+        # code_exec 等与图谱无关的内置工具也每次构造 GraphRAG（建连接、加载索引）。
+        # 只有真正要检索图谱的四个分支才需要它。
+        _RAG_TOOL_NAMES = {"graph_retrieve", "impact_analyze", "validate", "conflict_check"}
+        rag = self._get_rag() if name in _RAG_TOOL_NAMES else None
         # ── graph_retrieve：图谱 + 向量双引擎检索 ──
         if name == "graph_retrieve":
             q = str(arguments.get("query", ""))

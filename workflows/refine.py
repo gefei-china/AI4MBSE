@@ -7,6 +7,7 @@
 降级：LLM Mock/无 key/解析失败 → 返回原始汇总 + degraded=True（确定性保持）。
 """
 import json
+import logging
 from core import config as _cfg
 
 DEFAULT_CRITERIA = (
@@ -157,11 +158,19 @@ class RefineGate:
                     "conflicts": {"count": 0, "stats": {"verdict": "skipped"},
                                   "items": []}}
         from workflows.nodes import FlowNodesMixin
-        _ic = cls._item_chars()
-        items_txt = "\n".join(
-            f"[{it.get('task_key')}] {it.get('title')}（{it.get('agent_id') or '-'}）\n"
-            + cls._clip(it.get('result') or '', _ic)
-            for it in (done_items or [])[:20])
+        # 2026-12-01 OCR P2：`_item_chars()` / `items_txt` 拼接原来在 try **之外** ——
+        # 配置写错（如 "12k"）让 int() 抛 ValueError、done_items 混入非 dict 让 .get 抛
+        # AttributeError，都会直接冒出 RefineGate.run（调用方没有兜底）。移进 try 并兜底。
+        try:
+            _ic = cls._item_chars()
+            items_txt = "\n".join(
+                f"[{it.get('task_key')}] {it.get('title')}（{it.get('agent_id') or '-'}）\n"
+                + cls._clip(it.get('result') or '', _ic)
+                for it in (done_items or [])[:20] if isinstance(it, dict))
+        except Exception as _pre_e:
+            logging.getLogger("mbse.refine").warning(
+                "评审前置拼接失败（降级为空交付物清单继续评审）: %s", _pre_e)
+            _ic, items_txt = 1200, ""
         # ★ 2026-10-14（批次三 #15）：评审前先做**确定性冲突检测**，把命中项
         #   写进评审标准 —— 评审必须显式裁决，不能让它在"综合报告"里被揉平。
         #   ⚠️ 未命中**不追加任何文字**（提示词逐字节不变 ⇒ 零回归）；
@@ -225,9 +234,13 @@ class RefineGate:
                 # False 的语义是"评了，没过"；None 的语义是"没评成"。两者在下游
                 # （质量门禁 / 前端徽章 / 用户判断）必须分开，否则基础设施抖动会被
                 # 记成一次质量失败。
+                # 2026-12-01 OCR P2：这里的 passed 判据必须与循环出口**同一个谓词**
+                # （`passed or score >= pass_score`）。原写法 `ev.get("passed", 默认)`
+                # 在 ev 显式给了 passed=False 而 score 已过线时返回 False ——
+                # 循环按分数判定为通过并跳出，返回值却报未通过，两头自相矛盾。
                 "passed": (None if ev.get("_diag", {}).get("error_type")
                            or ev.get("_diag", {}).get("raw_len") is not None
-                           else bool(ev.get("passed", ev.get("score", 0) >= cls._pass_score()))),
+                           else bool(ev.get("passed") or ev.get("score", 0) >= cls._pass_score())),
                 "rounds": rounds,
                 "issues": cls._with_pt(_issues, done_items, agg_status),
                 "advice": ev.get("advice", ""),
@@ -252,7 +265,12 @@ class RefineGate:
                                  or ev.get("_diag", {}).get("raw_len") is not None),
             }
         except Exception:
-            return {"content": report, "score": None, "passed": True, "rounds": 0,
+            # 2026-12-01 OCR P2：异常兜底原返回 passed=True + degraded=True ——
+            # True 的语义是「评了且通过」，但这里根本没评成；与主路径「评审不可用
+            # ⇒ passed=None」的三态口径矛盾，下游会把"没评成"当"通过"放行。
+            logging.getLogger("mbse.refine").warning(
+                "RefineGate 评审闭环异常（降级返回原文，passed=None）", exc_info=True)
+            return {"content": report, "score": None, "passed": None, "rounds": 0,
                     "issues": cls._with_pt([], done_items, agg_status),
                     "advice": "", "llm": None, "degraded": True,
                     "conflicts": {"count": 0, "stats": {"verdict": "error"}, "items": []}}
@@ -286,6 +304,11 @@ class RefineGate:
             text = ((resp.get("choices") or [{}])[0].get("message", {}) or {}).get("content", "") or ""
             if text and len(text.strip()) > 40:
                 return text.strip()
-        except Exception:
-            pass
+        except Exception as e:
+            # 2026-12-01 OCR P2：修订失败原样吞掉并返回原文 ⇒ 调用方无法区分
+            # 「LLM 修订失败」与「修订后内容恰好未变」，degraded 也不反映这次失败。
+            # 至少留痕：provider/intent/异常类型，排障有迹可循。
+            logging.getLogger("mbse.refine").warning(
+                "报告修订调用失败（返回原文）provider=%r intent=plan_refine: %s: %s",
+                provider_id, type(e).__name__, str(e)[:200])
         return content

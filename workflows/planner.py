@@ -829,7 +829,8 @@ class FlowPlannerMixin:
                          conversation_id: int = 0, team_prompt: str = "",
                          branch: str = "dev", user: dict | None = None,
                          stage_hint: list | None = None,
-                         main_agent: str = "") -> dict:
+                         main_agent: str = "",
+                         parent_user_msgs: list | None = None) -> dict:
         """P0-1/P1-1/P1-2 Planner-Executor 服务（会话入口自动编排 / Flow planner 节点共用）。
 
         - LLM 计划生成：目标 → 子任务 DAG（key/title/agent/deps/task_type），
@@ -853,7 +854,8 @@ class FlowPlannerMixin:
             return self._planner_core(goal, agents, max_tasks, parallel, provider_id, run_id, conn,
                                       attachments, pool, conversation_id, team_prompt,
                                       branch=branch, user=user, stage_hint=stage_hint,
-                                      main_agent=main_agent)
+                                      main_agent=main_agent,
+                                      parent_user_msgs=parent_user_msgs)
         finally:
             if own:
                 try:
@@ -866,7 +868,8 @@ class FlowPlannerMixin:
                       conversation_id: int = 0, team_prompt: str = "",
                       branch: str = "dev", user: dict | None = None,
                       stage_hint: list | None = None,
-                      main_agent: str = "") -> dict:
+                      main_agent: str = "",
+                      parent_user_msgs: list | None = None) -> dict:
         """Planner-Executor 核心（run_planner_plan 的连接由外层管理）。
 
         pool（Task 5）：外部传入的编排候选池意图名列表（pipeline._orch_pool 结果），
@@ -1051,11 +1054,17 @@ class FlowPlannerMixin:
 
         # 2) 降级：计划解析失败 → 单 Agent 直跑
         if not plan:
+            # 2026-12-01 OCR P2：`agents[0]` 原在 try 外裸取 ⇒ 空候选池直接 IndexError
+            # 冒出 planner（调用方只拿到 500）。空池降级为无 forced_intent（走意图识别）。
             pipe = AgentPipeline()
             pipe._load_db_agents()
-            direct = agents[0]
+            direct = agents[0] if agents else ""
             try:
-                out = pipe.execute(goal, 0, "dev", provider_id, [], dry_run=True, forced_intent=direct)
+                # 2026-12-01 OCR P2：降级路径原硬编码 branch='dev'、attachments=[]、
+                # 丢 user ⇒ 降级后的单 Agent 与正常路径拿到不同的分支/附件/用户上下文。
+                # 与正常路径同参透传，口径一致。
+                out = pipe.execute(goal, 0, branch, provider_id, attachments or [],
+                                   dry_run=True, forced_intent=direct or None, user=user)
                 content = (out.get("content") or "").strip()
                 llm = out.get("llm") or {}
             except Exception as e:
@@ -1348,7 +1357,13 @@ class FlowPlannerMixin:
                     from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FTTimeout
                     from core import config as _cfg
                     _wt = int(_cfg.get("delegation", "worker_timeout_s", 120))
-                    with ThreadPoolExecutor(max_workers=min(len(ready), 3)) as pool:
+                    pool = ThreadPoolExecutor(max_workers=min(len(ready), 3))
+                    # 2026-12-01 OCR P2：并行 worker 原共享主连接 ⇒ 多线程在同一 conn 上
+                    # 写入/commit 交错（SQLite 连接非线程安全），任务状态可能写坏。
+                    # 每个 worker 独立开连接，跑完统一关闭。
+                    from database import get_db as _gdb_par
+                    _worker_conns = []
+                    try:
                         # T7：注入已完成的依赖结果摘要（跨线程只读共享 _done_items 快照）
                         # 2026-10-29：plan 一并传入 → 依赖按传递闭包展开（长链不再断头）；
                         #   branch/user 透传（此前 branch 硬编码 "dev" ⇒ 非 dev 分支的知识库检索范围错、
@@ -1357,10 +1372,12 @@ class FlowPlannerMixin:
                         #   子任务内的 LLM 调用会丢掉 conversation_id/run_id（真库 75 条实证），
                         #   且因 trace_id 为空触发 `begin_trace(0)` 把一次编排拆成多条链。
                         from core.audit import submit_with_ctx as _swc
-                        _futs = [_swc(pool, self._run_task, tk, goal, conn, attachments,
+                        for _ in ready:
+                            _worker_conns.append(_gdb_par())
+                        _futs = [_swc(pool, self._run_task, tk, goal, _worker_conns[i], attachments,
                                       list(_done_items), artifact_digest,
-                                      plan, branch, user)
-                                 for tk in ready]
+                                      plan, branch, user, parent_user_msgs)
+                                 for i, tk in enumerate(ready)]
                         results_list = []
                         for _f in _futs:
                             try:
@@ -1369,9 +1386,22 @@ class FlowPlannerMixin:
                                 results_list.append(("", {}, False, f"子任务执行超时(>{_wt}s)"))
                             except Exception as _e:
                                 results_list.append(("", {}, False, f"{type(_e).__name__}: {str(_e)[:120]}"))
+                    finally:
+                        # 2026-12-01 OCR P2：原上下文管理器退出时
+                        # shutdown(wait=True) ⇒ 任何一个 worker 挂死都会把 planner 一起挂死
+                        # （超时只让本轮拿不到结果，不阻止线程继续占用）。改为
+                        # wait=False + cancel_futures：排队中的任务取消、在跑的不等，
+                        # planner 按超时口径继续推进；连接无条件关闭。
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        for _wc in _worker_conns:
+                            try:
+                                _wc.close()
+                            except Exception:
+                                pass
                 else:
                     results_list = [self._run_task(tk, goal, conn, attachments, list(_done_items),
-                                                   artifact_digest, plan, branch, user) for tk in ready]
+                                                   artifact_digest, plan, branch, user,
+                                                   parent_user_msgs) for tk in ready]
                 for tk, rr in zip(ready, results_list):
                     tk_res, meta, ok, err = rr
                     if ok:
@@ -1475,7 +1505,8 @@ class FlowPlannerMixin:
 
     def _run_task(self, tk: dict, goal: str, conn, attachments=None, done_items: list = None,
                   artifact_digest: str = "", plan: list = None, branch: str = "dev",
-                  user: dict | None = None) -> tuple:
+                  user: dict | None = None,
+                  parent_user_msgs: list | None = None) -> tuple:
         """执行单个计划任务（agent | react | llm | tool），返回 (result, metadata, ok, error)。
 
         P0 委派协议：config 支持 context/expected_output/tools/skills——
@@ -1486,6 +1517,7 @@ class FlowPlannerMixin:
         供汇总与下游按 status 判断成功/失败。
         注意：agent_tasks.config 为 TEXT 列（JSON 字符串），此处统一解析为 dict。
         attachments：会话上传附件透传（子任务执行时注入 prompt，避免丢附件）。
+        parent_user_msgs：父会话用户原文（P0-A 通道；不传则子任务自报「原始请求未取回」）。
         """
         t0 = time.time()
         try:
@@ -1508,7 +1540,7 @@ class FlowPlannerMixin:
             # T7：任务上下文快照（任务定义 + 前置依赖结果摘要 + 交付规范），注入隔离窗口
             # 2026-10-29：带 plan ⇒ 依赖按**传递闭包**展开（否则 t1→t2→t3 的链上 t3 看不见 t1）
             _ctx_block = build_subtask_context(tk, goal, done_items, artifact_digest=artifact_digest,
-                                               plan=plan)
+                                               plan=plan, parent_user_msgs=parent_user_msgs)
             if _ctx_block:
                 query = f"[任务上下文快照]\n{_ctx_block}\n\n[任务]\n{query}"
             if context:
@@ -1569,10 +1601,14 @@ class FlowPlannerMixin:
                                    user=user, tools_whitelist=tools_wl)
                 content = (out.get("content") or "").strip()
                 llm = out.get("llm") or {}
-                meta = self._delegate_result(content, status="done", provider=llm.get("provider", "-"),
+                # 2026-12-01 OCR P2：空 content 原样记 ok=True ⇒ provider 失败/空回复
+                # 被当成功交付，进汇总与质量门禁产出空白章节。空 = 失败并带上文。
+                _ok = bool(content)
+                meta = self._delegate_result(content, status="done" if _ok else "failed",
+                                             provider=llm.get("provider", "-"),
                                              used_mock=llm.get("used_mock", True),
                                              latency_ms=int((time.time() - t0) * 1000))
-                return content, meta, True, ""
+                return content, meta, _ok, "" if _ok else "子任务返回空内容"
             if ttype == "react":
                 # ★ 2026-11-04（react 方案 A）：**委托主链路 Agent 执行**，不再自带工具循环。
                 #
@@ -1619,23 +1655,32 @@ class FlowPlannerMixin:
                                    max_tool_rounds=_react_steps)
                 content = (out.get("content") or "").strip()
                 llm = out.get("llm") or {}
-                meta = self._delegate_result(content, status="done",
+                # 2026-12-01 OCR P2：空 content 不再计成功（与 agent 分支同口径）。
+                _rok = bool(content)
+                meta = self._delegate_result(content, status="done" if _rok else "failed",
                                              provider=llm.get("provider", "-"),
                                              used_mock=llm.get("used_mock", True),
                                              latency_ms=int((time.time() - t0) * 1000))
-                return content, meta, True, ""
+                return content, meta, _rok, "" if _rok else "react 子任务返回空内容"
             if ttype == "llm":
                 from llm import llm_client
                 resp = llm_client.chat([{"role": "user", "content": query}],
                                        provider_id=cfg.get("provider_id"), _intent="task_llm")
                 content = ((resp.get("choices") or [{}])[0].get("message", {}) or {}).get("content", "")
-                meta = self._delegate_result(content, status="done", latency_ms=int((time.time() - t0) * 1000))
-                return content, meta, True, ""
+                # 2026-12-01 OCR P2：同上，空回复不计成功。
+                _lok = bool((content or "").strip())
+                meta = self._delegate_result(content, status="done" if _lok else "failed",
+                                             latency_ms=int((time.time() - t0) * 1000))
+                return content, meta, _lok, "" if _lok else "llm 子任务返回空内容"
             if ttype == "tool":
                 executor = ToolExecutor(conn)
-                executor._flow_run_id = int(getattr(self, 'run_id', 0) or 0)  # P0-a：工具调用日志编排归属
+                # 2026-12-01 OCR P2：批次号在 `_orch_ctx`（实例属性 `run_id` 恒 0）；
+                # branch 用**调用方传入**的 branch（原实现读 plan JSON 的 `cfg['branch']`，
+                # 计划没写就落到 'dev' ⇒ 非 dev 分支的工具子任务查错库）。
+                executor._flow_run_id = int((getattr(self, "_orch_ctx", None) or {}).get("run_id")
+                                            or getattr(self, 'run_id', 0) or 0)
                 r = executor.execute(cfg.get("tool", "graph_retrieve"), cfg.get("arguments") or {},
-                                     cfg.get("branch", "dev"))
+                                     branch)
                 content = str(r.get("result", ""))
                 ok = bool(r.get("ok"))
                 meta = self._delegate_result(content, status="done" if ok else "failed")

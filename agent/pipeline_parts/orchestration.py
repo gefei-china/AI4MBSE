@@ -319,6 +319,9 @@ class OrchestrMixin:
                 stage_hint=self._build_stage_hint(self.router.detect_multi(user_input)),
                 # ★ 2026-11-06：编排子任务继承主 Agent 的 MCP（见 planner._planner_core 注释）
                 main_agent=getattr(self, "_team_main_agent", "") or "",
+                # 2026-12-01 OCR P2：P0-A「父会话用户原文」通道在此接线——
+                # 编排入口就是原始 user_input 的唯一持有方，不传子任务只能自报「未取回」。
+                parent_user_msgs=[{"content": user_input, "label": "编排原始请求"}],
                 **_kw)
         except Exception as e:
             # 2026-11-29 OCR 审查（medium）：原来只写 `self._orch_error`，而全仓
@@ -444,7 +447,8 @@ class OrchestrMixin:
                 conversation_id=conversation_id, branch=branch, user=user,
                 stage_hint=self._build_stage_hint(_multi),
                 # ★ 2026-11-06：同上
-                main_agent=getattr(self, "_team_main_agent", "") or "")
+                main_agent=getattr(self, "_team_main_agent", "") or "",
+                parent_user_msgs=[{"content": user_input, "label": "编排原始请求"}])
         except Exception as e:
             # 2026-11-29 OCR 审查（medium）：同 _try_team_orchestration —— 静默降级
             # 让"编排没触发"无从归因（`_orch_error` 全仓无读取点）。保留降级 + 留痕。
