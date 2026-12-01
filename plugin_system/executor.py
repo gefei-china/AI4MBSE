@@ -47,7 +47,11 @@ def _run_script(code, timeout=SCRIPT_TIMEOUT, argv=None):
         cmd = [sys.executable, "-c", code] + (list(argv or []))
         proc = subprocess.run(
             cmd,
-            capture_output=True, text=True, timeout=timeout,
+            # 2026-12-01 OCR P2：子进程强制 PYTHONIOENCODING=utf-8，
+            # 父进程若按 GBK/cp936 locale 解码会乱码或 UnicodeDecodeError ⇒
+            # 静默降级成"输出不可解析"。显式 UTF-8 + replace 与子进程同口径。
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout,
             env=_SAFE_ENV, cwd=os.path.dirname(os.path.abspath(__file__)),
         )
         latency = int((time.time() - t0) * 1000)
@@ -256,6 +260,9 @@ def execute(conn, plugin, tool, params=None, user=None):
     两表并存：plugin_call_logs 保留（向后兼容），统一度量以 tool_call_logs 为准。
     """
     ptype = plugin.get("type") or "bundle"
+    # 2026-12-01 OCR P2：run_skill/run_mcp 用 plugin_id or id 解析 ID，
+    # execute 原只用 plugin_id ⇒ 只传 id 的调用方日志/审计/capability_id 全成 NULL。
+    _pid = plugin.get("plugin_id") or plugin.get("id") or ""
     t0 = time.time()
     # 2026-12-01 OCR P2：事务归属入口锁定 —— 调用方已有未提交事务时不得替它提交。
     owned = not getattr(conn, "in_transaction", False)
@@ -264,10 +271,15 @@ def execute(conn, plugin, tool, params=None, user=None):
     else:
         result = run_mcp(plugin, tool, params)
     latency = result.get("latency_ms", int((time.time() - t0) * 1000))
-    store.log_call(conn, plugin.get("plugin_id"), tool or ptype, params,
-                   "success" if result.get("ok") else "error", latency)
-    store.log_audit(conn, user, plugin.get("plugin_id"), "run",
-                    {"tool": tool or ptype, "ok": result.get("ok")})
+    # 2026-12-01 OCR P2：审计写失败（锁库/缺表）不得吞掉已算出的执行结果 ——
+    # 原实现直接抛异常冒泡到路由变 500。失败只 warning 留痕，结果照常返回。
+    try:
+        store.log_call(conn, _pid, tool or ptype, params,
+                       "success" if result.get("ok") else "error", latency)
+        store.log_audit(conn, user, _pid, "run",
+                        {"tool": tool or ptype, "ok": result.get("ok")})
+    except Exception as e:
+        logger.warning("插件调用审计写入失败 plugin=%r: %s", _pid, e)
     try:
         # ★ P0-3（2026-10-27）：沙箱试跑是**独立请求**（无对话轮次）⇒ request_id 作 trace。
         try:
@@ -288,7 +300,7 @@ def execute(conn, plugin, tool, params=None, user=None):
             ("plugin_sandbox", "", str(tool or ptype), "plugin", "plugin", "{}",
              str(result.get("result") or result.get("error") or "")[:2000],
              1 if result.get("ok") else 0, latency,
-             "plugin:%s" % (plugin.get("plugin_id") or ""), _tid_pl,
+             "plugin:%s" % _pid, _tid_pl,
              # S0（2026-10-28）探针标记（core/probe_mark）
              _probe_pl))
     except Exception:

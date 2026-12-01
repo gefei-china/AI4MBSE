@@ -112,14 +112,16 @@ def validate_manifest(manifest):
     pid = manifest.get("id")
     if not isinstance(pid, str) or not _RE_ID.match(pid.strip()):
         errors.append("id 必须为反向域名（如 com.zhiyuan.mbse-modeling），且仅含小写字母/数字/连字符")
-    elif len(pid) > MAX_ID_LEN:
+    elif len(pid.strip()) > MAX_ID_LEN:
+        # 2026-12-01 OCR P2：正则按 strip 后的值判，长度也必须同口径，
+        # 否则「合法 id + 尾随空格」被误报成"长度超过"。
         errors.append(f"id 长度不能超过 {MAX_ID_LEN}")
 
     # ── name：小写连字符 ≤64 ──
     name = manifest.get("name")
     if not isinstance(name, str) or not _RE_NAME.match(name.strip()):
         errors.append(f"name 必须为小写连字符命名（a-z/0-9/-），长度 ≤{MAX_NAME_LEN}")
-    elif len(name) > MAX_NAME_LEN:
+    elif len(name.strip()) > MAX_NAME_LEN:
         errors.append(f"name 长度不能超过 {MAX_NAME_LEN}")
 
     # ── description：触发匹配核心 ──
@@ -195,14 +197,19 @@ def validate_manifest(manifest):
     normalized = {
         "id": pid,
         "name": name,
-        "label": manifest.get("label") or {"zh_CN": name, "en_US": name},
+        # 2026-12-01 OCR P2：label 非 dict 会在 _category_of / projection /
+        # plugin_dto 的 label.get(...) 处 500；在写入契约处收敛为 dict。
+        "label": manifest["label"] if isinstance(manifest.get("label"), dict) else {
+            "zh_CN": name, "en_US": name},
         "description": desc.strip(),
         "version": str(version).strip(),
         "type": ptype,
         "author": manifest.get("author") or {},
         "icon": manifest.get("icon", ""),
         "license": manifest.get("license", "Proprietary"),
-        "created_at": manifest.get("created_at", now_iso),
+        # 2026-12-01 OCR P2：created_at 是服务端元数据，不接受请求体注入；
+        # 更新路径由 store.crud.update_plugin 从旧 manifest 继承，不让 PUT 改写。
+        "created_at": now_iso,
         "capabilities": caps,
         # manifest v2 依赖契约：借 Cordis inject 语义（capabilities/tools/models 三类）
         "dependencies": manifest.get("dependencies") or {},
@@ -235,7 +242,10 @@ def validate_manifest(manifest):
         normalized["system_prompt"] = _sp[:20000]
     _kws = manifest.get("intent_keywords")
     if isinstance(_kws, list) and _kws:
-        normalized["intent_keywords"] = [str(k).strip() for k in _kws if str(k).strip()][:50]
+        # 2026-12-01 OCR P2：先按原始类型过滤——原实现把 None/dict 转成
+        # "None"/"{'x': 1}" 等字符串，污染 Agent 路由关键词。
+        normalized["intent_keywords"] = [k.strip() for k in _kws
+                                         if isinstance(k, str) and k.strip()][:50]
     return True, [], normalized
 
 
@@ -269,7 +279,11 @@ def parse_dependencies(manifest: dict) -> list:
                 ref = it.strip()
             elif isinstance(it, dict):
                 ref = str(it.get("ref") or it.get("name") or "").strip()
-                required = bool(it.get("required", True))
+                # 2026-12-01 OCR P2：JSON 里 "false"/"0" 是字符串，bool() 恒 True，
+                # 会把可选依赖误标为必需；只认真布尔与显式字符串假值。
+                _rq = it.get("required", True)
+                required = (bool(_rq) if isinstance(_rq, bool)
+                            else str(_rq).strip().lower() not in ("false", "0", "no", "off", ""))
             if not ref:
                 continue
             # capability 的 ref 本身就是 plugin_id（可直连 provider_id）；其余加前缀避免命名空间撞车

@@ -89,6 +89,14 @@ def update_plugin(conn, plugin_id, normalized, user):
     # 两处事实源永久分裂。路由只传 URL 参数，不会自动校验，故在 store 层堵住。
     if normalized.get("id") and normalized["id"] != plugin_id:
         return False, f"manifest id 与插件 id 不一致：{normalized['id']} != {plugin_id}"
+    # 2026-12-01 OCR P2：校验器不再信任请求体的 created_at，更新时从旧清单继承，
+    # 否则每次 PUT 都把创建时间重写成"现在"，溯源时间线失真。
+    try:
+        _old_mf = json.loads(p["manifest_json"] or "{}")
+        if _old_mf.get("created_at"):
+            normalized["created_at"] = _old_mf["created_at"]
+    except Exception:
+        pass
     # 首道守卫：作者 / 系统管理员 / （public 时）市场管理员 —— 顺序很重要：
     # 市场管理员既非作者也未必满足 is_admin，须在 public 分支前放行，
     # 再由下方 public 专属检查决定其能否直改（作者/设计师在此被拒）。

@@ -3588,6 +3588,12 @@
          "reason": "OCR P2 第八批：planner 死代码与统计口径。① _orch_error 死状态删除（写 3 处读 0 处：common 初始化 + orchestration 两处赋值，全仓含门禁零读取点）——logger.warning 已是留痕，不再保留无人消费的字段。② _last_direct_delivery 死状态删除（写 4 处读 0 处；docstring 声称「观测/门禁用」为假）——直答区是否前置的唯一事实源是正文本身；决策逻辑（ensure_direct_delivery/dedupe/collapse/ordfix）原样保留。③ 编排可观测点口径统一：`[orch-batch]` 原 print(flush=True) 在服务部署下不进日志聚合，改 logger.info（与同文件 write_scope 的 mbse.planner 口径一致）。④ 汇总前写确认入队失败原静默 fail-open（_n_queued=0 无痕）——子任务暂存的平台写入不进人工确认单，表现为「写操作没生效」却无从归因；改 warning 留痕。判据 14 项（含 4 组变异自证：恢复死字段赋值/恢复 print/恢复静默 fail-open，源码级可区分断言）。实测 14/0。"
       },
       {
+         "script": "verify_p2_plugin_contract.py",
+         "tier": "pr",
+         "timeout": 120,
+         "reason": "OCR P2 第十批：manifest 契约 / 同步桥唯一名 / 执行器口径。① manifest 长度校验改按 strip 后的值，合法 id/name 带尾随空格不再误报超限。② created_at 属服务端元数据——validate 不再接受请求体注入，store.crud.update_plugin 从旧 manifest 继承，PUT 不再重写创建时间。③ intent_keywords 先按原始类型过滤，None/dict 不再变成字面字符串污染 Agent 路由词表。④ label 非 dict 收敛为默认对象，避免 _category_of / projection / plugin_dto 的 label.get 500。⑤ dependencies.required 只认真布尔与显式字符串假值（false/0/no/off），JSON 字符串 false 不再被 bool() 误判为必需依赖。⑥ legacy_sync._unique_name 改按真实唯一键 plugin_id 判重（含 removed 行），并为 -row_id/-i 后缀预留 64 字符上限，软删同名能力可重新出现且 manifest 校验不再失败。⑦ owner 解析失败与归属回填失败各补 warning 留痕，行为（按本地创建/主流程继续）不变。⑧ executor.execute 统一解析 plugin_id（plugin_id or id）用于日志/审计/capability_id，id-only 调用方不再写 NULL。⑨ 审计写（log_call/log_audit）包 try/except warning，锁库/缺表不再吞掉已算出的执行结果变 500。⑩ 子进程 stdout 显式 UTF-8 解码+replace，与子进程 PYTHONIOENCODING 同口径。判据 22 项（15 行为 + 7 变异自证），实测 22/0。"
+      },
+      {
          "script": "verify_p2_residual_cluster.py",
          "tier": "pr",
          "timeout": 120,

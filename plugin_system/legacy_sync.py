@@ -224,7 +224,10 @@ def _resolve_author(conn, row):
         r = conn.execute(
             "SELECT id, COALESCE(NULLIF(display_name,''), username) AS nm FROM users "
             "WHERE username=? OR display_name=? LIMIT 1", (who, who)).fetchone()
-    except Exception:
+    except Exception as e:
+        # 2026-12-01 OCR P2：归属解析失败曾完全静默 —— 创建者看到"什么都不能改"
+        # 却无从归因；保持 0/默认值的行为不变，但必须留 warning。
+        logger.warning("owner 归属解析失败（按本地创建处理）owner=%r: %s", who, e)
         return 0, AUTHOR_NAME
     if not r:
         return 0, AUTHOR_NAME
@@ -294,17 +297,33 @@ def build_manifest(kind, row, table, row_id):
 
 def _unique_name(conn, base, row_id, kind):
     """确保 plugins.name 唯一（DB 与应用层都要求）。冲突时加 id 后缀。"""
-    cand = base
-    if not conn.execute("SELECT 1 FROM plugins WHERE name=? AND status!='removed'", (cand,)).fetchone():
-        return cand
-    cand = "%s-%s" % (base, row_id)
-    if not conn.execute("SELECT 1 FROM plugins WHERE name=? AND status!='removed'", (cand,)).fetchone():
+    # 2026-12-01 OCR P2：真实唯一键是 plugin_id（plugins 表 UNIQUE），
+    # 且软删行仍占用它；原实现只看 active name ⇒ 同名 slug 被 removed 行占住时
+    # INSERT 撞 UNIQUE，被 safe 包装吞掉，能力永久无法重新出现。
+    def _free(c):
+        pid = LOCAL_PREFIX + str(kind) + "." + c
+        return (not conn.execute("SELECT 1 FROM plugins WHERE plugin_id=?", (pid,)).fetchone()
+                and not conn.execute("SELECT 1 FROM plugins WHERE name=? AND status!='removed'",
+                                     (c,)).fetchone())
+
+    if _free(base):
+        return base
+    # 名称契约上限 64；_slug 已截到 60，追加后缀必须**先为后缀预留空间**再截 base，
+    # 否则生成 65+ 字符 ⇒ validate_manifest 拒绝，同步静默失败。
+    suffix = "-%s" % row_id
+    if len(suffix) > 20:
+        suffix = suffix[:20]
+    stem = base[:max(1, 64 - len(suffix))]
+    cand = stem + suffix
+    if _free(cand):
         return cand
     i = 2
-    while conn.execute("SELECT 1 FROM plugins WHERE name=? AND status!='removed'",
-                       ("%s-%s-%d" % (base, row_id, i),)).fetchone():
+    while True:
+        sfx2 = "%s-%d" % (suffix, i)
+        cand = base[:max(1, 64 - len(sfx2))] + sfx2
+        if _free(cand):
+            return cand
         i += 1
-    return "%s-%s-%d" % (base, row_id, i)
 
 
 # ────────────────────────── 方向 A：旧表 → plugins ──────────────────────────
@@ -380,8 +399,8 @@ def sync_from_legacy(conn, table, row_id):
                 conn.execute(
                     "UPDATE plugins SET author_id=?, author_name=? WHERE plugin_id=? "
                     "AND (author_id IS NULL OR author_id=0)", (_aid, _anm, pid))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("归属回填失败（同步桥降级，主流程继续）plugin=%s: %s", pid, e)
         return True, "已更新 %s" % pid
 
     # 新建：构造合法 manifest 并入库
