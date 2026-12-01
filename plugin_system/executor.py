@@ -10,12 +10,15 @@ P1 升级为容器。执行方式统一经 _run_script()：subprocess 内运行�
   子进程内发起 streamable_http JSON-RPC 调用（initialize → tools/call），零外部依赖。
 """
 import json
+import logging
 import os
 import subprocess
 import sys
 import time
 
 from . import store
+
+logger = logging.getLogger("mbse.plugin.executor")
 
 # 子进程超时（秒）：网络调用放宽，本地解析收紧
 SCRIPT_TIMEOUT = 20
@@ -73,7 +76,14 @@ def run_skill(plugin, args=None):
     md = store.read_skill_md(plugin_id)
     if md is None:
         # 降级：清单内联描述生成指令包（P0 允许无文件创建调试）
-        manifest = json.loads(plugin.get("manifest_json") or "{}")
+        try:
+            manifest = json.loads(plugin.get("manifest_json") or "{}")
+        except Exception as e:
+            # 2026-12-01 OCR P2：manifest_json 损坏时裸 loads 直接冒出 execute()
+            #（违背「永不 raise」契约）；降级为空清单并留痕。
+            logging.getLogger("mbse.plugin.executor").warning(
+                "manifest_json 解析失败（按空清单降级）plugin=%r: %s", plugin_id, e)
+            manifest = {}
         md = (
             "---\nname: %s\ndescription: %s\nallowed-tools: %s\n---\n%s"
             % (manifest.get("name", ""), manifest.get("description", ""),
@@ -98,7 +108,10 @@ def run_skill(plugin, args=None):
         return {"ok": False, "error": r["error"], "latency_ms": r["latency_ms"]}
     try:
         parsed = json.loads(r["stdout"].strip().splitlines()[-1])
-    except Exception:
+    except Exception as e:
+        # 2026-12-01 OCR P2：解析降级要留痕 —— 否则 SKILL.md frontmatter 失效
+        #（allowed_tools 白名单丢失）表现为「限制没生效」，谁也想不到是这里。
+        logger.warning("SKILL.md 解析输出不可解析（按纯正文降级）plugin=%r: %s", plugin_id, e)
         parsed = {"frontmatter": {}, "body": md[:2000]}
     return {
         "ok": True,
@@ -133,7 +146,13 @@ def run_mcp(plugin, tool, params=None):
     server = store.read_server_json(plugin_id)
     if server is None:
         # 降级：manifest.capabilities.mcp[0] 内联 server 信息
-        manifest = json.loads(plugin.get("manifest_json") or "{}")
+        try:
+            manifest = json.loads(plugin.get("manifest_json") or "{}")
+        except Exception as e:
+            # 2026-12-01 OCR P2：manifest_json 损坏时裸 loads 冒出 execute()；降级留痕。
+            logger.warning("manifest_json 解析失败（按无 server 处理）plugin=%r: %s",
+                           plugin_id, e)
+            manifest = {}
         caps = manifest.get("capabilities") or {}
         mcps = caps.get("mcp") or []
         if mcps and isinstance(mcps[0], dict) and mcps[0].get("server") and isinstance(mcps[0]["server"], dict):
@@ -157,15 +176,30 @@ def run_mcp(plugin, tool, params=None):
         "    with urllib.request.urlopen(req, timeout=to) as resp:\n"
         "        body = resp.read().decode('utf-8', 'replace')\n"
         "        ct = resp.headers.get('Content-Type', '')\n"
-        "    # streamable_http 可能返回多行 JSON（SSE 风格），逐行解析取最后完整 JSON\n"
-        "    import re\n"
-        "    if 'text/event-stream' in ct:\n"
-        "        cands = [l for l in body.splitlines() if l.startswith('data:')]\n"
-        "        body = cands[-1][5:].strip() if cands else body\n"
-        "    return json.loads(body)\n"
+        "    return pick_response(body, ct)\n"
         "def fail(msg, **kw):\n"
         "    out = {'ok': False, 'error': str(msg)[:500], 'latency_ms': int((time.time()-t0)*1000), 'degraded': True}\n"
         "    out.update(kw); print(json.dumps(out)); sys.exit(0)\n"
+        "def pick_response(body, ct):\n"
+        "    # 2026-12-01 OCR P2：通知帧（只有 jsonrpc+method，无 result/error）不是响应。\n"
+        "    # Streamable HTTP 服务端常在真响应前后推通知帧；原取「最后一条 data」"
+        "    # 会把通知当结果（ok=True 返回通知内容）。逐帧找带 result/error 的真响应。\n"
+        "    if 'text/event-stream' not in (ct or ''):\n"
+        "        return json.loads(body)\n"
+        "    for l in body.splitlines():\n"
+        "        l = l.strip()\n"
+        "        if not l.startswith('data:'):\n"
+        "            continue\n"
+        "        p = l[5:].strip()\n"
+        "        if not p or p == '[DONE]':\n"
+        "            continue\n"
+        "        try:\n"
+        "            o = json.loads(p)\n"
+        "        except Exception:\n"
+        "            continue\n"
+        "        if isinstance(o, dict) and ('result' in o or 'error' in o):\n"
+        "            return o\n"
+        "    raise ValueError('SSE 响应中未找到可解析的 JSON-RPC 响应帧')\n"
         "try:\n"
         "    tools = known_tools\n"
         "    if not tools:\n"
@@ -223,6 +257,8 @@ def execute(conn, plugin, tool, params=None, user=None):
     """
     ptype = plugin.get("type") or "bundle"
     t0 = time.time()
+    # 2026-12-01 OCR P2：事务归属入口锁定 —— 调用方已有未提交事务时不得替它提交。
+    owned = not getattr(conn, "in_transaction", False)
     if ptype in ("skill", "bundle") and (tool in ("skill", "skill/run", "") or ptype == "skill"):
         result = run_skill(plugin, params)
     else:
@@ -257,5 +293,6 @@ def execute(conn, plugin, tool, params=None, user=None):
              _probe_pl))
     except Exception:
         pass  # 统一度量落库失败不影响沙箱执行与既有审计
-    conn.commit()
+    if owned:
+        conn.commit()
     return result

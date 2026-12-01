@@ -28,7 +28,9 @@ def reconcile_integrity(conn) -> dict:
     ids = [r["plugin_id"] for r in conn.execute("SELECT plugin_id FROM plugins").fetchall()]
     for pid in ids:
         _sync_install_count(conn, pid)
-    conn.commit()
+    # 2026-12-01 OCR P2：事务归属 —— 调用方已有未提交事务时不得替它提交。
+    if not getattr(conn, "in_transaction", False):
+        conn.commit()
     return {"ghost_scope_fixed": ghost, "orphan_installs_removed": orphan,
             "install_counts_synced": len(ids)}
 

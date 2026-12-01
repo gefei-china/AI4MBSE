@@ -26,6 +26,8 @@ def transition(conn, plugin_id, target, user, comment="", review_type="combined"
         return False, "插件不存在"
     if not can_transition(p["status"], target):
         return False, f"非法状态流转: {p['status']} → {target}"
+    # 2026-12-01 OCR P2：事务归属入口锁定 —— 调用方已有未提交事务时不得替它提交。
+    owned = not getattr(conn, "in_transaction", False)
     reviewer_name = (user or {}).get("display_name") or (user or {}).get("username") or "未登录"
     reviewer_id = (user or {}).get("id") or 0
     if p["status"] == "submitted" and target in ("published", "rejected"):
@@ -45,10 +47,14 @@ def transition(conn, plugin_id, target, user, comment="", review_type="combined"
     else:
         conn.execute("UPDATE plugins SET status=?, updated_at=? WHERE plugin_id=?",
                      (target, _now(), plugin_id))
-    conn.commit()
-    # 同步桥：仅 published 令旧表可用（AI 运行时据此判定能否调用）
+    # 同步桥：仅 published 令旧表可用（AI 运行时据此判定能否调用）。
+    # 2026-12-01 OCR P2：原「先 commit 状态 → sync → 再 commit」——第一次 commit
+    # 已把状态固化，若此后进程失败，旧表与 plugins 永久分裂（不同步也不可重放）；
+    # 且无条件 commit 会替调用方提交未完成事务。改为单次 commit 在 sync 之后：
+    # 状态与旧表可用性同进退，sync 内部异常仍由 _sync_legacy_safe 吞掉不阻断。
     _sync_legacy_safe(conn, plugin_id, target == "published")
-    conn.commit()
+    if owned:
+        conn.commit()
     return True, None
 
 
@@ -97,7 +103,9 @@ def publish_self(conn, plugin_id, user):
         return False, err
     conn.execute("UPDATE plugin_versions SET status='published' WHERE plugin_id=? AND version=?",
                  (plugin_id, p["current_version"]))
-    conn.commit()
+    if not conn.in_transaction:
+        # transition 已提交（owned 路径）；这里补写的版本状态单独提交。
+        conn.commit()
     return True, None
 
 
