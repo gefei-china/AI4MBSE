@@ -141,6 +141,7 @@ LIMIT 20`,
     name: "查询某类的所有实例",
     desc: "查所有 Component 类型实体",
     query: `PREFIX mbse: <http://mbse/ontology/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?s ?label WHERE {
   ?s a mbse:Component .
   OPTIONAL { ?s rdfs:label ?label }
@@ -152,6 +153,7 @@ LIMIT 50`,
     desc: "查所有 validFrom 已设置的有效实体",
     query: `PREFIX mbse: <http://mbse/ontology/>
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?s ?label ?from WHERE {
   ?s mbse:validFrom ?from .
   OPTIONAL { ?s rdfs:label ?label }

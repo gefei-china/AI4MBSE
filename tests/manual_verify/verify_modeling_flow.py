@@ -114,7 +114,13 @@ def main():
     if os.path.exists(dagre_path):
         with open(dagre_path, "r", encoding="utf-8") as f:
             html = html.replace("__DAGRE_INLINE__", f.read())
-    html = html.replace("__VIEWDATA__", json.dumps(data, ensure_ascii=False))
+    # 2026-12-01 OCR 第十一批：JSON 正文直接进 <script> 时，模型文本里的
+    # `</script>` / `<!--` 会提前闭合脚本元素。JSON 字符串中的 `<`/`>`/`&`
+    # 用 \uXXXX 转义后仍是合法 JSON，JSON.parse 后语义不变。
+    _view_json = (json.dumps(data, ensure_ascii=False)
+                  .replace("<", "\\u003c").replace(">", "\\u003e")
+                  .replace("&", "\\u0026"))
+    html = html.replace("__VIEWDATA__", _view_json)
     out_html = os.path.join(OUTPUTS, "modeling_flow_views.html")
     with open(out_html, "w", encoding="utf-8") as f:
         f.write(html)

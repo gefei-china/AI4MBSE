@@ -689,6 +689,10 @@ jobs:
       - name: Guard OCR-P2 plugin contract (22 checks + 7 mutations: manifest metadata/sync unique name/executor id & audit)
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_p2_plugin_contract.py
+      - name: Guard OCR-P2 secret stdin & template injection (22 checks + 5 mutations: argv leak/viewdata/escHtml/sso onclick/sparql prefix)
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_p2_secret_stdin.py
+
 
       - name: Guard OCR-P2 residual cluster (26 checks + 6 mutations: graph IRI delete/API fallback/monotonic clock/grant admin)
         if: ${{ !cancelled() }}

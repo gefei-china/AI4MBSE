@@ -233,7 +233,7 @@ def _m_executor(s):
     s = s.replace("store.log_call(conn, _pid,", 'store.log_call(conn, plugin.get("plugin_id"),', 1)
     s = s.replace("store.log_audit(conn, user, _pid,", 'store.log_audit(conn, user, plugin.get("plugin_id"),', 1)
     s = s.replace('"plugin:%s" % _pid, _tid_pl,', '"plugin:%s" % (plugin.get("plugin_id") or ""), _tid_pl,', 1)
-    s = s.replace('capture_output=True, text=True, encoding="utf-8", errors="replace",\n            timeout=timeout,', 'capture_output=True, text=True, timeout=timeout,', 1)
+    s = s.replace('capture_output=True, text=True, encoding="utf-8", errors="replace",\n            input=stdin_payload,\n            timeout=timeout,', 'capture_output=True, text=True, timeout=timeout,', 1)
     return s
 
 

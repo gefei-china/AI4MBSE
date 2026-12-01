@@ -204,8 +204,9 @@ import plugin_system.executor as _ex   # 含 `from . import store`，必须走�
 _captured = {}
 
 
-def _fake_run_script(code, timeout=0, argv=None):
+def _fake_run_script(code, timeout=0, argv=None, stdin_payload=None):
     _captured["argv"] = argv
+    _captured["stdin_payload"] = stdin_payload
     _captured["timeout"] = timeout
     return {"ok": True, "stdout": json.dumps(
         {"ok": True, "result": {}, "tools": [], "latency_ms": 1}, ensure_ascii=False),
@@ -232,7 +233,7 @@ try:
     _res = _ex.run_mcp(_plugin, "t", {"k": object()})   # 非 JSON 序列化值
     check("C1 params 含非序列化值 ⇒ 走 default=str 不抛、结构化返回",
           isinstance(_res, dict) and _res.get("ok") is True
-          and isinstance(_captured.get("argv"), list),
+          and isinstance(_captured.get("stdin_payload"), str),
           "res=%s" % json.dumps(_res, ensure_ascii=False)[:120])
 finally:
     _ex._run_script = _orig_run_script

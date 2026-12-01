@@ -184,6 +184,12 @@ function portXY(node, idx){
 /* ★ 2026-11-30（OCR critical）：JSON.stringify 输出含裸双引号，直接放进
    double-quoted onclick 会在第一个引号处截断属性；节点名里的 &/' 还可注入事件。
    统一属性安全编码：&<> 先转成 JSON \uXXXX，引号转 HTML 实体（HTML 解码后回到 JSON）。 */
+/* 2026-12-01 OCR 第十一批：模型派生文本进 innerHTML/SVG 前统一转义。 */
+function escHtml(v){
+  return String(v==null?'':v)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 function attrJson(v){
   return JSON.stringify(v)
     .replace(/&/g, '\\u0026')
@@ -201,39 +207,39 @@ function nodeSvg(n, pos){
     const cx=p.x+p.w/2, cy=p.y+12;
     inner=`<circle cx="${cx}" cy="${cy+8}" r="7" fill="#fff" stroke="${c}" stroke-width="1.6"/>
       <path d="M ${cx} ${cy+15} L ${cx} ${cy+34} M ${cx} ${cy+20} L ${cx-10} ${cy+30} M ${cx} ${cy+20} L ${cx+10} ${cy+30} M ${cx} ${cy+34} L ${cx-8} ${cy+48} M ${cx} ${cy+34} L ${cx+8} ${cy+48}" stroke="${c}" stroke-width="1.6" fill="none"/>
-      <text x="${cx}" y="${p.y+56}" font-size="10.5" text-anchor="middle" fill="#222">${n.name}</text>`;
+      <text x="${cx}" y="${p.y+56}" font-size="10.5" text-anchor="middle" fill="#222">${escHtml(n.name)}</text>`;
   } else if(n.kind==='usecase'){ // 椭圆
     const rx=p.w/2-6, ry=p.h/2-6, cx=p.x+p.w/2, cy=p.y+p.h/2;
     inner=`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#fff" stroke="${c}" stroke-width="1.5"/>
-      <text x="${cx}" y="${cy+4}" font-size="11.5" text-anchor="middle" fill="#222">${n.name}</text>`;
+      <text x="${cx}" y="${cy+4}" font-size="11.5" text-anchor="middle" fill="#222">${escHtml(n.name)}</text>`;
   } else if(n.kind==='requirement'){ // 矩形 + 锯齿角标
     inner=`<path d="M 0 16 L 16 0 L ${p.w} 0 L ${p.w} ${p.h} L 0 ${p.h} Z" fill="#fff" stroke="${c}" stroke-width="1.5"/>
       <text x="6" y="26" font-size="10" fill="${c}">«requirement»</text>
-      <text x="6" y="44" font-size="12" font-weight="500" fill="#222">${n.name}</text>
-      ${a.value?`<text x="6" y="60" font-size="10" fill="#888">${String(a.value).slice(0,22)}</text>`:''}`;
+      <text x="6" y="44" font-size="12" font-weight="500" fill="#222">${escHtml(n.name)}</text>
+      ${a.value?`<text x="6" y="60" font-size="10" fill="#888">${escHtml(String(a.value).slice(0,22))}</text>`:''}`;
   } else if(n.kind==='package'){ // 标签式矩形
     inner=`<path d="M 0 14 L 46 14 L 60 0 L ${p.w} 0 L ${p.w} ${p.h} L 0 ${p.h} Z" fill="#fff" stroke="${c}" stroke-width="1.5"/>
-      <text x="6" y="30" font-size="12" font-weight="500" fill="#222">${n.name}</text>`;
+      <text x="6" y="30" font-size="12" font-weight="500" fill="#222">${escHtml(n.name)}</text>`;
   } else if(n.kind==='constraint'){ // 参数图约束块（圆角+参数方块）
     inner=`<rect width="${p.w}" height="${p.h}" rx="8" fill="#fff" stroke="${c}" stroke-width="1.5"/>
       <text x="8" y="18" font-size="10" fill="${c}">«constraint»</text>
-      <text x="8" y="36" font-size="12" font-weight="500" fill="#222">${n.name}</text>`;
+      <text x="8" y="36" font-size="12" font-weight="500" fill="#222">${escHtml(n.name)}</text>`;
   } else if(n.kind==='state'){ // 圆角矩形
     inner=`<rect width="${p.w}" height="${p.h}" rx="24" fill="#fff" stroke="${c}" stroke-width="1.5"/>
-      <text x="${p.w/2}" y="${p.h/2+4}" font-size="12" text-anchor="middle" fill="#222">${n.name}</text>`;
+      <text x="${p.w/2}" y="${p.h/2+4}" font-size="12" text-anchor="middle" fill="#222">${escHtml(n.name)}</text>`;
   } else if(n.kind==='action'){ // 圆角矩形
     inner=`<rect width="${p.w}" height="${p.h}" rx="28" fill="#fff" stroke="${c}" stroke-width="1.5"/>
-      <text x="${p.w/2}" y="${p.h/2-2}" font-size="12" font-weight="500" text-anchor="middle" fill="#222">${n.name}</text>
-      ${a.value?`<text x="${p.w/2}" y="${p.h/2+14}" font-size="9.5" text-anchor="middle" fill="#888">${String(a.value).slice(0,20)}</text>`:''}`;
+      <text x="${p.w/2}" y="${p.h/2-2}" font-size="12" font-weight="500" text-anchor="middle" fill="#222">${escHtml(n.name)}</text>
+      ${a.value?`<text x="${p.w/2}" y="${p.h/2+14}" font-size="9.5" text-anchor="middle" fill="#888">${escHtml(String(a.value).slice(0,20))}</text>`:''}`;
   } else if(n.kind==='port'){ // 端口小方块
     inner=`<rect x="2" y="${p.h/2-7}" width="14" height="14" fill="#fff" stroke="${c}" stroke-width="1.3"/>
-      <text x="20" y="${p.h/2+3}" font-size="10" fill="${c}">${n.name}</text>`;
+      <text x="20" y="${p.h/2+3}" font-size="10" fill="${c}">${escHtml(n.name)}</text>`;
   } else { // 分区矩形（part/block）
     inner=`<rect width="${p.w}" height="${p.h}" rx="4" fill="#fff" stroke="${c}" stroke-width="1.5"/>
       <line x1="0" y1="20" x2="${p.w}" y2="20" stroke="${c}" stroke-width="0.8"/>
-      <text x="8" y="14" font-size="10" fill="${c}">«${n.kind}»</text>
-      <text x="8" y="38" font-size="12.5" font-weight="500" fill="#222">${n.name}</text>
-      ${a.value?`<text x="8" y="56" font-size="10" fill="#888">${String(a.value).slice(0,24)}</text>`:''}`;
+      <text x="8" y="14" font-size="10" fill="${c}">«${escHtml(n.kind)}»</text>
+      <text x="8" y="38" font-size="12.5" font-weight="500" fill="#222">${escHtml(n.name)}</text>
+      ${a.value?`<text x="8" y="56" font-size="10" fill="#888">${escHtml(String(a.value).slice(0,24))}</text>`:''}`;
   }
   return `<g class="node-hover" transform="translate(${p.x},${p.y})" onclick="showDetail(${attrJson(n)})">
     <g class="nb">${inner}</g></g>`;
@@ -255,7 +261,7 @@ function edgeSvg(view, e, pos, rects){
   } else if(kind==='dependency'||kind==='generalization'){ // 空心三角（指向目标）
     head=`<polygon points="${tx},${ty} ${tx-9},${ty-5} ${tx-9},${ty+5}" fill="#fff" stroke="#555" stroke-width="1.2"/>`;
   } else { head=`<polygon points="${tx},${ty} ${tx-9},${ty-4.5} ${tx-9},${ty+4.5}" fill="#555"/>`; }
-  const label=e.label&&e.kind!=='composition'?`<text x="${(pts[0].x+pts[pts.length-1].x)/2}" y="${(pts[0].y+pts[pts.length-1].y)/2-6}" font-size="10" fill="#888" text-anchor="middle">${e.label}</text>`:'';
+  const label=e.label&&e.kind!=='composition'?`<text x="${(pts[0].x+pts[pts.length-1].x)/2}" y="${(pts[0].y+pts[pts.length-1].y)/2-6}" font-size="10" fill="#888" text-anchor="middle">${escHtml(e.label)}</text>`:'';
   return `<path d="${ptsToSvg(pts)}" fill="none" stroke="${kind==='dependency'||kind==='include'||kind==='extend'?'#888':kind==='composition'?'#555':'#444'}" stroke-width="1.3" stroke-dasharray="${(kind==='include'||kind==='extend'||kind==='dependency')?'6,4':'none'}"/>${head}${deco}${label}`;
 }
 
@@ -277,8 +283,8 @@ function renderSeq(view){
     svg+=`<g class="node-hover" onclick="showDetail(${attrJson(n)})">
       <line x1="${cx}" y1="${TOP+HEAD_H}" x2="${cx}" y2="${H-40}" stroke="#B4B2A9" stroke-dasharray="5,5" stroke-width="1"/>
       <rect x="${cx-HEAD_W/2}" y="${TOP}" width="${HEAD_W}" height="${HEAD_H}" rx="6" fill="#fff" stroke="${c}" stroke-width="1.5"/>
-      <text x="${cx}" y="${TOP+15}" font-size="12" font-weight="500" text-anchor="middle" fill="#222">${n.name}</text>
-      <text x="${cx}" y="${TOP+27}" font-size="9.5" text-anchor="middle" fill="#888">${n.kind}</text></g>`;
+      <text x="${cx}" y="${TOP+15}" font-size="12" font-weight="500" text-anchor="middle" fill="#222">${escHtml(n.name)}</text>
+      <text x="${cx}" y="${TOP+27}" font-size="9.5" text-anchor="middle" fill="#888">${escHtml(n.kind)}</text></g>`;
   });
   // 消息
   let y=MSG_START;
@@ -289,18 +295,18 @@ function renderSeq(view){
       svg+=`<rect x="${xt-4}" y="${y-16}" width="8" height="32" fill="rgba(55,138,221,0.15)" stroke="#378ADD" stroke-width="0.8"/>`;
       svg+=`<g><line x1="${xs}" y1="${y}" x2="${xt-9}" y2="${y}" stroke="#444" stroke-width="1.2"/>
         <polygon points="${xt},${y} ${xt-9},${y-4.5} ${xt-9},${y+4.5}" fill="#444"/>
-        <text x="${(xs+xt)/2}" y="${y-8}" font-size="11" text-anchor="middle" fill="#222">${e.label||e.kind}</text>
+        <text x="${(xs+xt)/2}" y="${y-8}" font-size="11" text-anchor="middle" fill="#222">${escHtml(e.label||e.kind)}</text>
         ${e.seq?`<text x="${Math.min(xs,xt)-8}" y="${y+4}" font-size="9.5" text-anchor="end" fill="#888">[${e.seq}]</text>`:''}</g>`;
     } else {
       svg+=`<g><path d="M ${xs} ${y} L ${xs+16} ${y} L ${xs+16} ${y-22} L ${xs} ${y-22}" fill="none" stroke="#444" stroke-width="1.2"/>
         <polygon points="${xs},${y-22} ${xs+5},${y-26} ${xs-5},${y-26}" fill="#444"/>
-        <text x="${xs+22}" y="${y-26}" font-size="10" fill="#222">${e.label||''}</text></g>`;
+        <text x="${xs+22}" y="${y-26}" font-size="10" fill="#222">${escHtml(e.label||'')}</text></g>`;
     }
     y+=MSG_STEP;
   });
-  const warn=(view.warnings||[]).slice(0,3).map(w=>`<div class="warn-item">${w}</div>`).join('');
+  const warn=(view.warnings||[]).slice(0,3).map(w=>`<div class="warn-item">${escHtml(w)}</div>`).join('');
   const cards=nodes.map(n=>{ const c=C[n.kind]||'#5F5E5A';
-    return `<div class="card" onclick="showDetail(${attrJson(n)})"><div class="card-stripe" style="background:${c}"></div><div class="card-body"><div class="card-title">${n.name}</div><div class="card-meta">${n.type||''} · ${n.kind||''}</div></div></div>`; }).join('');
+    return `<div class="card" onclick="showDetail(${attrJson(n)})"><div class="card-stripe" style="background:${c}"></div><div class="card-body"><div class="card-title">${escHtml(n.name)}</div><div class="card-meta">${escHtml(n.type||'')} · ${escHtml(n.kind||'')}</div></div></div>`; }).join('');
   return `<section><h2>SEQ <span class="src">顺序图</span><span class="badge">${nodes.length} 生命线 / ${msgs.length} 消息</span></h2>
     <p class="view-meta">标准时序图：生命线横排 · 消息按 seq 自上而下 · 目标侧激活条</p>${warn}
     <div class="layout"><div class="card-wrap svg-wrap"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${svg}</svg></div>
@@ -330,13 +336,13 @@ function renderView(view){
   edges.forEach(e=>{ const rects=rectsOf(pos,{source:e.source,target:e.target}); svg+=edgeSvg(view,e,pos,rects); });
   nodes.forEach(n=>{ svg+=nodeSvg(n,pos[n.id]); });
   const vm=view.view||{};
-  const warn=(view.warnings||[]).slice(0,3).map(w=>`<div class="warn-item">${w}</div>`).join('');
+  const warn=(view.warnings||[]).slice(0,3).map(w=>`<div class="warn-item">${escHtml(w)}</div>`).join('');
   const cards=nodes.map(n=>{
     const a=n.attrs||{}; const c=C[n.kind]||'#5F5E5A';
-    return `<div class="card" onclick="showDetail(${attrJson(n)})"><div class="card-stripe" style="background:${c}"></div><div class="card-body"><div class="card-title">${n.name}</div><div class="card-meta">${n.type||''} · ${n.kind||''}${(a.ports&&a.ports.length)?(' · 端口: '+a.ports.join(',')):''}</div></div></div>`;
+    return `<div class="card" onclick="showDetail(${attrJson(n)})"><div class="card-stripe" style="background:${c}"></div><div class="card-body"><div class="card-title">${escHtml(n.name)}</div><div class="card-meta">${escHtml(n.type||'')} · ${escHtml(n.kind||'')}${(a.ports&&a.ports.length)?(' · 端口: '+escHtml(a.ports.join(','))):''}</div></div></div>`;
   }).join('');
-  return `<section><h2>${view.type} <span class="src">${vm.name||''}</span><span class="badge">${nodes.length} 节点 / ${edges.length} 边</span></h2>
-    <p class="view-meta">${vm.kb||''} · ${vm.v2||''} · 布局 ${o.rankdir} · 正交避障走线</p>${warn}
+  return `<section><h2>${escHtml(view.type)} <span class="src">${escHtml(vm.name||'')}</span><span class="badge">${nodes.length} 节点 / ${edges.length} 边</span></h2>
+    <p class="view-meta">${escHtml(vm.kb||'')} · ${escHtml(vm.v2||'')} · 布局 ${o.rankdir} · 正交避障走线</p>${warn}
     <div class="layout"><div class="card-wrap svg-wrap"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${svg}</svg></div>
     <div class="card-wrap">${cards||'<div class="empty">无节点</div>'}</div></div></section>`;
 }
@@ -351,12 +357,12 @@ function showDetail(n){
   document.getElementById('m-title').textContent = n.name + ' （' + (n.type||'') + '）';
   document.getElementById('m-body').innerHTML = `
     <div class="row"><div class="k">节点 ID</div><div class="v">${n.id}</div></div>
-    <div class="row"><div class="k">名称</div><div class="v"><b>${n.name}</b></div></div>
-    <div class="row"><div class="k">类型</div><div class="v">${n.type||''}</div></div>
-    <div class="row"><div class="k">kind</div><div class="v">${n.kind||''}</div></div>
-    <div class="row"><div class="k">ports</div><div class="v">${(a.ports&&a.ports.length)?a.ports.join(', '):'（无）'}</div></div>
+    <div class="row"><div class="k">名称</div><div class="v"><b>${escHtml(n.name)}</b></div></div>
+    <div class="row"><div class="k">类型</div><div class="v">${escHtml(n.type||'')}</div></div>
+    <div class="row"><div class="k">kind</div><div class="v">${escHtml(n.kind||'')}</div></div>
+    <div class="row"><div class="k">ports</div><div class="v">${(a.ports&&a.ports.length)?escHtml(a.ports.join(', ')):'（无）'}</div></div>
     <div class="row"><div class="k">value</div><div class="v">${a.value||'（无）'}</div></div>
-    <div class="row"><div class="k">attrs 原文</div><div class="v"><pre>${JSON.stringify(a,null,2)}</pre></div></div>`;
+    <div class="row"><div class="k">attrs 原文</div><div class="v"><pre>${escHtml(JSON.stringify(a,null,2))}</pre></div></div>`;
   document.getElementById('modal').classList.add('open');
 }
 function closeModal(){ document.getElementById('modal').classList.remove('open'); }

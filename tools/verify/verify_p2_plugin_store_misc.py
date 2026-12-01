@@ -108,7 +108,7 @@ _h = _H()
 EX.logger.addHandler(_h)
 EX.logger.setLevel(logging.WARNING)
 _old_script = EX._run_script
-EX._run_script = lambda code, timeout=0, argv=None: {
+EX._run_script = lambda code, timeout=0, argv=None, stdin_payload=None: {
     "ok": True, "stdout": "NOT_JSON_GARBAGE", "stderr": "", "error": "", "latency_ms": 1}
 try:
     _r = EX.run_skill({"plugin_id": "p", "manifest_json": "{}"})
@@ -123,7 +123,7 @@ check("B1 解析输出不可解析留 warning（白名单失效可归因）",
 # ══════════════ C. run_mcp SSE 通知帧 ══════════════
 print("=== C. run_mcp SSE 通知帧 ===")
 _captured = {}
-def _cap_script(code, timeout=0, argv=None):
+def _cap_script(code, timeout=0, argv=None, stdin_payload=None):
     _captured["code"] = code
     return {"ok": True, "stdout": '{"ok": true}', "stderr": "", "error": "", "latency_ms": 1}
 EX._run_script = _cap_script
@@ -158,12 +158,12 @@ _SSE = ('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/init"}\n
         'event: message\ndata: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"hi"}]}}\n\n')
 _ur.urlopen = lambda req, timeout=None: _FakeResp(_SSE, "text/event-stream")
 _argv = json.dumps(["http://x", "t", {}, ["t"]])
-_old_argv = sys.argv
-sys.argv = ["embed", _argv]
+_old_stdin = sys.stdin
+sys.stdin = io.StringIO(_argv)
 _g = {"__name__": "embed"}
 _call = None
 try:
-    sys.argv = ["embed", _argv]
+    sys.stdin = io.StringIO(_argv)
     try:
         exec(compile(_code, "<embedded>", "exec"), _g)
     except SystemExit:
@@ -178,7 +178,7 @@ try:
           isinstance(_call, dict) and "result" in _call
           and _call["result"].get("content"), _call)
 finally:
-    sys.argv = _old_argv
+    sys.stdin = _old_stdin
 
 # ══════════════ D. manifest 损坏不抛 ══════════════
 print("=== D. manifest 损坏不抛 ===")
@@ -358,7 +358,7 @@ _h3 = _H()
 _m.logger.addHandler(_h3)
 _m.logger.setLevel(logging.WARNING)
 _osr = _m._run_script
-_m._run_script = lambda code, timeout=0, argv=None: {
+_m._run_script = lambda code, timeout=0, argv=None, stdin_payload=None: {
     "ok": True, "stdout": "GARBAGE", "stderr": "", "error": "", "latency_ms": 1}
 try:
     _m.run_skill({"plugin_id": "p", "manifest_json": "{}"})
@@ -371,7 +371,7 @@ check("MA2 恢复静默降级 ⇒ B1 判红",
 # MA3 SSE 通知帧
 _m = load_mod("plugin_system/executor.py", "_p2_ex_m3", _m_sse_last)
 _captured.clear()
-def _cap3(code, timeout=0, argv=None):
+def _cap3(code, timeout=0, argv=None, stdin_payload=None):
     _captured["code"] = code
     return {"ok": True, "stdout": '{"ok": true}', "stderr": "", "error": "", "latency_ms": 1}
 _m._run_script = _cap3
@@ -379,13 +379,14 @@ _m.run_mcp({"plugin_id": "p", "manifest_json":
             '{"capabilities":{"mcp":[{"server":{"base_url":"http://x","tools":["t"]}}]}}'}, "t", {})
 _m._run_script = _old_script
 _ur.urlopen = lambda req, timeout=None: _FakeResp(_SSE, "text/event-stream")
-sys.argv = ["embed", json.dumps(["http://x", "t", {}, ["t"]])]
+_old_stdin2 = sys.stdin
+sys.stdin = io.StringIO(json.dumps(["http://x", "t", {}, ["t"]]))
 _g = {"__name__": "embed"}
 _call = {}
 try:
     # 判别性夹具：通知帧在**真响应之后** —— 旧实现取「最后一条 data」
     # 会拿到通知；新实现逐帧扫描总能找到真响应。
-    sys.argv = ["embed", json.dumps(["http://x", "t", {}, ["t"]])]
+    sys.stdin = io.StringIO(json.dumps(["http://x", "t", {}, ["t"]]))
     _ur.urlopen = lambda req, timeout=None: _FakeResp(
         'event: message\ndata: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"hi"}]}}\n\n'
         'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/done"}\n\n',
@@ -402,7 +403,7 @@ try:
     check("MA3 恢复取最后一条 data ⇒ C 判红（通知被当响应）",
           "result" not in _call, _call)
 finally:
-    sys.argv = _old_argv
+    sys.stdin = _old_stdin2
 
 # MA4 transition
 _m = load_mod("plugin_system/store/lifecycle.py", "_p2_lc_m4", _m_transition)

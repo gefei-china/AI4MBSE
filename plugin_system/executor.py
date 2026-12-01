@@ -36,11 +36,12 @@ _SAFE_ENV = {
 }
 
 
-def _run_script(code, timeout=SCRIPT_TIMEOUT, argv=None):
+def _run_script(code, timeout=SCRIPT_TIMEOUT, argv=None, stdin_payload=None):
     """子进程隔离执行 python 代码。返回 {ok, stdout, stderr, error, latency_ms}。
 
-    argv：透传给子进程的 sys.argv（[code, *argv]）；payload 经此传入（修复 P2-1：
-    原实现从未传参，子进程 sys.argv[1] 必 IndexError，Skill/MCP 执行器实际不可用）。
+    stdin_payload：长载荷/敏感参数经 stdin 传入，不进 sys.argv
+    （2026-12-01 OCR 第十一批：argv 对同机用户可见，且 Windows/E2BIG 有长度上限）。
+    argv 保留兼容旧调用；新路径一律 stdin。
     """
     t0 = time.time()
     try:
@@ -51,6 +52,7 @@ def _run_script(code, timeout=SCRIPT_TIMEOUT, argv=None):
             # 父进程若按 GBK/cp936 locale 解码会乱码或 UnicodeDecodeError ⇒
             # 静默降级成"输出不可解析"。显式 UTF-8 + replace 与子进程同口径。
             capture_output=True, text=True, encoding="utf-8", errors="replace",
+            input=stdin_payload,
             timeout=timeout,
             env=_SAFE_ENV, cwd=os.path.dirname(os.path.abspath(__file__)),
         )
@@ -98,7 +100,7 @@ def run_skill(plugin, args=None):
     code = (
         "import sys, json\n"
         "sys.path.insert(0, %r)\n"
-        "md = json.loads(sys.argv[1])\n"
+        "md = json.loads(sys.stdin.read())\n"
         "from skills.parser import parse_frontmatter\n"
         "import re\n"
         "m = re.match(r'^---\\s*\\n(.*?)\\n---\\s*\\n?(.*)$', md, re.S)\n"
@@ -107,7 +109,7 @@ def run_skill(plugin, args=None):
         "kv = parse_frontmatter(md)\n"
         "print(json.dumps({'frontmatter': kv, 'body': m.group(2).strip()}, ensure_ascii=False))\n"
     ) % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    r = _run_script(code, timeout=8, argv=[json.dumps(md, ensure_ascii=False)])
+    r = _run_script(code, timeout=8, stdin_payload=json.dumps(md, ensure_ascii=False))
     if not r["ok"]:
         return {"ok": False, "error": r["error"], "latency_ms": r["latency_ms"]}
     try:
@@ -172,7 +174,7 @@ def run_mcp(plugin, tool, params=None):
     known_tools = server.get("tools") or []
     code = (
         "import sys, json, urllib.request, urllib.error, time\n"
-        "base_url, tool, params, known_tools = json.loads(sys.argv[1])\n"
+        "base_url, tool, params, known_tools = json.loads(sys.stdin.read())\n"
         "t0 = time.time()\n"
         "def post(payload, to=12):\n"
         "    req = urllib.request.Request(base_url, data=json.dumps(payload).encode(),\n"
@@ -238,7 +240,7 @@ def run_mcp(plugin, tool, params=None):
     except (TypeError, ValueError) as e:
         return {"ok": False, "error": f"工具参数不可 JSON 序列化: {str(e)[:200]}",
                 "latency_ms": 0}
-    r = _run_script(code, timeout=MCP_TIMEOUT, argv=[_argv])
+    r = _run_script(code, timeout=MCP_TIMEOUT, stdin_payload=_argv)
     if not r["ok"]:
         return {"ok": False, "error": r["error"], "latency_ms": r["latency_ms"]}
     try:

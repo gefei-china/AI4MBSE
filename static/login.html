@@ -75,7 +75,8 @@ async function init() {
   catch (e) { box.innerHTML = '<div class="loading">认证服务不可达（' + e.message + '）</div>'; return; }
   let html = '';
   if (cfg.mode === 'sso' && cfg.sso_authorize_url) {
-    html += '<button class="btn primary" onclick="location.href=\'' + cfg.sso_authorize_url + '\'">🔐 统一身份认证登录（IAM SSO）</button>';
+    // 2026-12-01 OCR 第十一批：服务端配置 URL 不再拼进 inline onclick 字符串。
+    // 用 DOM API 绑定事件，单引号/尖括号无法逃逸成脚本。
     html += '<div class="divider">—— 或 体验模式（免校验） ——</div>';
   } else {
     html += '<div class="msg">当前为体验模式（IAM 未配置，免校验进入）</div>';
@@ -84,6 +85,13 @@ async function init() {
   html += '<button class="btn primary" onclick="localLogin()">➡ 体验模式进入</button>';
   html += '<div class="hint">体验模式：现阶段无真实数据，登录不做凭据校验，新用户默认授予「设计师」角色。<br>正式接入后由统一身份认证（IAM OAuth2.0）完成凭据校验与单点登录。</div>';
   box.innerHTML = html;
+  if (cfg.mode === 'sso' && cfg.sso_authorize_url) {
+    const ssoBtn = document.createElement('button');
+    ssoBtn.className = 'btn primary';
+    ssoBtn.textContent = '🔐 统一身份认证登录（IAM SSO）';
+    ssoBtn.addEventListener('click', () => { window.location.href = cfg.sso_authorize_url; });
+    box.insertBefore(ssoBtn, box.firstChild);
+  }
   // 已有会话则直接进入
   const st = localStorage.getItem('mbse_session');
   if (st) {
