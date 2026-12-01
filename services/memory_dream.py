@@ -72,14 +72,31 @@ def _keywords(text: str) -> set:
     return out
 
 
+#: 快照必须覆盖 `apply_candidates` 会**改动或据以决策**的全部列。
+#: ⚠️ 原实现只取 `id, content, verify_state, source_credibility`：promote/demote
+#:   改的是 tier，merge 改 superseded_by，forget/revive 改 forgotten / valid_to
+#:   ⇒ 这些列变了而 sha256 不变，`apply_candidates` 的「输入没变，可以套用
+#:   旧决策」守卫形同虚设，会把过期的分层/合并结论照原样写下去。
+_SNAPSHOT_COLS = ("content", "verify_state", "source_credibility",
+                  "tier", "superseded_by", "forgotten", "valid_to", "valid_from")
+
+
 def _input_snapshot(conn) -> tuple:
-    """输入 store 的确定性快照 —— 门禁据此证明 dream 没有原地改记忆。"""
+    """输入 store 的确定性快照 —— 门禁据此证明 dream 没有原地改记忆。
+
+    列集合按库实际 schema 取（老库缺列时自动少取），但**只要列在就必须纳入**。
+    """
+    have = set()
     try:
-        return [tuple(r) for r in conn.execute(
-            "SELECT id, content, verify_state, source_credibility FROM agent_memory "
-            "ORDER BY id")]
+        have = {r[1] for r in conn.execute("PRAGMA table_info(agent_memory)")}
+    except Exception:                     # noqa: BLE001 —— 探测失败则退回最小列
+        have = set()
+    use = [c for c in _SNAPSHOT_COLS if c in have] if have else ["content"]
+    sql = "SELECT id, " + ", ".join(use) + " FROM agent_memory ORDER BY id"
+    try:
+        return [tuple(r) for r in conn.execute(sql)]
     except Exception:
-        # 老库缺列：快照退化为最小三列，不静默抛
+        # 老库缺列：快照退化为最小两列，不静默抛
         return [tuple(r) for r in conn.execute(
             "SELECT id, content FROM agent_memory ORDER BY id")]
 

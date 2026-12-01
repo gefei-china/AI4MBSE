@@ -220,8 +220,11 @@ def enforce(conn, summary, *, stat: dict | None = None):
         ok, why = resolve_ref(conn, str(e.get("source") or ""), str(e.get("ref") or ""))
         if ok:
             st["resolved"] += 1
-            if basis == "verified":
-                resolved_any = True
+            # ★ 2026-12-01（services 定向扫描 high）：`resolved_any` 只认 basis=='verified'
+            #   是口径错误 —— 下面 claims 判的是「这条 fact **有没有可回查依据**」，
+            #   而 asserted/derived 的依据同样被回查成功过（resolve_ref 已返回 ok）。
+            #   旧写法把它们也算「无依据」⇒ 依据齐全的 fact 被降级成 to_verify。
+            resolved_any = True
             continue
         unresolved.append({"i": i, "ref": str(e.get("ref") or "")[:60], "why": why})
         st["unresolved_name"] = st.get("unresolved_name", 0)
@@ -239,7 +242,10 @@ def enforce(conn, summary, *, stat: dict | None = None):
     for j, c in enumerate(summary.get("claims") or []):
         if not isinstance(c, dict):
             continue
-        if str(c.get("kind") or "") == "fact" and (evs and not resolved_any):
+        # ⚠️ `evs and not resolved_any` 里的 `evs and` 是反向守卫：**完全没证据**的
+        #   fact（evs==[]）反而永不降级，与"声称事实必须可回查"直接矛盾。
+        #   依据列表为空 = 零依据 ⇒ 必须降级（模块头原文）。
+        if str(c.get("kind") or "") == "fact" and not resolved_any:
             c["kind"] = "to_verify"
             c["demoted_reason"] = "无可回查依据"
             st["downgraded_claim"] += 1

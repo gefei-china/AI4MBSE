@@ -179,9 +179,23 @@ try:
 
     s = _summ([], claims=[{"text": "空依据下的 fact", "kind": "fact", "subject": "x"}])
     ec.enforce(conn, s)
-    check("B4 连 evidence 都没有的 fact ⇒ 保持不变（本条只判'依据都在但都查不到'）",
+    # ★ 2026-12-01（services 定向扫描 high）：原断言是「无 evidence 的 fact 保持不变」，
+    #   理由是"无 evidence 属另一类问题"—— 但模块头判据 2 写的是「没有任何一条
+    #   **可回查**的 evidence ⇒ 降级 to_verify」，零依据正是它的极端情形。
+    #   旧实现在这里多了一个 `evs and` 守卫，恰好把最该降级的一类漏掉了（判据反向）。
+    check("B4 连 evidence 都没有的 fact ⇒ 降级 to_verify（判据 2 的极端情形）",
+          s["claims"][0]["kind"] == "to_verify",
+          "got=%s（模块头判据 2：没有任何一条可回查的 evidence 即非 fact）"
+          % s["claims"][0].get("kind"))
+    # B4b：反向判据 —— 依据是 asserted（不是 verified）但**能回查**时，
+    # 说明"有可回查依据"，必须保持 fact。旧实现只认 basis=='verified' 置
+    # resolved_any ⇒ 这类 fact 被误降级（与 B4 恰好相反的两个方向）。
+    s = _summ([{"source": "graph", "ref": "E-P10-001", "basis": "asserted"}],
+              claims=[{"text": "asserted 依据可回查的 fact", "kind": "fact", "subject": "x"}])
+    ec.enforce(conn, s)
+    check("B4b asserted 依据可回查 ⇒ fact 保持（不得因 basis 档位被误降）",
           s["claims"][0]["kind"] == "fact",
-          "无 evidence 属另一类问题（协议层已按 to_verify 兜底 kind 缺省）")
+          "got=%s" % s["claims"][0].get("kind"))
 
     # ── C fail-open ──
     hr("[C] fail-open：判不了就不降级（宁可漏判，不可误降）")

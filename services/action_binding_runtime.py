@@ -74,33 +74,58 @@ def _cell(row, key: str, default=None):
         return default
 
 
-def _entity_row(conn, eid: Any) -> dict | None:
-    """回读实体最新版本；查不到返回 None（供 evaluate 判 failed）。"""
+#: `_entity_row` 的哨兵：**查询本身失败**（锁等待/缺表/迁移未到位），
+#: 与"查到了但没有这条实体"（返回 None ⇒ 证伪）必须区分开。
+#: 调用方（`build_post_snapshot`）遇到哨兵时不写 snapshot key ⇒ evaluate 判 unknown
+#: （放行 + 告警），符合模块头「观测设施故障不得阻断工具执行」的 fail-open 口径。
+_QUERY_FAILED = object()
+
+
+def _entity_row(conn, eid: Any):
+    """回读实体最新版本。
+
+    返回三种值，语义严格区分：
+      · dict           —— 查到了；
+      · None           —— 查过了，**确实没有**这条实体（供 evaluate 判 failed）；
+      · `_QUERY_FAILED`—— 查询抛异常（锁/缺表/schema 漂移）⇒ 调用方必须当 unknown，
+                          不能当成"实体不存在"（旧实现把这两种情况都返回 None，
+                          于是观测故障被升级成 failed，已成功的工具回执被改判失败）。
+    """
     if eid in (None, ""):
         return None
+    row = None
     try:
         row = conn.execute(
             "SELECT id, name, entity_type, properties, is_current FROM entity_versions "
             "WHERE id=? ORDER BY version_no DESC LIMIT 1", (str(eid),)).fetchone()
-        if row is None:
+    except Exception:
+        _versions_failed = True
+    else:
+        _versions_failed = False
+    # entity_versions 查询失败时不再尝试兜底（同一次故障很可能影响 entities），
+    # 直接如实返回 unknown；只有"查成功但没行"才兜底查主表。
+    if _versions_failed:
+        return _QUERY_FAILED
+    if row is None:
+        try:
             row = conn.execute(
                 "SELECT id, name, entity_type, '{}' AS properties, 1 AS is_current "
                 "FROM entities WHERE id=?", (str(eid),)).fetchone()
-        if row is None:
-            return None
-        out = {k: _cell(row, k) for k in ("id", "name", "entity_type",
-                                          "properties", "is_current")}
-        p = out.get("properties")
-        if isinstance(p, str):
-            try:
-                obj = json.loads(p)
-                if isinstance(obj, dict):
-                    out.update(obj)          # 展开属性，供 field_equals 直接取字段
-            except Exception:
-                pass
-        return out
-    except Exception:
+        except Exception:
+            return _QUERY_FAILED
+    if row is None:
         return None
+    out = {k: _cell(row, k) for k in ("id", "name", "entity_type",
+                                      "properties", "is_current")}
+    p = out.get("properties")
+    if isinstance(p, str):
+        try:
+            obj = json.loads(p)
+            if isinstance(obj, dict):
+                out.update(obj)          # 展开属性，供 field_equals 直接取字段
+        except Exception:
+            pass
+    return out
 
 
 def build_post_snapshot(conn, args: dict, res: dict, needed: set[str]) -> dict:
@@ -109,6 +134,8 @@ def build_post_snapshot(conn, args: dict, res: dict, needed: set[str]) -> dict:
     `action_conditions.evaluate()` 的 snapshot key 是**参数名**（如 `id`），
     不是 id 值；这里严格按 `needed` 填 key，填不到的 key 直接不出现
     ⇒ evaluate 返回 unknown（"无法证实"），而不是伪造一个 failed。
+    查询**异常**（锁/缺表）同样不写 key（`_QUERY_FAILED` 哨兵）—— 只有
+    "查成功且确实没有这条实体"才写 None（那是真的证伪）。
 
     仅当 needed 含 source/target 时才查 relations；查询失败时不写
     `snapshot["relations"]`，同样是 unknown 而非 failed。
@@ -126,6 +153,8 @@ def build_post_snapshot(conn, args: dict, res: dict, needed: set[str]) -> dict:
         if val in (None, ""):
             continue                     # 读不到 id ⇒ 不设 key ⇒ unknown
         row = _entity_row(conn, val)
+        if row is _QUERY_FAILED:
+            continue                     # 观测故障 ⇒ 不设 key ⇒ unknown（不是 failed）
         snap[key] = row                  # None ⇒ failed（证实不存在）
 
     if "source" in needed or "target" in needed:

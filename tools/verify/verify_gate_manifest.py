@@ -107,6 +107,11 @@ EXT_DEP_EXEMPT = {
         "_check_url_safe，断言全部抛 ValueError（SSRF 闸门必须拦住）；放行路径用 "
         "DATASOURCE_ALLOW_HOSTS 指定主机名走白名单分支，**不做 DNS 解析也不发请求**。"
         "F 组用内存 sqlite，A 组用临时目录里的真 sqlite 文件 ⇒ 全程不连网、不起服务。",
+"verify_services_high8.py":
+    "反面/桩数据：A 组把 http://127.0.0.1/alert 作为 alert_rules.notify_url 的库里字段值，"
+    "而 notify_alert_webhook 被换成只记一次调用的本地桩（返回 True）⇒ 断言的是「落库失败时"
+    "该桩一次都不被调用」，全程不发 HTTP 请求；其余各组用内存 sqlite 与 exec 出来的变异源码"
+    "副本，不连网、不起服务、不写工作区。",
 }
 
 

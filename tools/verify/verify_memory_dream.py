@@ -131,9 +131,19 @@ def fixture(n_notes=260):
     return conn
 
 
+#: 快照列必须与 `services/memory_dream._input_snapshot` 的覆盖面一致。
+#: ⚠️ 原实现只取 4 列：`apply_candidates` 会改 tier / superseded_by / forgotten /
+#:   valid_to，而那 4 列看不见它们 ⇒ F1「dream 只读」对这几列**恒真**（假绿），
+#:   且 `== pkg["input_sha256"]` 在模块扩列后必然不等（同一口径只写一份）。
+_SNAP_COLS = ("content", "verify_state", "source_credibility", "tier",
+              "superseded_by", "forgotten", "valid_to", "valid_from")
+
+
 def snapshot(conn):
+    have = {r[1] for r in conn.execute("PRAGMA table_info(agent_memory)")}
+    cols = [c for c in _SNAP_COLS if c in have] or ["content"]
     rows = [tuple(r) for r in conn.execute(
-        "SELECT id, content, verify_state, source_credibility FROM agent_memory ORDER BY id")]
+        "SELECT id, " + ", ".join(cols) + " FROM agent_memory ORDER BY id")]
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, default=str)
                           .encode("utf-8")).hexdigest()
 
@@ -280,6 +290,13 @@ def main():
                              '    out["reason"] = "APPLIED_STATES_ONLY"', 1)),
         ("M5 wiki 不截摘要（Borges 反例）⇒ F6 必须红", "F6",
          lambda s: s.replace('[:24]', '[:400]', 1)),
+        # M6：dream 偷改**分层**字段（tier）。快照若只覆盖 4 列则抓不到 ⇒ 这条
+        # 变异专门守「快照列必须覆盖 apply 会改的全部列」这个新口径。
+        ("M6 dream 偷改 tier ⇒ F1 必须红", "F1",
+         lambda s: s.replace("    snapshot = _input_snapshot(conn)",
+                             "    snapshot = _input_snapshot(conn)"
+                             "\n    conn.execute(\"UPDATE agent_memory SET tier="
+                             "COALESCE(tier, '') || 'x'\")", 1)),
     )
     for label, flag, mut in mutants:
         try:

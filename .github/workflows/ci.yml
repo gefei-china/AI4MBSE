@@ -615,6 +615,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_services_high7.py
 
+      - name: Guard services 高危第八批（16 项 + 6 变异：告警落库/动作回读/演化链/证据/记忆去重/梦境快照）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_services_high8.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

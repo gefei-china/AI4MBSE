@@ -271,8 +271,17 @@ class MemoryService:
             try:
                 sv = json.loads(r["embedding"]) if isinstance(r["embedding"], str) else (r["embedding"] or [])
             except Exception as exc:  # noqa: BLE001
+                # ⚠️ rows 是 `sqlite3.Row`（无 `.get`）：原写法 `r.get("id")` 在
+                #   **日志语句里**抛 AttributeError，而这段 for 在 near_duplicate 的
+                #   try 之外 ⇒ 整条去重探测以 AttributeError 逃出去（上层只看到
+                #   "探测异常"），一行坏 embedding 就能让去重闸整体失效。
+                #   取值也必须自己兜住（行可能是 tuple），日志绝不能再抛。
+                try:
+                    _rid = r["id"]
+                except Exception:        # noqa: BLE001 —— 日志兜底，不许再抛
+                    _rid = "?"
                 logger.warning("id=%s 的 embedding 解析失败（跳过该行）：%s",
-                               r.get("id"), type(exc).__name__)
+                               _rid, type(exc).__name__)
                 continue
             if not sv or len(sv) != len(vec):
                 continue

@@ -76,10 +76,18 @@ def reconcile_feedback_states(conn, *, apply: bool = True) -> dict:
     linked = {}          # feedback_id -> queue_id
     try:
         for r in rows:
+            # ⚠️ created_at 为 NULL/空串时 `created_at >= ''` 对**任何**非空字符串
+            #   都成立 ⇒ 匹配该 message_id 的全部队列行，再 ORDER BY created_at
+            #   取到的是**最旧**那条 ⇒ 恰好把上面刚修的时间线倒挂又放回来。
+            #   没有创建时间的反馈无法判先后，跳过并计数（不猜）。
+            _created = str(r.get("created_at") or "").strip()
+            if not _created:
+                out["skipped_no_created_at"] = out.get("skipped_no_created_at", 0) + 1
+                continue
             q = conn.execute(
                 "SELECT id FROM online_eval_queue WHERE message_id=? "
                 "AND created_at>=? ORDER BY created_at, id LIMIT 1",
-                (r["message_id"], r.get("created_at") or "")).fetchone()
+                (r["message_id"], _created)).fetchone()
             if q:
                 linked[r["id"]] = q[0]
     except Exception as e:

@@ -3520,6 +3520,12 @@
          "tier": "pr",
          "timeout": 180,
          "reason": "services 定向扫描 high 第七批 5 条（沙箱收尾/工单认领/改名/收编/记忆投影），共性都是『两步之间没有原子性、没有按真实键比较』：① sandbox.evaluate 把 RUN_DONE 落账后的 progress 回调与 repo.get_run() 留在同一个 try ⇒ 回调抛异常时 except 再 finish_run(RUN_FAILED)，把已完成运行改判失败并丢 verdict；改为落账后置 _finalized，收尾异常只记日志。② event_service.claim_for_execute 是 check-then-act：两个 worker 同读 open 都写 running ⇒ 同一工单并发执行、observe 期『写库 0 条』判据失效；event_repo.set_workitem_state 增加 expected_state（CAS），rowcount=0 返回 state_raced。③ norm_apply._apply_rename_code 逐个 sub 链式替换：{A→B, B→C} 会把 A 直接变成 C（用户只要求 A→B）；改为单趟 alternation + 回调映射。④ artifact_ingest 查重判据拿 documents.id 与 artifacts.id 比，数值碰巧相等就跳过归属查询 ⇒ 别的产物的近重复被当成本产物旧版本放行；只按 source_artifact_id 判归属。⑤ memory_stats._recallable 的 WHERE 按实际列兜底、SELECT 却硬写 mem_topic/access_count/embed_version ⇒ 老库缺列时整条查询 OperationalError，周报没有分母；投影列也按 cols 拼。判据 10 项 + 5 组变异自证。实测 10/10；pytest 184 passed；verify_event_driven / verify_sandbox / verify_ingest_tx 无回归（verify_event_type_split S3b 为改动前即红的既有问题）。"
+      },
+      {
+         "script": "verify_services_high8.py",
+         "tier": "pr",
+         "timeout": 180,
+         "reason": "services 定向扫描 high 第八批 6 条（告警/动作回读/演化链/证据/记忆去重/梦境快照），共性是「失败被当成另一个语义」：① alert_evaluator 的事件落库被 `except: pass` 吞掉后仍调 notify_alert_webhook ⇒ 对方系统收到告警、本库一条事件没有；且通知成功后的 ack 只按 rule_id+run_id=0+status='open' 过滤 ⇒ 把同规则下所有历史 open 告警一并置 acked，掩盖未处理问题。改为持久化成功才通知、ack 精确到本次那条 id。② action_binding_runtime._entity_row 把「查询抛异常」与「查到了但没有这条实体」都返回 None，build_post_snapshot 写 None ⇒ evaluate 的 entity_exists 判 failed（『回读确认不存在』）⇒ 锁等待/缺表等观测故障把已成功的工具回执改判失败、提示『写入已发生勿重试』，与模块头 fail-open 口径冲突；新增 _QUERY_FAILED 哨兵区分二者（异常 ⇒ 不写 key ⇒ unknown）。③ evolution_tick 用 `r.get('created_at') or ''` 拼 `created_at>=?`，空值等于匹配该 message 的全部队列行并取最旧一条 ⇒ 刚修好的时间线倒挂原样复发；空创建时间跳过并计数。④ evidence_check 的 resolved_any 只认 basis=='verified'，且 claims 判据带 `evs and` 守卫 ⇒ 两个方向都反：有可回查依据的 asserted fact 被误降、零证据的 fact 反而不降。按模块头判据 2 修正，并同步改既有门禁 B4、新增 B4b 反向判据。⑤ memory_service.near_duplicate 在 except 分支里用 sqlite3.Row.get('id') 打日志 ⇒ 日志语句自己抛 AttributeError，而该循环在 try 之外 ⇒ 一行坏 embedding 让写前去重闸整体失效；取值自兜底。⑥ memory_dream._input_snapshot 只哈希 4 列，而 apply_candidates 会改 tier/superseded_by/forgotten/valid_to ⇒ 「输入没变」守卫形同虚设，过期分层/合并决策照原样落地；快照列按 schema 覆盖全部被改列，既有门禁 verify_memory_dream 的快照同步扩列并新增 M6 变异（偷改 tier ⇒ F1 必红）。判据 16 项（含 6 组变异自证：去 persisted 守卫/异常当 None/旧 created_at 条件/回退 evs 守卫/Row.get/旧 4 列快照）。实测 16/16。"
       }
    ]
 }

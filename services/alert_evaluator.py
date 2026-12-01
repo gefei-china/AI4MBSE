@@ -392,6 +392,15 @@ def evaluate_once(conn=None, cooldown_min: int = 30, notify: bool = True) -> dic
                         continue
             except Exception:
                 pass
+            # ★ 2026-12-01（services 定向扫描 high）：「通知已发、事件没落库」与"误 ack"。
+            #   ① 原实现的 INSERT/UPDATE + commit 被 `except: pass` 吞掉后，下面的
+            #      notify 仍会执行 ⇒ 对方系统收到告警，本库 fired 不增、一条事件没有；
+            #   ② 通知成功后的 ack 只按 `rule_id + run_id=0 + status='open'` 过滤，
+            #      作用范围是**该规则下所有** open 事件 ⇒ 把与本次触发无关的历史
+            #      open 告警一并置 acked，掩盖未处理问题（且持久化失败时更糟：
+            #      ack 掉的可能是唯一真实存在的那条）。
+            #   ⇒ 持久化成功才通知；ack 精确到本次写入/累加的那一条 id。
+            persisted, event_id = False, 0
             try:
                 # ★ 2026-10-29 折叠：同一规则的**未终结**告警累加计数，而非新增行。
                 #   此前每次命中都 INSERT ⇒ 同因告警累积 81 次（实测），看板被淹没
@@ -405,28 +414,33 @@ def evaluate_once(conn=None, cooldown_min: int = 30, notify: bool = True) -> dic
                     "SELECT id FROM alert_events WHERE rule_id=? AND status IN (%s) "
                     "ORDER BY id DESC LIMIT 1" % _open_sql, (r["id"],)).fetchone()
                 if _row:
+                    event_id = int(_row[0])
                     c.execute(
                         "UPDATE alert_events SET hit_count=COALESCE(hit_count,1)+1, actual=?, "
                         "last_seen_at=datetime('now') WHERE id=?",
-                        (actual, int(_row[0])))
+                        (actual, event_id))
                 else:
-                    c.execute(
+                    _cur = c.execute(
                         "INSERT INTO alert_events (rule_id, rule_name, run_id, flow_name, metric, actual, "
                         "threshold, operator, level, status, hit_count, last_seen_at) "
                         "VALUES (?,?,?,?,?,?,?,?,?,'open',1,datetime('now'))",
                         (r["id"], r["name"], 0, "(periodic)", metric, actual, th, op,
                          r["level"] or "warning"))
+                    event_id = int(getattr(_cur, "lastrowid", 0) or 0)
                 c.execute("UPDATE alert_rules SET last_fired_at=datetime('now') WHERE id=?", (r["id"],))
                 c.commit()
                 fired += 1
+                persisted = event_id > 0
             except Exception:
-                pass
-            if notify and (r["notify_url"] or "").strip():
+                persisted = False
+            if notify and persisted and (r["notify_url"] or "").strip():
                 if notify_alert_webhook(dict(r), metric, actual, th, op, run_id=0):
                     try:
+                        # 只 ack 本次那条（event_id 已确定）；拿不到 id 就不 ack，
+                        # 宁可留一条"通知已发但状态未清"的可诊断记录，也不误伤历史告警。
                         c.execute(
-                            "UPDATE alert_events SET status='acked' WHERE rule_id=? AND run_id=0 "
-                            "AND status='open'", (r["id"],))
+                            "UPDATE alert_events SET status='acked' WHERE id=? AND status='open'",
+                            (event_id,))
                         c.commit()
                     except Exception:
                         pass
