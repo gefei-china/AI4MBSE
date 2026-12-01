@@ -2976,6 +2976,18 @@ def _coerce(meta: dict, raw) -> object:
         if not isinstance(raw, dict):
             raise ValueError("必须是 JSON 对象")
         return raw
+    if t == "list":
+        # ★ 2026-12-01：CONFIG_SCHEMA 早就声明了 type="list"（如
+        #   events.zhiyuan_poll_projects），但 _coerce 没有对应分支 ⇒ 数组被
+        #   `str(raw).strip()` 变成 "['a', 'b']" 落盘，读回来已不是数组。
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                raise ValueError("必须是 JSON 数组字符串或数组")
+        if not isinstance(raw, list):
+            raise ValueError("必须是 JSON 数组")
+        return raw
     if t == "url":
         s = str(raw).strip()
         if s and not s.startswith(("http://", "https://")):

@@ -101,6 +101,10 @@ def exec_report_tool(name: str, arguments: dict | None = None) -> dict:
     if not sections or not isinstance(sections, list):
         content = str(args.get("content") or "")
         sections = _sections_from_markdown(content)
+    # ★ 2026-12-01（services 定向扫描 high）：sections 来自用户/LLM JSON，
+    #   元素可能是 str/int。原实现直接 `s.get("body")` ⇒ AttributeError 逃出
+    #   "异常不抛出"的契约，把工具调度器带崩。先只保留 dict 元素。
+    sections = [s for s in sections if isinstance(s, dict)] if sections else []
     if not sections or not any(s.get("body") for s in sections):
         return {"ok": False, "result": "报告内容为空：请提供 content（markdown 全文）或 sections（分节）"}
     report = {"title": title, "sections": sections, "summary": "", "report_type": "analysis"}

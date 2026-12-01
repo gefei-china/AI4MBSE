@@ -284,8 +284,11 @@ def propose_from_patterns(patterns: dict, *, settings: Optional[dict] = None,
     """首坏步模式 → 修订草案列表（纯函数：无 I/O、无落库，门禁 A 段逐条打）。
 
     排序确定性：(count 降序, rule, target_key)——同输入同输出。
-    unattributed_gap 是全局事实：每批只出一条（seen_rules 兜底），否则 N 个
-    模式会产出 N 条相同埋点提案把队列淹掉。
+    unattributed_gap 是全局事实：**循环外只发一次**，指纹用固定键 `unattributed`。
+    原实现把它放在模式循环里 ⇒ ① 窗口有坏结局但零坏步时 `first_bad_patterns`
+    为空，循环体不执行，埋点提案永不入队（正是该规则要覆盖的场景）；
+    ② 指纹挂"第一个模式"的身份 ⇒ 模式排序一变，同一条缺口就换指纹重复入队，
+    证据还指向无关的失败模式。
     """
     cfg = settings or get_settings()
     if not cfg.get("enabled"):
@@ -298,10 +301,11 @@ def propose_from_patterns(patterns: dict, *, settings: Optional[dict] = None,
         "unattributed_count": (patterns.get("unattributed_sessions") or {}).get("count", 0),
         "config": config_snapshot if config_snapshot is not None else _config_snapshot(),
     }
-    drafts, seen_rules = [], set()
+    drafts = []
     for pat in patterns.get("first_bad_patterns") or []:
         for rule in _RULES:
-            if rule.name == "unattributed_gap" and rule.name in seen_rules:
+            # 全局规则不挂在任何单条模式上，循环外统一发（见下）
+            if rule.name == "unattributed_gap":
                 continue
             try:
                 out = rule.match(pat, ctx) or []
@@ -319,8 +323,23 @@ def propose_from_patterns(patterns: dict, *, settings: Optional[dict] = None,
                 d["_pattern_count"] = int(pat.get("count") or 0)
                 d["_pattern"] = pat
                 drafts.append(d)
-            if out:
-                seen_rules.add(rule.name)
+    # ── 全局规则：unattributed_gap 只发一次，且不依赖是否有模式 ──
+    # 指纹的 pat_key 固定为 "unattributed"：缺口是同一件事实，模式排序变化不得
+    # 让它换指纹重复入队；也不写 `_pattern`（那会把无关失败模式当证据落库）。
+    _gap_rule = next((r for r in _RULES if r.name == "unattributed_gap"), None)
+    if _gap_rule is not None:
+        try:
+            _gap_out = _gap_rule.match({}, ctx) or []
+        except Exception:
+            _gap_out = []
+        for d in _gap_out:
+            d = dict(d)
+            d["rule"] = _gap_rule.name
+            d["fingerprint"] = proposal_fingerprint(
+                _gap_rule.name, d.get("target_section", ""), d.get("target_key", ""),
+                d.get("proposed_value", ""), "unattributed")
+            d["_pattern_count"] = int(ctx.get("unattributed_count") or 0)
+            drafts.append(d)
     drafts.sort(key=lambda d: (-d.get("_pattern_count", 0), d["rule"],
                                d.get("target_key", "")))
     return drafts[:int(cfg["max_proposals"])]

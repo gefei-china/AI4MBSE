@@ -616,7 +616,14 @@ class FrameTee:
             if not et or not isinstance(payload, dict):
                 return 0        # 注释帧 / 心跳 / 不可解析帧：无可重放内容
             payload = self._shrink_frame(et, payload)
-            if self._truncated or self._cap_hit():
+            if self._truncated:
+                # ★ 2026-12-01（services 定向扫描 high）：一旦截断，后续每帧只记账。
+                #   原实现整个分支重跑 ⇒ 每个 token 都 `_flush()` + 开连接 +
+                #   `mark_truncated`（UPDATE+commit），一次容量事件放大成上千次
+                #   写事务，每次都抢 SQLite 写锁。水位已在首次截断时落库。
+                self.dropped += 1
+                return 0
+            if self._cap_hit():
                 self._truncated = True
                 self.dropped += 1
                 self._flush()

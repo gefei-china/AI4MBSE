@@ -460,8 +460,19 @@ def retask_context(base_context, directive, *, level=LEVEL_LIGHT):
     ctx = str(base_context or "")
     d = str(directive or "").strip()
     head = ("【用户补充指令 r1·%s】%s" % (level, d)) if d else ""
-    merged = (ctx + "\n" + head) if ctx else head
-    return merged[:1000]
+    limit = 1000
+    if not ctx:
+        return head[:limit]
+    if not head:
+        return ctx[:limit]
+    # ★ 2026-12-01（services 定向扫描 high）：原写法 `(ctx + "\n" + head)[:1000]`
+    #   从**头部**截断 —— ctx 接近 1000 字时，追加在尾部的用户指令被整段丢掉，
+    #   本函数"把指令拼进 context"的核心目的反而失效。截断只裁 ctx，head 全留。
+    if len(ctx) + 1 + len(head) <= limit:
+        return ctx + "\n" + head
+    if len(head) >= limit:
+        return head[:limit]          # 指令本身超列宽：只能保指令
+    return ctx[:limit - len(head) - 1] + "\n" + head
 
 
 def llm_redraw_prompt(goal, tasks, *, directive="", done_summaries=None,

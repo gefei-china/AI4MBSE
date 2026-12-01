@@ -220,8 +220,14 @@ class SemanticSearch:
             # Embedder（同一 provider/model）产出，维度一致的前提不变；拆开后才可能对
             # 候选侧做缓存 —— 原实现把 query 混在批次里，导致候选每次都随 query 一起重算。
             vecs, version = self._embed_candidates(ed, [t for _, t in pairs])
+            # ★ 2026-12-01（services 定向扫描 high）：降级判定必须在**碰 embedder 之前**。
+            #   冷却期内 `_embed_candidates` 返回缓存版本 "bigram-tf"，原实现仍会
+            #   为 query 打一次 `embed_with_version` —— 正是 backoff 要省掉的那次
+            #   失败往返（而且探测本身还会继续触发限流/超时）。
+            if version == "bigram-tf":
+                return None
             qvecs, qver = ed.embed_with_version([query], batch_size=0)
-            if version == "bigram-tf" or qver == "bigram-tf":
+            if qver == "bigram-tf":
                 return None
             if not vecs or len(vecs) != len(pairs) or not qvecs:
                 return None

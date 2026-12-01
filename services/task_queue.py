@@ -68,8 +68,17 @@ def resolve_agent_name(conn, raw) -> str:
             "SELECT name FROM agents WHERE LOWER(TRIM(display_name))=LOWER(?) "
             "AND status='active' LIMIT 1",
             (name,)).fetchone()
-        if row and row["name"]:
-            return str(row["name"])
+        if row is not None:
+            # ★ 2026-12-01（services 定向扫描 high）：裸 sqlite3 连接（无
+            #   row_factory，门禁脚本就是这种）取不到 `row["name"]`，会抛
+            #   TypeError 被外层 except 吞成 ""，随后 strict 计划整批中止。
+            #   与上面 name 查询同型：先按键取，失败退回元组下标。
+            try:
+                _dn = row["name"]
+            except (TypeError, IndexError, KeyError):
+                _dn = row[0]
+            if _dn:
+                return str(_dn)
     except Exception:
         return ""
     return ""

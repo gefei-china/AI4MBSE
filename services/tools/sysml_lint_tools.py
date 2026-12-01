@@ -25,15 +25,11 @@ MODELS_DIR = os.path.join(ROOT, "sysml_models")
 ENFORCE_ORDER = {"lint": 0, "check": 1, "forbid": 2}
 ENFORCE_ZH = {"lint": "提示", "check": "阻断", "forbid": "禁止"}
 
-# ── 规约卡命名正则（与 methodology_profile_tools.DEFAULT_PROFILE.naming_conventions 同源）──
-# ⚠️ 两处若各自维护必然漂移 —— 门禁 verify_sysml_lint 会断言两者一致。
-NAMING_RULES = {
-    "part_def": (r"^[A-Z][A-Za-z0-9_]*$", "类型定义须大驼峰（PascalCase）"),
-    "requirement": (r"^[A-Z][A-Za-z0-9_]*$", "需求须大驼峰"),
-    "port": (r"^[a-z][A-Za-z0-9_]*$", "端口/属性须小驼峰（camelCase）"),
-    "item_def": (r"^[A-Z][A-Za-z0-9_]*$", "项定义须大驼峰"),
-    "use_case": (r"^[A-Z][A-Za-z0-9_]*$", "用例须大驼峰"),
-}
+# ── 命名规范真源在下方（`part_def`/`part_usage`/`requirement_def`/…）──
+# ⚠️ 2026-12-01（services 定向扫描 high）：此处原有第二份 NAMING_RULES
+#   （requirement/port/use_case 三个旧键），被下方定义整体覆盖 —— 死代码，
+#   且键名与 `_DEF_PATTERNS` 对不上（那边是 requirement_def/requirement_usage）。
+#   保留会让人以为改这份就生效。已删除；方法学规约卡的漂移断言见下方注释。
 
 # ── 抽取各元类的定义名 ──
 # ⚠️ 三处实测踩坑，这里是它们的合并解法：

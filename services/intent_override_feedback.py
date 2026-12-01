@@ -61,10 +61,12 @@ def record_override(text: str, override: str, detected: str = "",
             # ⚠️ `upsert` 的 UPDATE 分支**不更新 source**。真实 HTTP 路径里
             #    常规采集 `collect()` 与回流都写同一 text；若采集先落行，
             #    该行会永远是 source='prod' ⇒ 管理页按 source='override' 筛不到。
-            #    ⇒ 这里显式把非 confirmed 的行改回 override（confirmed 行是人工标签，绝不碰）。
+            #    ⇒ 只把**待人工审**的行改回 override：`rejected` 是人工判无效
+            #    （改回 override 等于复活它），`confirmed/silver/synth` 已定档
+            #    （改 source 会污染评测集的档位统计）——两类都不碰。
             conn.execute(
                 "UPDATE intent_samples SET source='override' "
-                "WHERE text=? AND status!='confirmed'", (t,))
+                "WHERE text=? AND status IN ('new','suggested')", (t,))
             conn.commit()
             return {"ok": True, "id": r.get("id"), "updated": r.get("updated"),
                     "override": ov, "detected": det}
@@ -75,11 +77,16 @@ def record_override(text: str, override: str, detected: str = "",
 
 
 def override_candidates(conn, limit: int = 50) -> list:
-    """管理页用：列出待人工审核的改选样本（含解析后的原判/改判）。"""
+    """管理页用：列出**待人工审核**的改选样本（含解析后的原判/改判）。
+
+    ★ 2026-12-01（services 定向扫描 high）：必须限 `new/suggested`。
+    已定档（confirmed/silver/synth）的行若还挂着 source='override'，会一直
+    占用 `LIMIT` 槽位，让真正待审的样本排不进首页。
+    """
     rows = conn.execute(
         "SELECT id,text,status,source,note,seen_count,updated_at "
-        "FROM intent_samples WHERE source='override' ORDER BY seen_count DESC, id DESC "
-        "LIMIT ?", (limit,)).fetchall()
+        "FROM intent_samples WHERE source='override' AND status IN ('new','suggested') "
+        "ORDER BY seen_count DESC, id DESC LIMIT ?", (limit,)).fetchall()
     out = []
     for r in rows:
         d = dict(r) if not isinstance(r, dict) else dict(r)

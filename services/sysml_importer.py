@@ -578,13 +578,21 @@ def import_sysml(conn, source: str, content: str | dict, imported_by: str = "系
         tgt = name_to_id.get(e.get("target_name", ""))
         if not src or not tgt:
             # 目标可能是已存在实体（需求）
+            # ★ 2026-12-01（services 定向扫描 high）：回退查名**必须同分支**。
+            #   entities 主键是 (id, branch)，节点/边都写 "dev"；只按 name 查会
+            #   命中别的分支的同名实体，再 create_edge(... ,"dev") ⇒ 边挂到一个
+            #   dev 分支里并不存在的 id（跨分支污染）。
             if not tgt:
-                ex = conn.execute("SELECT id FROM entities WHERE name=? AND status!='deprecated' LIMIT 1",
-                                  (e.get("target_name", ""),)).fetchone()
+                ex = conn.execute(
+                    "SELECT id FROM entities WHERE name=? AND branch='dev' "
+                    "AND (status IS NULL OR status!='deprecated') LIMIT 1",
+                    (e.get("target_name", ""),)).fetchone()
                 tgt = ex["id"] if ex else None
             if not src:
-                ex = conn.execute("SELECT id FROM entities WHERE name=? AND status!='deprecated' LIMIT 1",
-                                  (e.get("source_name", ""),)).fetchone()
+                ex = conn.execute(
+                    "SELECT id FROM entities WHERE name=? AND branch='dev' "
+                    "AND (status IS NULL OR status!='deprecated') LIMIT 1",
+                    (e.get("source_name", ""),)).fetchone()
                 src = ex["id"] if ex else None
         if src and tgt:
             ok, res = gs.create_edge(src, tgt, e.get("relation_type", "包含"), e.get("props", {}), "dev")

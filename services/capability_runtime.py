@@ -166,6 +166,19 @@ print("__RES__" + json.dumps({"stdout": _buf_out.getvalue(),
 '''
 
 
+def _marker_payload(raw: str, marker: str):
+    """取**行首**为 marker 的最后一行的载荷；没有则 None。
+
+    只认行首：能力自身的 stdout/返回值里出现 `__ERR__`/`__RES__` 字样不得改变
+    协议解读（runner 的标记固定是独立一行）。
+    """
+    payload = None
+    for line in (raw or "").splitlines():
+        if line.startswith(marker):
+            payload = line[len(marker):]
+    return payload
+
+
 def exec_capability(name: str, arguments: dict | None = None) -> dict:
     """执行一个自注册能力。返回 `{"ok", "result"}`（与 file_tools 同形态）。"""
     import base64
@@ -212,9 +225,14 @@ def exec_capability(name: str, arguments: dict | None = None) -> dict:
                                        % (n, timeout)}
     raw = (p.stdout or b"").decode("utf-8", "replace")
     err = (p.stderr or b"").decode("utf-8", "replace")
-    if "__ERR__" in raw:
+    # ★ 2026-12-01（services 定向扫描 high）：标记只认**行首**，且取最后一个。
+    #   原写法 `"__ERR__" in raw` / `split("__RES__",1)`：能力自己往 fd1 打印
+    #   （或 return 的字符串里含）`__ERR__`/`__RES__` 就会被误判/截断。
+    #   runner 的标记是独立 `print`，必然占整行；业务输出在谁手里都不该改变协议。
+    _err_payload = _marker_payload(raw, "__ERR__")
+    if _err_payload is not None:
         try:
-            e = json.loads(raw.split("__ERR__", 1)[1].split("__RES__")[0])
+            e = json.loads(_err_payload)
         except Exception:
             e = {"type": "Error", "msg": raw[:400]}
         return {"ok": False, "result": json.dumps(
@@ -223,13 +241,14 @@ def exec_capability(name: str, arguments: dict | None = None) -> dict:
              "stderr": (e.get("stderr") or err)[:4000],
              "traceback": (e.get("traceback") or "")[-1500:]},
             ensure_ascii=False)[:MAX_OUTPUT]}
-    if "__RES__" not in raw:
+    _res_payload = _marker_payload(raw, "__RES__")
+    if _res_payload is None:
         return {"ok": False, "result": json.dumps(
             {"ok": False, "capability": n,
              "error": "解释器异常退出（code=%s）" % p.returncode,
              "stdout": raw[:3000], "stderr": err[:3000]}, ensure_ascii=False)[:MAX_OUTPUT]}
     try:
-        res = json.loads(raw.split("__RES__", 1)[1])
+        res = json.loads(_res_payload)
     except Exception:
         return {"ok": False, "result": "结果解析失败：%s" % raw[:400]}
     out = {"ok": True, "capability": n,

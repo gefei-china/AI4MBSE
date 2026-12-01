@@ -92,7 +92,7 @@ def apply_config_change(conn, *, section: str, key: str, value,
     from repositories.proposal_repo import ProposalRepo
     old = _config.get(section, key, "")
     new = value
-    if str(old) == str(new):
+    if _hist_value(old) == _hist_value(new):
         # 幂等：不重复写盘、不重复记历史；但提案仍可被标记（见下）
         hist_id = _insert_history(conn, section, key, old, new, source,
                                   source_id, applied_by, note or "无变化（幂等）",
@@ -111,6 +111,19 @@ def apply_config_change(conn, *, section: str, key: str, value,
             "history_id": hist_id}
 
 
+def _hist_value(v) -> str:
+    """config_history 里的 old/new 文本化：**容器存 JSON**，标量存 str。
+
+    ★ 2026-12-01（services 定向扫描 high）：原实现一律 `str(v)`。
+    dict 会变成 Python repr（单引号），回滚时 `_coerce` 的 `json.loads` 直接抛；
+    list 会变成 `"['a']"` 字符串，回滚把配置类型改成 str —— "每次变更都可回滚"
+    对非标量键就是假的。JSON 是唯一能无损往返的落库形态。
+    """
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False, sort_keys=True)
+    return str(v)
+
+
 def _insert_history(conn, section: str, key: str, old, new, source: str,
                     source_id: int, applied_by: str, note: str,
                     applied: bool = True) -> int:
@@ -120,7 +133,7 @@ def _insert_history(conn, section: str, key: str, old, new, source: str,
         "INSERT INTO config_history (section, key, old_value, new_value, source, "
         "source_id, applied_by, applied_at, note, applied) "
         "VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (str(section), str(key), str(old), str(new), str(source),
+        (str(section), str(key), _hist_value(old), _hist_value(new), str(source),
          int(source_id or 0), str(applied_by or ""), now,
          (str(note or "") + ("" if applied else " [未应用:unchanged]")),
          1 if applied else 0))

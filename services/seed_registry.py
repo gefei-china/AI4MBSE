@@ -137,8 +137,14 @@ def seed_all(conn: sqlite3.Connection) -> dict:
     results.update({"alert_rules": seed_alert_rules(conn)})
     try:
         conn.commit()
-    except Exception:
-        pass
+    except Exception as e:                    # noqa: BLE001
+        # ★ 2026-12-01（services 定向扫描 high）：commit 失败 = 本轮经 conn 做的
+        #   所有写入（内置工具/系统管理/能力对账/告警规则）全部回滚。原实现
+        #   `except: pass` 让返回的审计字典仍然报 ok —— 台账撒谎比失败更糟。
+        #   不抛出（lifespan 不应因此起不来），但错误必须出现在结果里。
+        import logging
+        logging.getLogger(__name__).error("种子里程碑提交失败，本轮写入未落盘: %s", e)
+        results["_commit_error"] = "%s: %s" % (type(e).__name__, str(e)[:160])
     return results
 
 

@@ -123,20 +123,34 @@ def _candidate_pool(plan):
     return names
 
 
-def _score_all(names, task_text):
-    """对候选池打分 → {name: {score, match, load, maxc, success}}。"""
-    from services.assignment import capability_match
+def _agent_stats(names):
+    """候选池的**任务无关**统计 → {name: {capabilities, load, maxc, success}}。
+
+    ★ 2026-12-01（services 定向扫描 high）：这四项对同一候选池是常量，原实现
+      在 `_score_all` 里**每个任务重算一遍**（每个候选 4 次 `get_db()` + WAL
+      PRAGMA）。10 任务 × 6 候选 ≈ 240 次连接，纯属等待。
+    """
+    return {n: {"capabilities": _capabilities(n), "load": _load_snapshot(n),
+                "maxc": _max_concurrency(n), "success": _success_rate(n)}
+            for n in names}
+
+
+def _score_all(names, task_text, stats=None):
+    """对候选池打分 → {name: {score, match, load, maxc, success}}。
+
+    `stats` 由调用方在任务循环外算好（`_agent_stats`），循环内只算随任务变化的
+    `capability_match`；不传则按旧口径现取（兼容单次调用/门禁）。
+    """
+    from services.assignment import capability_match, _score, _pool_median
+    stats = stats or _agent_stats(names)
     out = {}
     for n in names:
-        caps = _capabilities(n)
-        load = _load_snapshot(n)
-        maxc = _max_concurrency(n)
-        sr = _success_rate(n)
+        st = stats.get(n) or {"capabilities": [], "load": 0, "maxc": 2, "success": None}
+        caps, load, maxc, sr = (st["capabilities"], st["load"], st["maxc"], st["success"])
         m = capability_match(caps, task_text)
         cand = {"capabilities": caps, "current_load": load,
                 "max_concurrency": maxc, "success_rate": sr}
         # 复用打分器内部权重口径，避免两处各算一遍
-        from services.assignment import _score, _pool_median
         median = _pool_median([{**cand}])
         s = _score(cand, task_text, None, median, match=m)
         out[n] = {"score": s, "match": m, "load": load, "maxc": maxc, "success": sr}
@@ -156,6 +170,11 @@ def _assign_load_aware(plan, eps=1e-9):
     names = _candidate_pool(plan)
     if not names:
         return plan
+    # 统计与任务无关：循环外取一次；取不到时逐任务重试（保持旧兜底行为）
+    try:
+        _stats = _agent_stats(names)
+    except Exception:
+        _stats = None
     new_plan = []
     for t in plan:
         t = dict(t)
@@ -163,7 +182,7 @@ def _assign_load_aware(plan, eps=1e-9):
         task_text = " ".join(str(x or "") for x in (
             t.get("title"), t.get("context"), t.get("expected_output"), t.get("agent")))
         try:
-            scored = _score_all(names, task_text)
+            scored = _score_all(names, task_text, _stats)
         except Exception:
             new_plan.append(t)
             continue

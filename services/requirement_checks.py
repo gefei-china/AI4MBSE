@@ -555,21 +555,30 @@ def assemble_result(llm_content: str, *, retrieval: dict | None = None,
     _model_verdict = str(parsed.get("verdict") or "").strip()
     parsed["conclusion"] = _model_verdict
     _vlow = _model_verdict.lower()
-    if _vlow in ("pass", "通过", "ok", "合规"):
+    # ★ 2026-12-01（services 定向扫描 high）：**证据优先于自报**。
+    #   原实现先判 pass/checked 再判 conflicts/fail ⇒ 模型一边报 "pass" 一边
+    #   列出冲突时，真实发现被自报结论盖掉。冲突与 check fail 必须无条件压过
+    #   模型自评；verdict 大小写也统一（模型常写 "Fail"/"To_Verify"）。
+    _checks = [c for c in (parsed.get("checks") or []) if isinstance(c, dict)]
+    _fails = [c for c in _checks
+              if str(c.get("verdict") or "").strip().lower() == "fail"]
+    _vfs = [c for c in _checks
+            if str(c.get("verdict") or "").strip().lower() in ("to_verify", "to verify")]
+    _self_fail = _vlow in ("fail", "不通过", "未通过", "ng")
+    if conflicts or _fails or _self_fail:
+        _machine = "fail"
+    elif _vlow in ("pass", "通过", "ok", "合规"):
         _machine = "pass"
     elif _vlow in ("checked", "已检查", "已校验"):
         # 「检查过、但没有明确结论」≠「通过」—— 归 pass 是实质性过度声明
         _machine = "checked"
-    elif _vlow in ("fail", "不通过", "未通过", "ng") or parsed.get("conflicts"):
-        _machine = "fail"
     else:
-        _fails = [c for c in (parsed.get("checks") or [])
-                  if isinstance(c, dict) and str(c.get("verdict") or "") == "fail"]
-        _vfs = [c for c in (parsed.get("checks") or [])
-                if isinstance(c, dict) and str(c.get("verdict") or "") == "to_verify"]
-        # 有 fail ⇒ fail；只有 to_verify / 无结论 ⇒ checked（"检查过，但结论待人工确认"）
-        _machine = "fail" if _fails else ("checked" if _vfs or _model_verdict else "checked")
-    parsed["verdict"] = "insufficient" if verdict == "insufficient" else _machine
+        # 有 to_verify / 无结论 ⇒ checked（"检查过，但结论待人工确认"）
+        _machine = "checked"
+    # 确定性层 anchored=0 的「未判定」只在**没有 fail 证据**时保留：
+    # 有冲突还报 insufficient，等于拿"没查"掩盖已查出的问题。
+    parsed["verdict"] = ("insufficient"
+                         if (verdict == "insufficient" and _machine != "fail") else _machine)
     parsed["standard_check_reasons"] = reasons
 
     out.update({
