@@ -112,6 +112,18 @@ EXT_DEP_EXEMPT = {
     "而 notify_alert_webhook 被换成只记一次调用的本地桩（返回 True）⇒ 断言的是「落库失败时"
     "该桩一次都不被调用」，全程不发 HTTP 请求；其余各组用内存 sqlite 与 exec 出来的变异源码"
     "副本，不连网、不起服务、不写工作区。",
+    "verify_services_high13.py":
+        "http://127.0.0.1:1/v1 只作为 openai_compat 的配置值注入，且 httpx.post 在 F 组被"
+        "本地假响应对象整体替换（_Resp/_RespJson），断言的是「先判状态码再解析 JSON」"
+        "的顺序而非真的出站请求；其余各组为内存库 + exec 变异源码。不连网、无服务依赖。",
+    "verify_services_high15.py":
+        "http://127.0.0.1:1/mcp 与 127.0.0.1 只作为 SSRF/不可达场景的输入：MCPClient 的"
+        " httpx 被整体换成假模块，_check_resolved 的 DNS 解析被假函数替换，断言拒绝私网"
+        "与 JSON-RPC 错误上抛；不需要目标端口真的有服务。",
+    "verify_services_high17.py":
+        "http://127.0.0.1:9/x 只出现在插件配置探针的临时 JSON 文件里，用来断言配置读取"
+        "与代次锁定；E4 的 httpx 为伪实现，F/G/H 用真内存库 + 伪 llm_client。全程无出站"
+        "请求、无服务依赖。",
 }
 
 

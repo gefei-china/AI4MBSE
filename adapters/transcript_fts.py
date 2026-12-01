@@ -45,8 +45,10 @@ _SOURCES = {
         "rows": ("SELECT id, 'message#' || id || ' ' || COALESCE(role,'') AS title, "
                  "SUBSTR(COALESCE(content,''),1,%d) AS body FROM messages" % _BODY_CAP),
         "like_cols": ("content",),
+        # LIKE 兜底与 FTS 分支必须给同一种 title，且片段要足够长才能截到命中位置
+        "like_title": "'message#' || id || ' ' || COALESCE(role,'')",
         # LIKE 兜底要回的**真实片段**（原实现返回占位符 ⇒ 上层拿不到正文）
-        "like_body": "SUBSTR(COALESCE(content,''),1,200)",
+        "like_body": "SUBSTR(COALESCE(content,''),1,%d)" % _BODY_CAP,
     },
     "tool_logs": {
         "kind": "tool_logs",
@@ -60,21 +62,26 @@ _SOURCES = {
                  "|| ' ' || SUBSTR(COALESCE(result,''),1,%d) AS body "
                  "FROM tool_call_logs" % _BODY_CAP),
         "like_cols": ("tool_name", "arguments", "result"),
+        "like_title": "'tool#' || id || ' ' || COALESCE(tool_name,'')",
         "like_body": ("SUBSTR(COALESCE(tool_name,'') || ' ' || COALESCE(arguments,'') "
-                      "|| ' ' || COALESCE(result,''),1,200)"),
+                      "|| ' ' || COALESCE(result,''),1,%d)" % _BODY_CAP),
     },
     "query_trace": {
         "kind": "query_trace",
         "table": "query_trace",
         "title": "'trace#' || NEW.id || ' ' || COALESCE(NEW.route,'')",
-        "body": ("SUBSTR(COALESCE(NEW.query_raw, NEW.query, ''),1,600) || ' ' || "
+        # query_raw 常被写成空串（首次落库只有规范化 query），COALESCE 不管空串 ⇒
+        # body 只剩 normalized，原始查询在 FTS 里检索不到（LIKE 兜底却能命中）。
+        "body": ("SUBSTR(COALESCE(NULLIF(NEW.query_raw,''), NEW.query, ''),1,600) || ' ' || "
                  "SUBSTR(COALESCE(NEW.normalized,''),1,%d)" % _BODY_CAP),
         "rows": ("SELECT id, 'trace#' || id || ' ' || COALESCE(route,'') AS title, "
-                 "SUBSTR(COALESCE(query_raw, query, ''),1,600) || ' ' || "
+                 "SUBSTR(COALESCE(NULLIF(query_raw,''), query, ''),1,600) || ' ' || "
                  "SUBSTR(COALESCE(normalized,''),1,%d) AS body "
                  "FROM query_trace" % _BODY_CAP),
         "like_cols": ("query", "query_raw", "normalized"),
-        "like_body": "SUBSTR(COALESCE(query_raw, query, '') || ' ' || COALESCE(normalized,''),1,200)",
+        "like_title": "'trace#' || id || ' ' || COALESCE(route,'')",
+        "like_body": ("SUBSTR(COALESCE(NULLIF(query_raw,''), query, '') || ' ' || "
+                      "COALESCE(normalized,''),1,%d)" % _BODY_CAP),
     },
 }
 
@@ -85,6 +92,23 @@ def _table_exists(conn, name: str) -> bool:
     ).fetchone() is not None
 
 
+def _like_escape(q: str) -> str:
+    """LIKE 兜底转义：% / _ / \\ 按字面量匹配，防止错误证据灌给 Dreaming。"""
+    return (q or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _snippet(text, q: str, width: int = 200) -> str:
+    """截取**含命中词**的片段；旧实现固定取前 200 字，后半段命中永远看不到。"""
+    s = str(text or "")
+    if len(s) <= width:
+        return s
+    pos = s.lower().find((q or "").lower())
+    if pos < 0:
+        return s[:width]
+    start = max(0, pos - width // 4)
+    return s[start:start + width]
+
+
 def ensure_transcript_fts(conn, rebuild=None) -> dict:
     """幂等建虚表 + 触发器。返回可机读的状态（不静默）。
 
@@ -93,9 +117,10 @@ def ensure_transcript_fts(conn, rebuild=None) -> dict:
     """
     out = {"created": False, "rebuilt": False, "rows": 0,
            "needs_rebuild": False, "skipped": []}
-    missing = [s["table"] for s in _SOURCES.values() if not _table_exists(conn, s["table"])]
-    if missing:
-        out["skipped"] = missing
+    owned = not conn.in_transaction   # 入口锁定事务归属，不被自己的 DDL/DML 改写
+    present = [s for s in _SOURCES.values() if _table_exists(conn, s["table"])]
+    out["skipped"] = [s["table"] for s in _SOURCES.values() if s not in present]
+    if not present:
         return out
 
     before = _table_exists(conn, _FTS)
@@ -103,7 +128,7 @@ def ensure_transcript_fts(conn, rebuild=None) -> dict:
         kind, ref_id UNINDEXED, title, body, tokenize='trigram')""")
     out["created"] = not before
 
-    for spec in _SOURCES.values():
+    for spec in present:
         kind, table = spec["kind"], spec["table"]
         for op, evt in (("ai", "INSERT"), ("au", "UPDATE"), ("ad", "DELETE")):
             tname = f"tfts_{table}_{op}"
@@ -121,31 +146,41 @@ def ensure_transcript_fts(conn, rebuild=None) -> dict:
             conn.execute(f"CREATE TRIGGER {tname} AFTER {evt} ON {table} "
                          f"BEGIN {body} END")
 
-    n_idx = conn.execute(f"SELECT COUNT(*) FROM {_FTS}").fetchone()[0]
+    n_idx = conn.execute(f"SELECT COUNT(*) FROM {_FTS} WHERE kind IN (%s)" %
+                         ",".join("?" * len(present)),
+                         tuple(s["kind"] for s in present)).fetchone()[0]
     n_src = sum(conn.execute(f"SELECT COUNT(*) FROM {s['table']}").fetchone()[0]
-                for s in _SOURCES.values())
+                for s in present)
     do_rebuild = (rebuild is True) or (rebuild is None and n_idx == 0 and 0 < n_src <= 50000)
     if do_rebuild:
-        rebuild_transcript_fts(conn)
+        rebuild_transcript_fts(conn, specs=present)
         out["rebuilt"] = True
     elif n_idx != n_src:
         out["needs_rebuild"] = True
     out["rows"] = conn.execute(f"SELECT COUNT(*) FROM {_FTS}").fetchone()[0]
-    conn.commit()
+    if owned:
+        conn.commit()
     return out
 
 
-def rebuild_transcript_fts(conn) -> int:
-    """全量重建（初始化 / 索引损坏 / 触发器曾缺失后的补齐）。"""
+def rebuild_transcript_fts(conn, specs=None) -> int:
+    """全量重建（初始化 / 索引损坏 / 触发器曾缺失后的补齐）。
+
+    specs 缺省为全部来源；ensure 在部分源表缺失时只重建存在的那些，
+    不再因为一张老表没迁移就让已有源表长期没有索引。
+    """
+    owned = not conn.in_transaction
+    targets = list(specs) if specs is not None else list(_SOURCES.values())
     conn.execute(f"DELETE FROM {_FTS}")
     n = 0
-    for spec in _SOURCES.values():
+    for spec in targets:
         conn.execute(
             f"INSERT INTO {_FTS} (kind, ref_id, title, body) "
             f"SELECT '{spec['kind']}', id, title, body FROM ({spec['rows']})")
         n += conn.execute(
             f"SELECT COUNT(*) FROM {_FTS} WHERE kind='{spec['kind']}'").fetchone()[0]
-    conn.commit()
+    if owned:
+        conn.commit()
     return n
 
 
@@ -172,7 +207,7 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
     if len(q) >= 3 and _table_exists(conn, _FTS):
         phrase = '"' + q.replace('"', '""') + '"'
         try:
-            sql = (f"SELECT kind, ref_id, title, SUBSTR(body,1,200) AS snippet "
+            sql = (f"SELECT kind, ref_id, title, body "
                    f"FROM {_FTS} WHERE {_FTS} MATCH ?")
             args = [phrase]
             if _k:
@@ -180,7 +215,11 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
                 args.append(_k)
             sql += " ORDER BY rank LIMIT ?"
             args.append(int(limit))
-            rows = [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+            rows = []
+            for r in conn.execute(sql, tuple(args)).fetchall():
+                d = dict(r)
+                d["snippet"] = _snippet(d.pop("body"), q)
+                rows.append(d)
         except Exception as e:
             # FTS 索引损坏/虚表结构漂移：不能当成「没有证据」静默返回空。
             # 留日志 + 全局标记，让上层能区分「查不到」与「查不了」。
@@ -191,7 +230,8 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
     if rows:
         return rows
     # ── LIKE 兜底：按源表拼**真实片段**（不再返回占位符）──
-    pat = "%" + q + "%"
+    pat = "%" + _like_escape(q) + "%"
+    like_suffix = " LIKE ? ESCAPE '\\'"
     for spec in _SOURCES.values():
         if _k and spec["kind"] != _k:
             continue
@@ -199,25 +239,26 @@ def search_transcripts(conn, query: str, limit: int = 20, kind: str = "") -> lis
             continue
         if len(rows) >= int(limit):
             break
-        cond = " OR ".join("COALESCE(%s,'') LIKE ?" % c for c in spec["like_cols"])
+        cond = " OR ".join("COALESCE(%s,'')%s" % (c, like_suffix) for c in spec["like_cols"])
         n = int(limit) - len(rows)
         args = [pat] * len(spec["like_cols"]) + [n]
         try:
             got = conn.execute(
-                "SELECT id, %s FROM %s WHERE (%s) LIMIT ?" %
-                (spec["like_body"], spec["table"], cond), tuple(args)).fetchall()
+                "SELECT id, %s AS title, %s AS body FROM %s WHERE (%s) LIMIT ?" %
+                (spec["like_title"], spec["like_body"], spec["table"], cond),
+                tuple(args)).fetchall()
         except Exception:
             # 兜底查询失败：只给 id + 空片段，**绝不编造正文**
             try:
                 got = conn.execute(
-                    "SELECT id, '' FROM %s WHERE (%s) LIMIT ?" %
-                    (spec["table"], cond), tuple(args)).fetchall()
+                    "SELECT id, %s AS title, '' AS body FROM %s WHERE (%s) LIMIT ?" %
+                    (spec["like_title"], spec["table"], cond), tuple(args)).fetchall()
             except Exception:
                 continue
         for r in got:
             rows.append({"kind": spec["kind"], "ref_id": r[0],
-                         "title": "%s#%s" % (spec["kind"], r[0]),
-                         "snippet": str(r[1] or "")[:200]})
+                         "title": str(r[1] or ""),
+                         "snippet": _snippet(r[2], q)})
     return rows[:int(limit)]
 
 
