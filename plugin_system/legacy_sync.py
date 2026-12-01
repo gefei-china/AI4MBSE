@@ -246,12 +246,15 @@ def find_plugin_by_legacy(conn, table, row_id, include_removed=False):
         sql += " WHERE status!='removed'"
     cur = conn.execute(sql)
     for r in cur.fetchall():
+        # 兼容 sqlite3.Row / tuple / dict 三种 row_factory（调用方各有一种）。
+        pid = r["plugin_id"] if hasattr(r, "keys") else r[0]
+        mf = r["manifest_json"] if hasattr(r, "keys") else r[1]
         try:
-            rt = (json.loads(r["manifest_json"] or "{}").get("runtime") or {})
+            rt = (json.loads(mf or "{}").get("runtime") or {})
         except Exception:
             continue
         if rt.get("legacy_table") == table and str(rt.get("legacy_id")) == str(row_id):
-            return r["plugin_id"]
+            return pid
     return ""
 
 
@@ -399,24 +402,37 @@ def sync_from_legacy(conn, table, row_id):
         return False, "校验异常: %s" % e
 
     _aid, _anm = _resolve_author(conn, d)
-    conn.execute(
-        """INSERT INTO plugins (plugin_id, name, namespace, type, scope, status, current_version,
-           manifest_json, author_id, author_name, icon, category, description)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (normalized["id"], normalized["name"], "personal", normalized["type"], scope, status,
-         normalized["version"], json.dumps(normalized, ensure_ascii=False),
-         _aid, _anm, normalized.get("icon", ""), cat, desc))
-    conn.execute(
-        "INSERT INTO plugin_versions (plugin_id, version, manifest_json, status) VALUES (?,?,?,?)",
-        (normalized["id"], normalized["version"],
-         json.dumps(normalized, ensure_ascii=False), "published" if available else "submitted"))
-    # 写一条系统级安装记录（user_id=0）：与 55 条内置能力的处理一致，
-    # 使 list_mine 的 `EXISTS(... user_id IN (?,0))` 命中 ——
-    # 否则本地新建的能力 author_id=0 不属于任何人、scope=personal 又不进市场，
-    # 会在能力中心「市场」和「我安装的」两个区都看不到（管理盲区）。
-    conn.execute(
-        "INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled) VALUES (0,?,?,1)",
-        (normalized["id"], normalized["version"]))
+    # 2026-12-01 OCR P2：三笔写入（plugins / plugin_versions / plugin_installs）此前
+    # 各自独立，第二或第三笔失败会留下「有能力卡但没版本/没安装行」的半套数据，
+    # 且 sync_from_legacy_safe 只把异常转成 False，不回滚第一笔。用 SAVEPOINT
+    # 整体包裹（不 commit，尊重调用方事务），失败即回到进入本函数前的状态。
+    _sp = "sp_legacy_sync_create"
+    conn.execute("SAVEPOINT %s" % _sp)
+    try:
+        conn.execute(
+            """INSERT INTO plugins (plugin_id, name, namespace, type, scope, status, current_version,
+               manifest_json, author_id, author_name, icon, category, description)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (normalized["id"], normalized["name"], "personal", normalized["type"], scope, status,
+             normalized["version"], json.dumps(normalized, ensure_ascii=False),
+             _aid, _anm, normalized.get("icon", ""), cat, desc))
+        conn.execute(
+            "INSERT INTO plugin_versions (plugin_id, version, manifest_json, status) VALUES (?,?,?,?)",
+            (normalized["id"], normalized["version"],
+             json.dumps(normalized, ensure_ascii=False), "published" if available else "submitted"))
+        # 写一条系统级安装记录（user_id=0）：与 55 条内置能力的处理一致，
+        # 使 list_mine 的 `EXISTS(... user_id IN (?,0))` 命中 ——
+        # 否则本地新建的能力 author_id=0 不属于任何人、scope=personal 又不进市场，
+        # 会在能力中心「市场」和「我安装的」两个区都看不到（管理盲区）。
+        conn.execute(
+            "INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled) "
+            "VALUES (0,?,?,1)",
+            (normalized["id"], normalized["version"]))
+        conn.execute("RELEASE %s" % _sp)
+    except Exception:
+        conn.execute("ROLLBACK TO %s" % _sp)
+        conn.execute("RELEASE %s" % _sp)
+        raise
     return True, "已创建 %s" % normalized["id"]
 
 
@@ -432,7 +448,10 @@ def sync_to_legacy(conn, plugin_id, available):
     if not row:
         return False, "插件不存在"
     try:
-        rt = (json.loads(row["manifest_json"] or "{}").get("runtime") or {})
+        # row_factory 不保证是 sqlite3.Row：tuple 工厂下 row["manifest_json"]
+        # 会 TypeError，而该读取位于 try 之外 ⇒ 整个同步桥抛 500。
+        mf = row["manifest_json"] if hasattr(row, "keys") else row[0]
+        rt = (json.loads(mf or "{}").get("runtime") or {})
     except Exception:
         rt = {}
     table, lid = rt.get("legacy_table"), rt.get("legacy_id")

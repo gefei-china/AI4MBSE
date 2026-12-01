@@ -109,7 +109,10 @@ def legacy_mapping(conn) -> dict:
     out = {}
     try:
         rows = conn.execute(
-            "SELECT plugin_id, manifest_json FROM plugins WHERE status!='removed'").fetchall()
+            # 与 consumable_plugin_ids 同口径：只有已发布本体才可被运行时消费。
+            # 原 `status!='removed'` 把 disabled/rejected/submitted 也放进映射，
+            # 全局下架的插件仍能被旧表找到并执行（文档承诺与实际相反）。
+            "SELECT plugin_id, manifest_json FROM plugins WHERE status='published'").fetchall()
     except sqlite3.OperationalError:
         return out
     for r in rows:

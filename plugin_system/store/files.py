@@ -5,7 +5,16 @@ import os
 
 logger = logging.getLogger("mbse.plugin.store.files")
 
-from plugin_system.store.base import PLUGIN_DIR, _ensure_plugin_dir
+from plugin_system.store.base import _ensure_plugin_dir, _plugin_dir
+
+
+def _read_path(plugin_id, name):
+    """读取侧同样做路径收口；非法 id 记日志后按「无配置」处理（读取路径不抛）。"""
+    try:
+        return os.path.join(_plugin_dir(plugin_id), name)
+    except ValueError as e:
+        logger.warning("非法 plugin_id（按无文件处理）plugin=%r: %s", plugin_id, e)
+        return None
 
 
 def _atomic_write(path, write_fn):
@@ -41,8 +50,8 @@ def save_server_json(plugin_id, server):
 
 
 def read_server_json(plugin_id):
-    path = os.path.join(PLUGIN_DIR, plugin_id, "server.json")
-    if not os.path.exists(path):
+    path = _read_path(plugin_id, "server.json")
+    if path is None or not os.path.exists(path):
         return None
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -70,8 +79,8 @@ def save_skill_md(plugin_id, content):
 
 
 def read_skill_md(plugin_id):
-    path = os.path.join(PLUGIN_DIR, plugin_id, "SKILL.md")
-    if not os.path.exists(path):
+    path = _read_path(plugin_id, "SKILL.md")
+    if path is None or not os.path.exists(path):
         return None
     with open(path, "r", encoding="utf-8") as f:
         return f.read()

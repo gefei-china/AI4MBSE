@@ -8,6 +8,7 @@
 
 P0 用途：POST /api/plugins 创建、PUT 更新时校验；打包上传（P2）复用同一入口。
 """
+import os
 import re
 
 # ── 常量 ──
@@ -35,11 +36,28 @@ MAX_ID_LEN = 128
 _RE_ID = re.compile(r"^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$")          # 反向域名 com.zhiyuan.mbse-modeling
 _RE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")                          # 小写连字符，≤64
 _RE_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")   # semver 严格三段（允许 0.x 预发布期）
-_RE_PATH = re.compile(r"^[a-zA-Z0-9_./-]+$")                              # capabilities 路径白名单（防路径注入）
+_RE_PATH = re.compile(r"^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*$")          # capabilities 相对路径白名单（配合 _is_safe_manifest_path）
 _RE_TOOL_NAME = re.compile(r"^[a-z\u4e00-\u9fa5][a-z0-9_\u4e00-\u9fa5]{0,63}$")
 # 工具名规则：小写字母/数字/下划线开头，**允许中文**。
 # 2026-09-16：存量 tools 表存在中文工具名（如「知识库查询」），校验器不应拒绝真实数据。
 # 仍禁止空格/连字符/特殊符号，避免注入与 shell 拼接风险。
+
+
+def _is_safe_manifest_path(p):
+    """manifest 里的 path/server 必须是包内相对路径。
+
+    旧正则 `^[a-zA-Z0-9_./-]+$` 允许 `../`、`/etc/passwd`、`//host` —— 注释声称
+    「防路径注入」但实际挡不住。这里按段校验：非空段、无 `.`/`..`、无绝对路径、
+    无分隔符/盘符，再交由 _RE_PATH 约束字符集。
+    """
+    if not isinstance(p, str) or not p:
+        return False
+    if "\\" in p or os.path.isabs(p) or os.path.splitdrive(p)[0]:
+        return False
+    parts = p.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    return bool(_RE_PATH.match(p))
 
 
 def validate_version(version):
@@ -146,11 +164,11 @@ def validate_manifest(manifest):
                 errors.append(f"type={ptype} 的插件必须声明 capabilities.{req}（至少一项）")
             for s in vals["skills"]:
                 p = s.get("path") if isinstance(s, dict) else None
-                if not isinstance(p, str) or not _RE_PATH.match(p):
+                if not _is_safe_manifest_path(p):
                     errors.append(f"skills 项 path 不合法: {p!r}（仅允许字母/数字/_./-）")
             for m in vals["mcp"]:
                 p = m.get("server") if isinstance(m, dict) else None
-                if not isinstance(p, str) or not _RE_PATH.match(p):
+                if not _is_safe_manifest_path(p):
                     errors.append(f"mcp 项 server 不合法: {p!r}（仅允许字母/数字/_./-）")
             for t in vals["tools"]:
                 n = t.get("name") if isinstance(t, dict) else None

@@ -163,10 +163,32 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _ensure_plugin_dir(plugin_id):
-    d = os.path.join(PLUGIN_DIR, plugin_id)
-    os.makedirs(d, exist_ok=True)
+def _plugin_dir(plugin_id, create=False):
+    """把 plugin_id 收敛成 PLUGIN_DIR 内的单一目录（OCR P2 路径越界）。
+
+    原实现 `os.path.join(PLUGIN_DIR, plugin_id)`：绝对路径会让 join 直接丢弃
+    PLUGIN_DIR，`../` 可逃到 data/ 之外；读取侧同样拼接，等于「用插件 id 读写
+    任意路径」。这里做两层校验：① 语法上只接受单层 id（不允许分隔符/盘符/`.`/`..`）；
+    ② 解析后 realpath 必须仍在 PLUGIN_DIR 内（挡符号链接逃逸）。
+    """
+    if not isinstance(plugin_id, str) or not plugin_id:
+        raise ValueError("plugin_id 必须是非空字符串")
+    if os.path.splitdrive(plugin_id)[0]:
+        raise ValueError("plugin_id 不得含盘符: %r" % plugin_id)
+    parts = plugin_id.replace("\\", "/").split("/")
+    if len(parts) != 1 or parts[0] in ("", ".", ".."):
+        raise ValueError("plugin_id 不得含路径分隔符或相对段: %r" % plugin_id)
+    root = os.path.realpath(PLUGIN_DIR)
+    d = os.path.realpath(os.path.join(root, plugin_id))
+    if d == root or os.path.commonpath([root, d]) != root:
+        raise ValueError("plugin_id 越出插件目录: %r" % plugin_id)
+    if create:
+        os.makedirs(d, exist_ok=True)
     return d
+
+
+def _ensure_plugin_dir(plugin_id):
+    return _plugin_dir(plugin_id, create=True)
 
 
 def can_transition(status, target):

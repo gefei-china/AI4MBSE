@@ -297,9 +297,17 @@ def set_install_enabled(conn, plugin_id, user, enabled):
             if _aid and int(_aid) != int(user["id"]):
                 return False, "尚未安装该能力，无法启停"
             ver = p.get("current_version") or ""
+        # 2026-12-01 OCR P2：原裸 INSERT 是 check-then-act —— 两个线程同时看到
+        # UPDATE rowcount=0，后一个撞 UNIQUE(user_id, plugin_id) 直接抛错（或插入
+        # 重复行），个人启停出现 500。改为 INSERT OR IGNORE + 再 UPDATE：
+        # 谁先插入谁生效，后来者只更新已存在的那一行。
         conn.execute(
-            "INSERT INTO plugin_installs (user_id, plugin_id, version, enabled) VALUES (?,?,?,?)",
+            "INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled) "
+            "VALUES (?,?,?,?)",
             (user["id"], plugin_id, ver, 1 if enabled else 0))
+        conn.execute(
+            "UPDATE plugin_installs SET enabled=? WHERE user_id=? AND plugin_id=?",
+            (1 if enabled else 0, user["id"], plugin_id))
         # 2026-09-17 P2-2：派生记录同样改变行数，计数列须同步重算，
         # 否则「个人停用」会静默制造新的计数漂移。
         _sync_install_count(conn, plugin_id)

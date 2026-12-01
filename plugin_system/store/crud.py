@@ -8,8 +8,8 @@ from plugin_system.store.base import (
     EDITABLE_STATUSES,
     STATUS_LABELS,
     _ensure_plugin_dir,
+    _is_owner,
     _now,
-    is_admin,
     is_market_admin,
 )
 from plugin_system.store.dependencies import _sync_deps_safe
@@ -22,12 +22,15 @@ def _refresh_registry_safe(conn, plugin_id):
     try:
         from core import capability_registry as _cr
         _cr.refresh_registry_row(conn, "plugins", plugin_id)
-    except Exception:
-        pass
+    except Exception as e:
+        # 投影失败不阻断业务，但不能静默：否则能力注册表的行与 plugins 事实源
+        # 永久漂移，页面上看不到刚创建的插件却查不到原因。
+        logger.warning("capability_registry 投影刷新失败 plugin=%s: %s", plugin_id, e)
 
 
 def create_plugin(conn, normalized, user, scope="personal", status="draft"):
     """创建插件（manifest 已校验）。返回 (ok, plugin, error)。"""
+    owned = not conn.in_transaction
     plugin_id = normalized["id"]
     if get_plugin(conn, plugin_id, include_removed=True):
         return False, None, f"插件 id 已存在: {plugin_id}"
@@ -56,7 +59,8 @@ def create_plugin(conn, normalized, user, scope="personal", status="draft"):
            VALUES (?,?,?,?)""",
         (plugin_id, normalized["version"], json.dumps(normalized, ensure_ascii=False),
          "published" if status in ("published",) else "submitted"))
-    conn.commit()
+    if owned:
+        conn.commit()
     _sync_deps_safe(conn, plugin_id, normalized)
     _refresh_registry_safe(conn, plugin_id)
     return True, get_plugin(conn, plugin_id), None
@@ -76,6 +80,7 @@ def update_plugin(conn, plugin_id, normalized, user):
          兑现"个人已发布可改"的原有承诺（此前 published 恒被拒，错误文案自相矛盾）。
       ② 补 store 层权限纵深防御：仅作者或管理员（router 层已有同样守卫）。
     """
+    owned = not conn.in_transaction
     p = get_plugin(conn, plugin_id)
     if not p:
         return False, "插件不存在"
@@ -87,7 +92,10 @@ def update_plugin(conn, plugin_id, normalized, user):
     # 首道守卫：作者 / 系统管理员 / （public 时）市场管理员 —— 顺序很重要：
     # 市场管理员既非作者也未必满足 is_admin，须在 public 分支前放行，
     # 再由下方 public 专属检查决定其能否直改（作者/设计师在此被拒）。
-    if not (user and (user.get("id") == p.get("author_id") or is_admin(user)
+    # 2026-12-01 OCR P2（security）：原内联比较 `user["id"] == p["author_id"]`
+    # 在两边都是 0/缺失时会把「未登录/无主内置条目」判成作者 ⇒ 越权编辑。
+    # _is_owner 要求两侧都非零，且保留 admin 判定。
+    if not (user and (_is_owner(p, user)
                       or (p["scope"] == "public" and is_market_admin(user)))):
         return False, "仅作者或管理员可编辑该能力"
     if p["status"] not in EDITABLE_STATUSES:
@@ -143,7 +151,8 @@ def update_plugin(conn, plugin_id, normalized, user):
         (normalized["name"], normalized["type"], json.dumps(normalized, ensure_ascii=False),
          new_v, normalized.get("icon", ""), _category_of(normalized),
          normalized["description"], _now(), plugin_id))
-    conn.commit()
+    if owned:
+        conn.commit()
     _sync_deps_safe(conn, plugin_id, normalized)
     _refresh_registry_safe(conn, plugin_id)
     return True, None
