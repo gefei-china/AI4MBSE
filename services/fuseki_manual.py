@@ -54,12 +54,17 @@ def collect_manual(cli, base_ttl: str, timeout: float = 30.0) -> set:
     return {ln for ln in actual if ln not in base and not is_temporal(ln)}
 
 
-def reinsert_manual(cli, manual: set, timeout: float = 30.0) -> int:
-    """CLEAR 之后重新插入手工三元组；返回分块数（空集合零网络）。"""
-    from services.sparql_sync import _build_insert, _chunk_lines
+def reinsert_manual(cli, manual: set, timeout: float = 30.0, graph: str = None) -> int:
+    """重新插入手工三元组；返回分块数（空集合零网络）。
+
+    `graph` 给了就写进该命名图（原子交换的暂存图：手工三元组与重灌数据同一个
+    事务落地，交换后一并出现在默认图里）。
+    """
+    from services.sparql_sync import _build_insert, _build_insert_graph, _chunk_lines
     calls = 0
     for chunk in _chunk_lines("\n".join(sorted(manual or set()))):
         if chunk.strip():
-            cli.update(_build_insert(chunk), timeout=timeout)
+            cli.update(_build_insert_graph(chunk, graph) if graph else _build_insert(chunk),
+                       timeout=timeout)
             calls += 1
     return calls

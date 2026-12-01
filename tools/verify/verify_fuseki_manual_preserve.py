@@ -123,7 +123,11 @@ def _checks(c):
     # F3 base 三元组不得当手工
     ck("F3 base 三元组被排除", one_base not in got and fm.normalize_lines(one_base) == {one_base})
 
-    # F4 真跑 with_time 重灌：CLEAR 之后手工被重新 INSERT
+    # F4 真跑 with_time 重灌：手工被保留，且与重灌数据同处一次原子交换
+    # ★ 2026-12-01 判据升级（services 定向扫描 high）：原判据断言源码行为里
+    #   「CLEAR DEFAULT 之后重插手工」——那正是缺陷本身（清空默认图后逐块直写，
+    #   中途失败即整库图残缺）。现契约是「写暂存图 → 单条 MOVE 原子交换」，
+    #   CLEAR DEFAULT 必须消失、手工必须落在 MOVE 之前且写进同一个暂存图。
     orig_cli = ss.FusekiClient
     orig_on = _switch(True)
     try:
@@ -134,11 +138,13 @@ def _checks(c):
         fm.preserve_enabled = orig_on
     clear_at = next((i for i, q in enumerate(cli.calls) if "CLEAR DEFAULT" in q), -1)
     manual_at = next((i for i, q in enumerate(cli.calls) if "手工保留" in q), -1)
-    ck("F4 带时态重灌保留手工且顺序在 CLEAR 之后",
+    move_at = next((i for i, q in enumerate(cli.calls) if "MOVE GRAPH" in q), -1)
+    ck("F4 带时态重灌保留手工，且手工在原子交换（MOVE）之前、同一暂存图内",
        r.get("ok") and r.get("preserved_manual") == 1
-       and clear_at >= 0 and manual_at > clear_at,
-       "ok=%s preserved=%s clear=%d manual=%d" % (r.get("ok"), r.get("preserved_manual"),
-                                                   clear_at, manual_at))
+       and clear_at < 0 and manual_at >= 0 and move_at > manual_at
+       and "GRAPH <" in cli.calls[manual_at],
+       "ok=%s preserved=%s clear=%d manual=%d move=%d" % (
+           r.get("ok"), r.get("preserved_manual"), clear_at, manual_at, move_at))
 
     # F5 开关关闭：零保留（旧行为）
     cli2 = FakeCli(base | {_MANUAL})

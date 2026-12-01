@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import uuid
 from typing import Optional
 
 logger = __import__("logging").getLogger(__name__)
@@ -99,9 +100,9 @@ def sync_to_fuseki_with_time(
 ) -> dict:
     import time as _time
     from services.sparql_sync import (  # noqa: F401
-        FusekiClient, FusekiUnavailable,
+        FusekiClient, FusekiUnavailable, FusekiQueryError,
         build_ontology_ttl, build_entities_ttl,
-        _build_insert,
+        _build_insert_graph,
         _strip_turtle_prefixes,
         _chunk_lines,
     )
@@ -127,15 +128,40 @@ def sync_to_fuseki_with_time(
     base_ttl = (build_ontology_ttl(conn) + "\n" + build_entities_ttl(conn, project_id))
     preserved = (_manual.collect_manual(cli, base_ttl, timeout=timeout)
                  if _manual.preserve_enabled() else set())
+    # ★★ 2026-12-01（services 定向扫描 high）：整库重灌改为**原子交换**。
+    #   原实现 `CLEAR DEFAULT` 之后逐块 INSERT DATA 直写默认图：
+    #     · 第 k 块失败（网络抖动/超时/HTTP 400）⇒ 默认图只剩前 k-1 块，
+    #       连本体和实体都缺，整库图查询从此是残缺结果；
+    #     · 且只捕 FusekiUnavailable，而 update() 对 400 抛的是
+    #       FusekiQueryError ⇒ 异常直接冒泡到调用方，图已被清空、还没有任何
+    #       回滚或"已损坏"提示；
+    #     · 手工三元组在最后重插，失败即"用户手写数据被重灌吃掉"。
+    #   现流程：写唯一命名的暂存图（写入期线上默认图一字未动）→ 手工三元组写进
+    #   同一暂存图 → 最后一条 `MOVE GRAPH <stage> TO DEFAULT`（SPARQL Update
+    #   单请求 = 单个事务，TDB2 下要么整体生效要么整体不生效）。任一步失败就
+    #   DROP 暂存图并回报 ok:False，默认图仍是重灌前的完整内容。
+    stage = "urn:mbse:staging:time:" + uuid.uuid4().hex[:10]
     try:
-        cli.update("CLEAR DEFAULT", timeout=timeout)
+        cli.update("DROP SILENT GRAPH <%s>" % stage, timeout=timeout)
         for chunk in _chunk_lines(ntriples):
             if chunk.strip():
-                cli.update(_build_insert(chunk), timeout=timeout)
+                cli.update(_build_insert_graph(chunk, stage), timeout=timeout)
         if preserved:
-            _manual.reinsert_manual(cli, preserved, timeout=timeout)
-    except FusekiUnavailable as e:
-        return {"ok": False, "error": "写入失败: " + str(e),
+            _manual.reinsert_manual(cli, preserved, timeout=timeout, graph=stage)
+        # 原子交换点：此前所有写入都落在暂存图，默认图一条未动
+        cli.update("MOVE GRAPH <%s> TO DEFAULT" % stage, timeout=timeout)
+    except (FusekiUnavailable, FusekiQueryError) as e:
+        _drop_stage(cli, stage, timeout)
+        return {"ok": False,
+                "error": "写入失败（默认图未改动）: " + str(e),
+                "stage_graph": stage,
+                "duration_ms": int((_time.time() - started) * 1000)}
+    except Exception as e:  # noqa: BLE001
+        # 任何意外异常同样不能把未完成的数据留在线上
+        _drop_stage(cli, stage, timeout)
+        return {"ok": False,
+                "error": "写入失败（默认图未改动）: %s: %s" % (type(e).__name__, e),
+                "stage_graph": stage,
                 "duration_ms": int((_time.time() - started) * 1000)}
     return {
         "ok": True,
@@ -145,4 +171,14 @@ def sync_to_fuseki_with_time(
         "dataset": dataset,
         "has_time_ontology": True,
         "preserved_manual": len(preserved),
+        "atomic_swap": True,
+        "stage_graph": stage,
     }
+
+
+def _drop_stage(cli, stage: str, timeout: float = 30.0) -> None:
+    """清掉暂存图（失败路径必须调；MOVE 成功后源图已被移除，再 DROP 无害）。"""
+    try:
+        cli.update("DROP SILENT GRAPH <%s>" % stage, timeout=timeout)
+    except Exception:
+        pass

@@ -158,6 +158,17 @@ def _build_insert(chunk: str) -> str:
     return SPARQL_PREFIXES + " INSERT DATA { " + chunk + " }"
 
 
+def _build_insert_graph(chunk: str, graph: str) -> str:
+    """把分块三元组写进**指定命名图**（原子交换用的暂存图）。
+
+    ★ 2026-12-01（services 定向扫描 high）：整库重灌必须"先写暂存图、最后一条
+      update 原子交换"，否则 `CLEAR DEFAULT` 之后的任何一次分块失败都会把线上
+      默认图留在"空/半份"状态（且旧实现只捕 FusekiUnavailable，HTTP 400 走的是
+      FusekiQueryError，直接冒泡、图已经清空了）。
+    """
+    return SPARQL_PREFIXES + " INSERT DATA { GRAPH <" + str(graph) + "> { " + chunk + " } }"
+
+
 
 RDF_TYPE      = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>"
 RDFS_LABEL    = "<http://www.w3.org/2000/01/rdf-schema#label>"
