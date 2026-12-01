@@ -333,7 +333,7 @@ def _print_human(res: dict, top: int) -> None:
     print("  · 仅 `except Exception` 一档：%d 条 except / 宽静默 %d（%.1f%%）/ 严格 %d"
           % (res["broad_except_total"], res["broad_silent_total"],
              res["broad_silent_pct"], res["broad_strict_silent"]))
-    print("    ↑ 这一维才与架构评估报告的「1980 / 1361 / 69%」同分母。"
+    print("    ↑ 这一维才与架构评估报告的「1980 / 1361 / 69%%」同分母。"
           "⚠️ 但两者**仍不可直接比对**：报告未公布其扫描范围与判据实现，"
           "本工具在本机实测的 `except Exception` 基数为 %d 条（多于报告的 1980），"
           "差异已定位到范围（是否含 llm/workflows/knowledge_pipeline 等）与"
