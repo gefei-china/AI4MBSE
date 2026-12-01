@@ -105,8 +105,12 @@ def resolve_bindings(conn) -> dict:
             if name in BINDING_EXCLUDE:
                 continue
             out.setdefault(name, ["sysml_v2_validate"])
-    except Exception:
-        pass
+    except Exception as e:      # noqa: BLE001
+        # ★ 2026-12-01（services 定向扫描 high）：同 register_alternatives_tools ——
+        #   返回值决定差集清理删哪些绑定，规则发现失败必须中止，否则规则派生的
+        #   agent_tools 行会被静默全删（"改配置即生效"变成"改配置就解绑"）。
+        raise RuntimeError(
+            "绑定规则发现失败，已中止注册（避免把规则派生的绑定当残留删除）：%s" % e) from e
     return out
 
 # ─────────────────────────── ③ 技能（编排规则）───────────────────────────

@@ -294,8 +294,14 @@ def resolve_bindings(conn) -> dict:
             if name in BINDING_EXCLUDE:
                 continue
             out.setdefault(name, [TOOL_NAME])
-    except Exception:
-        pass
+    except Exception as e:      # noqa: BLE001
+        # ★ 2026-12-01（services 定向扫描 critical）：**不能吞**。
+        #   本函数的返回值直接决定 main() 的"差集清理"要删哪些 agent_tools 行。
+        #   规则发现失败时若静默退化成"只有显式名单"，规则派生的绑定会被当成
+        #   残留**全部 DELETE**（改个列名/库结构漂移就能触发一次静默解绑）。
+        #   宁可整次注册失败，也不能基于不完整结果删数据。
+        raise RuntimeError(
+            "绑定规则发现失败，已中止注册（避免把规则派生的绑定当残留删除）：%s" % e) from e
     return out
 
 

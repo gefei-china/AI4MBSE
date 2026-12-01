@@ -100,11 +100,28 @@ def _render_preview(r, cands, nodes, edges, files, model_name, n_decl=None, e_de
     return "\n".join(L)
 
 
+def _as_bool(v) -> bool:
+    """把模型/外部传入的"布尔"按**真值语义**解析（不是 Python 的真值）。
+
+    ★ 2026-12-01（services 定向扫描 high）：`bool("false") is True`。
+      LLM 常把布尔写成字符串；`bool("false")`/`bool("0")` 都为真
+      ⇒ 预览调用被当成"已确认"直接写库（本工具无撤销，误落库要人工清理）。
+      只有真正的 True、非零数字、以及 "true/1/yes/y/on/是" 才算确认。
+    """
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "y", "on", "是")
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v != 0
+    return False
+
+
 def _import_graph(args: dict) -> dict:
     files = args.get("files") or []
     code = args.get("code") or ""
     model_name = (args.get("model_name") or "").strip()
-    confirm = bool(args.get("confirm"))
+    confirm = _as_bool(args.get("confirm"))
     branch = (args.get("branch") or "").strip() or None
 
     if not code and not files:

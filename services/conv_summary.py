@@ -177,7 +177,12 @@ def _fallback_summary(msgs: list) -> str:
 def _build_prompt(msgs: list) -> str:
     """把会话首尾压缩成一段供 LLM 概括的素材（带角色标注与截断上限）。"""
     head = msgs[:_HEAD_N]
-    tail = msgs[-_TAIL_N:] if len(msgs) > _HEAD_N else []
+    # ★ 2026-12-01（services 定向扫描 high）：尾部窗口必须**从头之后**开始。
+    #   原写法 `msgs[-_TAIL_N:]`：4~6 条消息时（_HEAD_N=3、_TAIL_N=4）尾部会
+    #   覆回 head 已包含的条目 ⇒ 同一句在 prompt 里出现两次，既浪费 token
+    #   又让模型以为用户重复说了同一句话。取 max(head 末尾, 尾部起点)。
+    tail = (msgs[max(_HEAD_N, len(msgs) - _TAIL_N):]
+            if len(msgs) > _HEAD_N else [])
     parts, total = [], 0
 
     def _add(tag, m):

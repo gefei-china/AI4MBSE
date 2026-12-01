@@ -174,6 +174,12 @@ def _coverage_matrix(conn, arguments: dict) -> dict:
         + " FROM relations WHERE status='reviewed'").fetchall()]
     if graph["meta"]["branch"] != "all":
         all_reviewed = [r for r in all_reviewed if r["branch"] == graph["meta"]["branch"]]
+    # ★ 2026-12-01（services 定向扫描 high）：异常关系扫描必须与 _load_graph 同口径
+    #   带 project_id。原实现只按 branch 切 ⇒ 多项目库上把**别的项目**的断链/自环
+    #   算进本项目（"异常三条"凭空多出），修复建议会指到不存在的实体。
+    if graph["meta"]["project_column"] and graph["meta"]["project_id"] != "all":
+        all_reviewed = [r for r in all_reviewed
+                        if str(r.get("project_id") or "") == graph["meta"]["project_id"]]
     abnormal = []
     for r in all_reviewed:
         if r["relation_type"] not in TRACE_REL_TYPES:

@@ -31,6 +31,8 @@
 """
 from __future__ import annotations
 
+import math
+
 __all__ = ["exec_code_tool", "CODE_TOOL_NAMES", "CODE_TOOL_DEFS"]
 
 #: 单次执行默认超时（秒）。与 sandbox.run_code 的默认一致，此处显式化便于审计。
@@ -86,6 +88,11 @@ def _clamp_timeout(v) -> float:
     try:
         t = float(v)
     except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+    # ★ 2026-12-01（services 定向扫描 high）：`float("nan")`/`"inf"` 能通过上面的转换，
+    #   而 `nan <= 0` 为假、`max(nan, 0.5)`/`min(nan, 30)` 仍返回 nan ⇒ 把 NaN
+    #   透给 subprocess 的 timeout（行为未定义，实测直接抛/挂起）。非有限值一律回默认。
+    if not math.isfinite(t):
         return DEFAULT_TIMEOUT
     if t <= 0:
         return DEFAULT_TIMEOUT

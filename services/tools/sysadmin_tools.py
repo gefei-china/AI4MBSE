@@ -82,7 +82,8 @@ def q_perms(args):
                     perms = []
                 for p in perms:
                     out.append({"role": r["role"], "permission": str(p)})
-            return _table(out[:60], ["角色", "权限"]) if out else f"角色「{role}」无显式权限记录"
+            return (_table(out[:60], ["角色", "权限"], ["role", "permission"])
+                    if out else f"角色「{role}」无显式权限记录")
         # 全部角色概览
         rows = [dict(r) for r in c.execute("SELECT name, permissions FROM roles LIMIT 50").fetchall()]
         return _table([{"角色": r["name"], "权限数": str(len(__import__("json").loads(r.get("permissions") or "[]")))} for r in rows], ["角色", "权限数"])

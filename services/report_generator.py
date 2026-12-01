@@ -546,6 +546,14 @@ class ReportGenerator:
         st_th = ParagraphStyle("CnTh", parent=st_body, fontSize=9, leading=12, textColor=colors.white)
         st_td = ParagraphStyle("CnTd", parent=st_body, fontSize=9, leading=12)
 
+        # ★ 2026-12-01（services 定向扫描 high）：ReportLab 的 Paragraph 按 XML 解析，
+        #   标题/元数据/小标题此前直接拼原文 ⇒ 正文里出现 `<`（SysML 泛型、比较符、
+        #   用户输入）会抛 `paraparser` 异常整份 PDF 导出失败，甚至注入 `<b>`/`<font>`。
+        #   正文已走 _pdf_rich（内部转义），这里补封面与表头同类处理。
+        def _esc_xml(t) -> str:
+            return (str(t if t is not None else "")
+                    .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
         def _pdf_table(rows: list) -> Table:
             data = []
             for ri, row in enumerate(rows):
@@ -586,14 +594,16 @@ class ReportGenerator:
                                 title=title)
         story = []
         # ── 封面页 ──
-        story += [Spacer(1, 70 * mm), Paragraph(title, st_cover),
-                  Spacer(1, 10), Paragraph(f"{type_label}（AI 建模生成）", st_cover_sub), Spacer(1, 30 * mm)]
+        story += [Spacer(1, 70 * mm), Paragraph(_esc_xml(title), st_cover),
+                  Spacer(1, 10), Paragraph(_esc_xml(f"{type_label}（AI 建模生成）"), st_cover_sub),
+                  Spacer(1, 30 * mm)]
         if meta:
             meta_rows = [("文档编号", meta.get("doc_no", "-")), ("版本", meta.get("version", "-")),
                          ("日期", meta.get("date", "-")), ("密级", meta.get("classification", "-")),
                          ("编制", meta.get("author", "-")), ("审核", meta.get("reviewer", "-")),
                          ("状态", meta.get("status", "-"))]
-            data = [[Paragraph(k, st_td), Paragraph(v, st_td)] for k, v in meta_rows]
+            data = [[Paragraph(_esc_xml(k), st_td), Paragraph(_esc_xml(v), st_td)]
+                    for k, v in meta_rows]
             mtb = Table(data, colWidths=[36 * mm, None], hAlign="CENTER")
             mtb.setStyle(TableStyle([
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#B9C4D8")),
@@ -608,13 +618,13 @@ class ReportGenerator:
         story.append(PageBreak())
         # ── 正文分节 ──
         for s in report.get("sections", []):
-            story.append(Paragraph(s.get("heading") or "", st_h1))
+            story.append(Paragraph(_esc_xml(s.get("heading") or ""), st_h1))
             story.append(Spacer(1, 6))
             for blk in self._split_blocks(s.get("body") or ""):
                 if blk["type"] == "table":
                     story.append(_pdf_table(blk["rows"]))
                 elif blk["type"] == "h3":
-                    story.append(Paragraph(blk["text"], st_h3))
+                    story.append(Paragraph(_esc_xml(blk["text"]), st_h3))
                 elif blk["type"] == "li":
                     story.append(Paragraph("• " + self._pdf_rich(blk["text"], font), st_body))
                 else:

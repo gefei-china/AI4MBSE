@@ -108,8 +108,13 @@ check("C2 差集清理跳过手工绑定（created_by 非空）",
 # D. job 租约续期
 # ══════════════════════════════════════════════════════════════════════
 _dsrc = inspect.getsource(JQ._run_one)
+# ⚠️ 2026-12-01：心跳线程体从内嵌闭包 `_beat` 抽成模块级 `_heartbeat_loop`
+#   （便于门禁直接驱动一轮、断言连接被关闭）。判据随之改为
+#   "线程指向 _heartbeat_loop" + "该函数内真的调用 heartbeat"，
+#   比只看线程名更难空转。
+_hbsrc = inspect.getsource(JQ._heartbeat_loop)
 check("D1 长作业有后台心跳线程（原 heartbeat 定义但零调用方）",
-      "threading.Thread(target=_beat" in _dsrc and "heartbeat(" in _dsrc)
+      "threading.Thread(target=_heartbeat_loop" in _dsrc and "heartbeat(" in _hbsrc)
 check("D2 作业结束后停止并回收心跳线程",
       "_stop.set()" in _dsrc and "_hb.join(" in _dsrc)
 

@@ -38,6 +38,7 @@
     指标与判据必须可被门禁逐格单测（G9）与内存孪生变异（M 系列）。
     配置读取入口在调用方（`core.config.get("replanning", ...)`）。
 """
+import json
 import re
 
 # ── 信号与动作常量（与 replan_signal / replan_redraw 同款命名纪律）──────────
@@ -306,7 +307,20 @@ def protect_explicit_required(plan: list, goal: str) -> list:
         _hits = [kw for kw in _EXPLICIT_DELIVERABLES if kw in _goal and kw in _txt]
         if not _hits:
             continue
-        cfg = dict(t.get("config") or {})
+        # ★ 2026-12-01（services 定向扫描 high）：`config` 在真实任务里可能是
+        #   **JSON 字符串**（规划器写库时按 TEXT 落），`dict("...")` 会抛 ValueError
+        #   整条计划因一个字段的序列化形态而崩。字符串先解析、解析不了按空处理。
+        _raw = t.get("config")
+        if isinstance(_raw, dict):
+            cfg = dict(_raw)
+        elif isinstance(_raw, str) and _raw.strip():
+            try:
+                _parsed = json.loads(_raw)
+                cfg = dict(_parsed) if isinstance(_parsed, dict) else {}
+            except Exception:
+                cfg = {}
+        else:
+            cfg = {}
         if cfg.get("required") is True:
             continue
         cfg["required"] = True
