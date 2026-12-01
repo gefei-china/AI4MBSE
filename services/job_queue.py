@@ -410,6 +410,32 @@ def report(conn, job_id: int, ok: bool, result: dict | None = None,
 # ══════════════════════════════════════════════════════════════════
 # worker 守护
 # ══════════════════════════════════════════════════════════════════
+def _heartbeat_loop(job_id: int, stop: threading.Event, lease_s: int = 300,
+                    interval_s: float = 60.0) -> None:
+    """长作业续租循环（后台 daemon 线程体）。
+
+    ★ 2026-12-01（services 定向扫描 high）：心跳用的短连接**必须关**。
+      原写法 `heartbeat(_conn(), ...)` 直接把连接对象丢掉 ⇒ 每 60s 泄漏一个
+      sqlite 连接（13 分钟的作业泄漏 13 个）。抽成模块级函数也便于门禁直接驱动
+      一轮循环来断言"开过的连接都关了"。
+    """
+    while not stop.wait(interval_s):
+        _bc = None
+        try:
+            _bc = _conn()
+            if not heartbeat(_bc, int(job_id), lease_s=lease_s):
+                logger.warning("job #%s 心跳续租失败", job_id)
+        except Exception as _be:          # noqa: BLE001
+            # 心跳线程绝不许把作业带崩；续租失败由下次 tick 重试，但必须留痕
+            logger.warning("job #%s 心跳线程异常（下次 tick 重试）: %s", job_id, _be)
+        finally:
+            try:
+                if _bc is not None:
+                    _bc.close()
+            except Exception:             # noqa: BLE001 —— 关连接失败不影响作业
+                pass
+
+
 def _run_one(job: dict) -> None:
     """执行单个作业（**在自己的线程里**，调用方负责并发控制）。"""
     kind = job.get("kind") or ""
@@ -419,18 +445,8 @@ def _run_one(job: dict) -> None:
     #    ⇒ 作业还在正常跑，租约就过期了，第二个 worker 合法领取同一作业 ⇒ 双跑。
     #    heartbeat() 存在但没有任何调用方（7 处定义、0 处使用）——这里补上后台心跳。
     _stop = threading.Event()
-
-    def _beat():
-        # 每 60s 续一次（远小于 300s 租约，留有网络抖动余量）
-        while not _stop.wait(60.0):
-            try:
-                if not heartbeat(_conn(), int(job["id"]), lease_s=300):
-                    logger.warning("job #%s 心跳续租失败", job.get("id"))
-            except Exception as _be:      # noqa: BLE001
-                # 心跳线程绝不许把作业带崩；续租失败由下次 tick 重试，但必须留痕
-                logger.warning("job #%s 心跳线程异常（下次 tick 重试）: %s", job.get("id"), _be)
-
-    _hb = threading.Thread(target=_beat, daemon=True,
+    _hb = threading.Thread(target=_heartbeat_loop,
+                           args=(int(job["id"]), _stop, 300, 60.0), daemon=True,
                            name="job-heartbeat-%s" % job.get("id"))
     _hb.start()
     try:

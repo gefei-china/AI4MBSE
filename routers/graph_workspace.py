@@ -764,16 +764,15 @@ def reasoning_inferred_list(limit: int = 500,
 # ── P0：节点/边元数据一键追溯（FR-KG-11） ────────────────────
 
 @router.get("/api/entities/{entity_id}/provenance")
-def entity_provenance(entity_id: str, conn=Depends(db_session)):
+def entity_provenance(entity_id: str, branch: str = "", conn=Depends(db_session)):
     """节点数据来源一键追溯（5 段视图：实体/文档/切片/版本/审计 + 同源 + 废弃轨迹）。
 
-    返回结构：{
-      entity, source_document, source_chunks[≤3], version_chain[],
-      audit_trail[≤20], siblings[≤20], deprecated_trace|null
-    }
+    `branch`：可选。entities 主键是 (id, branch)，同一 id 可多分支并存；
+    不传则按历史行为只按 id 取（可能取到别的分支的行）。
     """
     from services.graph_provenance import GraphProvenanceService
-    result = GraphProvenanceService(conn).entity_provenance(entity_id)
+    result = GraphProvenanceService(conn).entity_provenance(
+        entity_id, (branch or "").strip() or None)
     if "error" in result:
         from fastapi.responses import JSONResponse
         return JSONResponse(result, 404)

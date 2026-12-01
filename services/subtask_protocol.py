@@ -404,23 +404,30 @@ def _balanced_json_at(t: str, end: int):
     """从 `t[end]`（应为 `}`）向前做括号配平，返回 (start, frag) 或 None。
 
     ⚠️ 配平时**跳过字符串字面量内的括号**，否则正文中出现 `"}"` 就会算错配平。
+
+    ★ 2026-12-01（services 定向扫描 high）：反向扫描不能沿用**正向**的
+    `esc` 状态机。正向里 `\\` 是"下一个字符被转义"；反向读到 `"` 时，
+    真正的判据是**它前面有几个连续反斜杠**（奇数 ⇒ 这个引号是转义的，不是定界符）。
+    原写法反向遇 `"a\\"b"`：闭合引号置 in_str=True，随后被转义的 `"` 又把它
+    置回 False，反斜杠分支只在 in_str 内执行 ⇒ 整段配平错位、返回 None
+    （协议 JSON 里带引号术语极常见）。改为数前缀反斜杠，与扫描方向无关。
     """
     depth = 0
     in_str = False
-    esc = False
     for i in range(end, -1, -1):
         ch = t[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-            continue
         if ch == '"':
-            in_str = True
-        elif ch == "}":
+            # 数前面连续反斜杠：奇数 ⇒ 该引号被转义，不算字符串定界符
+            k, bs = i - 1, 0
+            while k >= 0 and t[k] == "\\":
+                bs += 1
+                k -= 1
+            if bs % 2 == 0:
+                in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == "}":
             depth += 1
         elif ch == "{":
             depth -= 1
@@ -1222,9 +1229,13 @@ def conflict_stats(summaries):
     """
     total = anchored = 0
     subjects = set()
+    #: 每个（归一后）subject 上的锚点 claim 数 —— 冲突判定的真正前置条件
+    per_subject: dict = {}
+    subtasks_with_claims = 0
     for s in summaries or []:
         if not isinstance(s, dict):
             continue
+        _has = False
         for c in (s.get("claims") or []):
             if not isinstance(c, dict):
                 continue
@@ -1234,13 +1245,22 @@ def conflict_stats(summaries):
             sub = _norm_subject(c.get("subject"))
             if sub:
                 anchored += 1
+                _has = True
                 subjects.add(sub)
-    # 可判冲突的最小前提：同一 subject 上至少有 2 条 claim
-    comparable = sum(1 for s in summaries or [] if isinstance(s, dict)
-                     and len([c for c in (s.get("claims") or [])
-                              if isinstance(c, dict) and _norm_subject(c.get("subject"))]) >= 1)
+                per_subject[sub] = int(per_subject.get(sub) or 0) + 1
+        if _has:
+            subtasks_with_claims += 1
+    # 可判冲突的最小前提：**同一 subject 上至少有 2 条 claim**。
+    # ★ 2026-12-01（services 定向扫描 high）：原写法数的是"有几个子任务带 claim"，
+    #   与 detect_conflicts 的**按 subject 分桶**口径不一致 ⇒ 两个子任务各持
+    #   不同 subject 时 comparable=2 报 "checkable"，而 detect_conflicts 必然
+    #   返回 []（假绿）；反过来同一子任务里两条同 subject 的 claim 明明可判，
+    #   却因 comparable=1 报 "insufficient"（假红）。这里直接按 subject 取最大桶。
+    comparable = max(per_subject.values(), default=0)
     return {"claims_total": total, "claims_anchored": anchored,
-            "subjects": len(subjects), "subtasks_with_claims": comparable,
+            "subjects": len(subjects), "subtasks_with_claims": subtasks_with_claims,
+            # 供调用方/日志直接读"最可比的那一对到底有几条"
+            "max_subject_claims": comparable,
             # ★ 一句话口径，供日志/事件直接引用
             "verdict": ("no-data" if anchored == 0 else
                         "insufficient" if comparable < 2 else "checkable")}

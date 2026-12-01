@@ -128,6 +128,11 @@ def llm_rerank(query: str, hits: list, top_k: int = 5, max_candidates: int = 8,
             logging.getLogger(__name__).info("条件重排触发：%s", _why)
         except Exception:
             pass
+    # ★ 2026-12-01（services 定向扫描 high）：`_pid` 必须在 try **之前**初始化。
+    #   原写法在 `from core import config` / `from llm import llm_client` 之后才赋值，
+    #   任一 import 失败 ⇒ 跳到最外层 except，而那里要读 `_pid` 写日志 ⇒
+    #   UnboundLocalError 覆盖真实导入错误，"优雅降级回原排序"直接变成抛异常。
+    _pid = 0
     try:
         from core import config as _cfg
         from llm import llm_client
@@ -139,7 +144,6 @@ def llm_rerank(query: str, hits: list, top_k: int = 5, max_candidates: int = 8,
         #   实测默认 provider（ds-v4-flash-neibu/109）当时**整体不可用**
         #   （所有 intent 一律31.7s 超时、ct=0），导致重排 100% 静默降级。
         #   ⇒ 重排对延迟更敏感（每次查询都要跑），应能独立指定一个更稳的 provider。
-        _pid = 0
         try:
             _pid = int(_cfg.get("rag", "rerank_provider_id", 0) or 0)   # ★ rag 组（与 SCHEMA/DEFAULT 一致）
         except Exception:

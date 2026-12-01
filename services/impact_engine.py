@@ -538,6 +538,24 @@ def edge_weight(rel_type: str, change_type: str) -> float:
         rel_class(rel_type), 0.0), 3)
 
 
+def _edge_between(edges: list, a: str, b: str):
+    """取 `a → b` 这条边：先按原方向，找不到再按反向。
+
+    ★ 2026-12-01（services 定向扫描 high）：`direction='up'/'both'` 下路径会
+    **逆向**走边（dfs 用 rev 邻接），而路径记录的 (from, to) 是**遍历方向**；
+    只按 `source_id==from AND target_id==to` 查 ⇒ 逆向那段恒查不到，
+    `impact_edges` 少一条、追溯提示的类型退化成正文字面量 "TRACE"
+    （真实关系类型明明在库里）。反向回退即可，调用方要的只是关系类型与权重。
+    """
+    for rr in edges:
+        if str(rr.get("source_id")) == a and str(rr.get("target_id")) == b:
+            return rr
+    for rr in edges:
+        if str(rr.get("source_id")) == b and str(rr.get("target_id")) == a:
+            return rr
+    return None
+
+
 def analyze_graph_v2(nodes: list, edges: list, source: dict, depth: int = 3,
                      direction: str = "both", change_type: str = "attribute",
                      change_desc: str = "") -> dict:
@@ -562,7 +580,11 @@ def analyze_graph_v2(nodes: list, edges: list, source: dict, depth: int = 3,
         if w <= 0:
             continue
         s, t = str(r.get("source_id")), str(r.get("target_id"))
-        rel_map.setdefault(s, []).append((t, r, w, "fwd"))
+        # ★ 2026-12-01（services 定向扫描 high）：正向边只在 down/both 加入。
+        #   原写法无条件加正向 ⇒ direction='up' 时既沿逆向（上游）传播，
+        #   又沿正向（下游）扩散，与 v1 `analyze_graph`（up 跳过 out 边）语义分叉。
+        if direction != "up":
+            rel_map.setdefault(s, []).append((t, r, w, "fwd"))
         if direction != "down":
             rel_map.setdefault(t, []).append((s, r, w, "rev"))  # 反向遍历（v1 同款：both/up 消费反向）
 
@@ -652,8 +674,7 @@ def analyze_graph_v2(nodes: list, edges: list, source: dict, depth: int = 3,
             if key in _seen_th_edge:
                 continue
             _seen_th_edge.add(key)
-            r = next((rr for rr in edges if str(rr.get("source_id")) == key[0]
-                      and str(rr.get("target_id")) == key[1]), None)
+            r = _edge_between(edges, key[0], key[1])
             trace_hint_edges.append({"from": key[0], "to": key[1],
                                      "type": (r or {}).get("relation_type", "TRACE")})
 
@@ -665,7 +686,7 @@ def analyze_graph_v2(nodes: list, edges: list, source: dict, depth: int = 3,
             if key in seen_e:
                 continue
             seen_e.add(key)
-            r = next((rr for rr in edges if str(rr.get("source_id")) == key[0] and str(rr.get("target_id")) == key[1]), None)
+            r = _edge_between(edges, key[0], key[1])
             if r:
                 w = edge_weight(r.get("relation_type"), change_type)
                 used_edges.append({"from": key[0], "to": key[1], "type": r.get("relation_type"),

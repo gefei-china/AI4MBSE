@@ -23,9 +23,20 @@ class GraphProvenanceService(BaseService):
     SIBLING_LIMIT = 20       # 同源节点展示上限
 
     def entity_provenance(self, entity_id: str, branch: str | None = None) -> dict:
-        """节点一键追溯（5 段 + 同源节点 + 废弃轨迹）。"""
-        ent = self._safe_one(
-            "SELECT * FROM entities WHERE id=?", (entity_id,))
+        """节点一键追溯（5 段 + 同源节点 + 废弃轨迹）。
+
+        ★ 2026-12-01（services 定向扫描 high）：`branch` 之前是死参数（查库
+        `WHERE id=?` 不带分支），而 `entities` 主键是 `(id, branch)` ⇒ 同一 id
+        在 personal/release/dev 多分支并存时，追溯可能取到**别的分支**的实体、
+        把它的文档/同源节点当成这个节点的来源。传 branch 即精确定位；
+        不传保持历史行为（调用方按 id 唯一时不受影响）。
+        """
+        if branch:
+            ent = self._safe_one(
+                "SELECT * FROM entities WHERE id=? AND branch=?", (entity_id, branch))
+        else:
+            ent = self._safe_one(
+                "SELECT * FROM entities WHERE id=?", (entity_id,))
         if not ent:
             return {"error": "entity not found"}
         out: dict[str, Any] = {"entity": ent}
@@ -43,7 +54,10 @@ class GraphProvenanceService(BaseService):
         out["audit_trail"] = self._audit_trail(entity_id=entity_id)
 
         # 5) 同源节点（同文档产出的其他节点）
-        out["siblings"] = self._siblings(ent.get("source_doc"), exclude_id=entity_id)
+        # ★ 同源也必须同分支：同文档在 dev/release 各有一份同名实体时，
+        #   "同源"列表会混入别的分支（同一 id 可按分支重复存在）。
+        out["siblings"] = self._siblings(ent.get("source_doc"), exclude_id=entity_id,
+                                         branch=branch or ent.get("branch"))
 
         # 6) 废弃轨迹（若已废弃）
         if ent.get("status") == "deprecated":
@@ -109,7 +123,12 @@ class GraphProvenanceService(BaseService):
                WHERE d.filename=?""", (filename,))
 
     def _source_chunks(self, filename: str | None, hint: str) -> list:
-        """按文件名 + 节点名/关系类型 LIKE 命中切片（≤3 条）。"""
+        """按文件名 + 节点名/关系类型 LIKE 命中切片（≤3 条）。
+
+        ★ 2026-12-01（services 定向扫描 high）：`!= 'deprecated'` 对 NULL 求值为
+        NULL ⇒ 整行被 WHERE 过滤。`lifecycle_status` 从未回填过的切片（大量历史
+        数据）会**静默消失**，追溯面板显示"没有命中切片"而其实有。必须显式放行 NULL。
+        """
         if not filename or not hint:
             return []
         return self._safe_rows(
@@ -117,7 +136,8 @@ class GraphProvenanceService(BaseService):
                       dc.lifecycle_status, d.filename
                FROM document_chunks dc JOIN documents d ON d.id=dc.document_id
                WHERE d.filename=? AND dc.content LIKE ?
-                     AND dc.lifecycle_status != 'deprecated'
+                     AND (dc.lifecycle_status IS NULL
+                          OR dc.lifecycle_status NOT IN ('deprecated'))
                ORDER BY dc.chunk_index LIMIT ?""",
             (filename, f"%{hint[:60]}%", self.CHUNK_LIMIT))
 
@@ -177,9 +197,16 @@ class GraphProvenanceService(BaseService):
         rows.sort(key=lambda x: x.get("created_at") or "", reverse=True)
         return rows[:self.AUDIT_LIMIT]
 
-    def _siblings(self, filename: str | None, exclude_id: str) -> list:
+    def _siblings(self, filename: str | None, exclude_id: str,
+                  branch: str | None = None) -> list:
         if not filename:
             return []
+        if branch:
+            return self._safe_rows(
+                """SELECT id, name, entity_type, status, created_by, created_at
+                   FROM entities WHERE source_doc=? AND id != ? AND branch=?
+                   ORDER BY created_at DESC LIMIT ?""",
+                (filename, exclude_id, branch, self.SIBLING_LIMIT))
         return self._safe_rows(
             """SELECT id, name, entity_type, status, created_by, created_at
                FROM entities WHERE source_doc=? AND id != ?

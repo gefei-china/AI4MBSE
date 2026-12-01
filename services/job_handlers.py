@@ -89,7 +89,14 @@ class LeaseKeeper:
 
     def _loop(self) -> None:
         from core import job_queue as jq
-        while not self._stop.wait(self.interval_s):
+        # ★ 2026-12-01（services 定向扫描 high）：**先续租，再等间隔**。
+        #   原写法 `while not self._stop.wait(self.interval_s)` 让第一次心跳
+        #   落在 interval_s 之后；而 interval_s = lease_s/3。handler 传
+        #   lease_s=1800 ⇒ 首次心跳在 600s，可 pick_next 写下的初始租约是
+        #   worker 的 300s ⇒ 400~600s 这段窗口里租约已过期，第二个 worker
+        #   合法把同一个作业当成孤儿捞走并双跑。立即先打一次心跳，用自己的
+        #   lease_s 把租约延长到覆盖首个间隔，时序才对得上。
+        while True:
             conn = None
             try:
                 conn = jq._conn()
@@ -105,6 +112,8 @@ class LeaseKeeper:
                         conn.close()
                 except Exception:
                     pass
+            if self._stop.wait(self.interval_s):
+                return
 
     def __enter__(self):
         self._thread = threading.Thread(
@@ -561,10 +570,11 @@ def handler_skill_improve(payload: dict, job: dict) -> dict:
             _report(job, 40, "候选 %d 个，开始 LLM 修订…" % len(cands))
             res = SkillImprover.run_all(conn, limit=limit)
             # run_all 内部用 ProposalRepo 之外的自有 INSERT，仍需显式提交
-            try:
-                conn.commit()
-            except Exception:
-                pass
+            # ★ 2026-12-01（services 定向扫描 high）：提交失败**不许吞**。
+            #   原写法 try/except: pass ⇒ 事务回滚了，作业仍报 done，
+            #   "看起来产出了 N 条、库里 0 行"。让它抛出 ⇒ job_queue 标 failed
+            #   并可重试，失败在运维面上可见。
+            conn.commit()
             names = list(res.get("names") or [])
             return {"candidates": len(cands),
                     "proposed": int(res.get("proposed") or 0),
@@ -600,10 +610,9 @@ def handler_config_proposal(payload: dict, job: dict) -> dict:
             res = _cp.generate(conn)
             # ★ 显式提交（见 docstring）。generate 内部不 commit 是既有设计，
             #   不能改它（Web 路径依赖请求级事务），故在 handler 侧收口。
-            try:
-                conn.commit()
-            except Exception:
-                pass
+            # ★ 2026-12-01（services 定向扫描 high）：同 skill_improver ——
+            #   提交失败必须让作业失败，不能吞掉后照报 created=N。
+            conn.commit()
             _report(job, 90, "提案入队 %d 条（指纹去重跳过 %d）"
                     % (int(res.get("created") or 0), int(res.get("skipped") or 0)))
             return {"created": int(res.get("created") or 0),

@@ -187,16 +187,31 @@ def c_group():
           "实测=%s" % sp.detect_conflicts(s4))
 
     # C5 三态口径（★核心）
+    # ⚠️ checkable 的判据是"**同一 subject** 上至少 2 条 claim"（detect_conflicts
+    #    按 subject 分桶）。原先这里用两个**不同 subject** 的子任务来断言 checkable，
+    #    恰好把"不存在的可比对"说成可判（假绿）—— 2026-12-01 连同实现一起纠正。
     st_no = sp.conflict_stats([_summ(claims=[{"text": "无锚点结论"}])])
     st_ins = sp.conflict_stats([_summ(task_key="t1",
                                        claims=[{"text": "a", "subject": "x"}])])
-    st_ok = sp.conflict_stats([_summ(task_key="t1", claims=[{"text": "a", "subject": "x"}]),
-                               _summ(task_key="t2", claims=[{"text": "b", "subject": "y"}])])
+    st_ok = sp.conflict_stats([_summ(task_key="t1", claims=[{"text": "有 3 个", "subject": "x"}]),
+                               _summ(task_key="t2", claims=[{"text": "有 5 个", "subject": "x"}])])
     check("C5 conflict_stats 三态可区分",
           st_no["verdict"] == "no-data" and st_ins["verdict"] == "insufficient"
           and st_ok["verdict"] == "checkable",
           "实测 no=%s ins=%s ok=%s" % (st_no["verdict"], st_ins["verdict"],
                                        st_ok["verdict"]))
+    # C5c ★反向判据：不同 subject 各一条 ⇒ **不可判**（旧实现报 checkable 的假绿）
+    st_diff = sp.conflict_stats([_summ(task_key="t1", claims=[{"text": "a", "subject": "x"}]),
+                                 _summ(task_key="t2", claims=[{"text": "b", "subject": "y"}])])
+    st_same = sp.conflict_stats([_summ(task_key="t1", claims=[
+        {"text": "有 3 个", "subject": "x"}, {"text": "有 5 个", "subject": "x"}])])
+    check("C5c 跨 subject 不算可判 / 同 subject 同子任务算可判",
+          st_diff["verdict"] == "insufficient" and st_same["verdict"] == "checkable"
+          and st_diff["subtasks_with_claims"] == 2
+          and st_diff["max_subject_claims"] == 1,
+          "跨subject=%s(claims=%s,子任务=%s) 同subject=%s"
+          % (st_diff["verdict"], st_diff.get("max_subject_claims"),
+             st_diff.get("subtasks_with_claims"), st_same["verdict"]))
     check("C5b '检出 0 冲突' 与 '没数据可判' 不被混同",
           sp.conflict_stats(s)["claims_anchored"] == 2
           and sp.conflict_stats(s4)["verdict"] == "no-data",
