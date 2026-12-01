@@ -188,9 +188,11 @@ def _prune_old_epochs(keep: tuple, keep_extra: int = 1) -> int:
         return 0
 
 
-def _cache_paths(version: str, dim: int) -> tuple:
-    # epoch 进文件名：写入方 bump 后旧文件自动失效（无需删除）
-    tag = f"{_safe(version)}_{dim}_{_safe(_read_epoch())}"
+def _cache_paths(version: str, dim: int, epoch: str | None = None) -> tuple:
+    # epoch 进文件名：写入方 bump 后旧文件自动失效（无需删除）。
+    # epoch 可显式传入：重建流程必须在**取数之前**锁定纪元并全程用同一个，
+    # 否则内存标签、文件名各自读一次 epoch，可能把陈旧矩阵写成"新纪元缓存"。
+    tag = f"{_safe(version)}_{dim}_{_safe(epoch if epoch is not None else _read_epoch())}"
     return (os.path.join(CACHE_DIR, tag + ".npy"),
             os.path.join(CACHE_DIR, tag + ".ids.npy"))
 
@@ -225,14 +227,22 @@ class ChunkVectorIndex:
         if not os.path.isdir(CACHE_DIR):
             return 0
         n = 0
+        # 文件名形态：{version}_{dim}_{epoch}.npy / .ids.npy（_cache_paths）。
+        # 旧过滤 `f.endswith(f"_{dim}.npy")` 永远 False（结尾是 _{epoch}.npy）
+        # ⇒ drop_disk_cache 一个文件也删不掉，静默返回 0。
+        v_tag = _safe(version) if version else ""
         for f in os.listdir(CACHE_DIR):
-            if (not version or version in f) and (not dim or f.endswith(f"_{dim}.npy")
-                                                 or f.endswith(f"_{dim}.ids.npy")):
-                try:
-                    os.remove(os.path.join(CACHE_DIR, f))
-                    n += 1
-                except Exception:
-                    pass       # 删不掉就算了：不影响正确性
+            if not f.endswith(".npy"):
+                continue
+            if v_tag and not f.startswith(v_tag + "_"):
+                continue
+            if dim and (f"_{int(dim)}_" not in f):
+                continue
+            try:
+                os.remove(os.path.join(CACHE_DIR, f))
+                n += 1
+            except Exception:
+                pass       # 删不掉就算了：不影响正确性
         return n
 
     @classmethod
@@ -268,7 +278,7 @@ class ChunkVectorIndex:
             return None
 
     @classmethod
-    def _save_binary(cls, version: str, dim: int, mat, ids: list) -> bool:
+    def _save_binary(cls, version: str, dim: int, mat, ids: list, epoch: str | None = None) -> bool:
         """原子写入（先写 .tmp 再 rename）——避免并发读到半截文件。
 
         ⚠️ **踩过的坑**：`np.save(path,...)` 会在**路径末尾自动补 `.npy`**，
@@ -285,7 +295,13 @@ class ChunkVectorIndex:
             return False
         try:
             os.makedirs(CACHE_DIR, exist_ok=True)
-            mp, ip = _cache_paths(version, dim)
+            mp, ip = _cache_paths(version, dim, epoch)
+            # 行数预检：不一致的矩阵+ids 不允许落盘（落了也只会被 _load_binary 判废）
+            if mat is not None and hasattr(mat, "shape") and mat.shape[0] != len(ids):
+                cls._note_save_fail(version, dim,
+                                    f"矩阵 {mat.shape[0]} 行 vs ids {len(ids)} 行，拒绝落盘",
+                                    (mp, ip))
+                return False
             # np.save 会补 .npy ⇒ 临时名**必须已以 .npy 结尾**，否则又被追加一层
             tmpm, tmpi = mp[:-4] + ".tmp.npy", ip[:-4] + ".tmp.npy"
             _np.save(tmpm, mat)
@@ -294,7 +310,17 @@ class ChunkVectorIndex:
                 cls._note_save_fail(version, dim, "tmp 未生成", (tmpm, tmpi))
                 return False
             os.replace(tmpm, mp)
-            os.replace(tmpi, ip)
+            try:
+                os.replace(tmpi, ip)
+            except Exception:
+                # 第二次 replace 失败 ⇒ 磁盘上是「新矩阵 + 旧 ids」的组合：
+                # _load_binary 会按行数不一致判 None，但陈旧矩阵继续占着名字。
+                # 删掉矩阵侧，让缓存整体回到「未命中 → JSON 重建」，两边一致。
+                try:
+                    os.remove(mp)
+                except Exception:
+                    pass
+                raise
             return True
         except Exception as e:
             cls._note_save_fail(version, dim, f"{type(e).__name__}: {e}",
@@ -419,19 +445,17 @@ class ChunkVectorIndex:
         norms = _np.linalg.norm(m, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         m = m / norms  # 单位向量（幂等：预归一化落库后再次归一化无副作用）
-        # 重建完成后**重新读** epoch：重建期间别人可能刚 bump（那这批就是旧纪元数据，
-        # 存进去只会让下一次调用再判一次 stale_mem；用重建后的真实纪元才收敛）。
-        _ep2 = _ep
-        try:
-            _ep2 = _read_epoch()
-        except Exception as _ep2_exc:        # noqa: BLE001
-            _ep2 = _ep
-            _log.debug("[vec_cache] 重建后读 epoch 失败（沿用加载时的 epoch）：%s", _ep2_exc)
-        cls._MATRICES[key] = {"m": m, "ids": ids, "epoch": _ep2}
+        # ★ 2026-12-01（OCR high）：纪元必须**全程用入口时锁定的 _ep**。
+        # 旧实现重建完"再读一次" epoch 并用它打标 ⇒ 若另一进程在 SELECT 之后
+        # bump 了纪元，这批旧向量会被标成新纪元：内存侧 stale_mem 检测永远命中
+        # 不到，_save_binary 内部又第三次读 epoch 写文件名 ⇒ 三处纪元互不相认。
+        # 用入口时纪元：数据若已过期，下次 _ensure_group 读到新纪元即判
+        # stale_mem 丢弃重建 —— 这才是收敛路径。
+        cls._MATRICES[key] = {"m": m, "ids": ids, "epoch": _ep}
         cls._STATS["hit_json"] += 1
-        # 写回二进制（下次进程启动 ≈8ms 而非 ≈2.4s）
-        # ★失败无所谓：只是慢，不影响正确性
-        cls._save_binary(version, dim, m, ids)
+        # 写回二进制（下次进程启动 ≈8ms 而非 ≈2.4s）；显式传 epoch 保证
+        # 内存标签与文件名同源。失败无所谓：只是慢，不影响正确性。
+        cls._save_binary(version, dim, m, ids, epoch=_ep)
         return True
 
     @classmethod

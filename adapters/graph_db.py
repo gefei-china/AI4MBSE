@@ -233,7 +233,8 @@ class PyoxigraphWriter(GraphDBWriter):
         n = 0
         n_labels = 0
         meta_triples = []
-        for d in triples:
+        _failed_pos = []
+        for _pos, d in enumerate(triples):
             try:
                 q = self._quad(d, graph)
                 self._store.add(q)
@@ -254,8 +255,12 @@ class PyoxigraphWriter(GraphDBWriter):
                     self._store.add(mt)
                     meta_triples.append((k, str(v)))
             except Exception as e:
+                # 失败必须带得回去：调用方只对**真正落库**的行置 graph_stored=1，
+                # 否则失败行被标成已同步 ⇒ 永久丢失（无声无息）。
+                _failed_pos.append(_pos)
                 logger.warning("graph_db.write_triples 单条失败: %s", e)
-        return {"written": n, "meta": len(meta_triples), "labels": n_labels}
+        return {"written": n, "meta": len(meta_triples), "labels": n_labels,
+                "failed_idx": _failed_pos}
 
     def delete_subjects(self, subjects: list, graph: str = "dev") -> dict:
         """删除指定实体（含其全部谓词）。软删除同步用。
@@ -965,7 +970,7 @@ def sync_pending_triples(conn, writer: GraphDBWriter | None = None,
         if not rows:
             break
         rdf_batch = []
-        ids = []
+        row_ids = []   # triples 主键（triple_id 允许 NULL，不能作为置位键）
         for r in rows:
             o_type = str(r["object_type"] or "literal")
             pred = str(r["predicate"] or "")
@@ -987,17 +992,32 @@ def sync_pending_triples(conn, writer: GraphDBWriter | None = None,
                 "graph": r["br"] or "dev",
                 "meta": meta,
             })
-            ids.append(r["triple_id"])
+            row_ids.append(r["id"])
         try:
             res = writer.write_triples(rdf_batch)
             synced += res["written"]
-            # 置位（仅成功写入的批次）
-            ph = ",".join("?" * len(ids))
-            conn.execute(f"UPDATE triples SET graph_stored=1 WHERE triple_id IN ({ph})", ids)
-            conn.commit()
+            # ★ 2026-12-01（OCR high）：只对**真正写入**的行置位。旧实现拿 res["written"]
+            # 总数却把**整批** id 都置 1 —— Pyoxigraph 后端单条失败是 warning+continue，
+            # 失败行被标成已同步 ⇒ 数据无声丢失且永不重试。
+            # ★ 置位键改用主键 id：triple_id 允许 NULL（database/migrations/graph.py 无
+            # NOT NULL），NULL 行在旧 `triple_id IN (...)` 里永远不匹配 ⇒ 同一批行
+            # 每轮都取出来 ⇒ while True 死循环。
+            failed_idx = set(res.get("failed_idx") or [])
+            ok_row_ids = [row_ids[i] for i in range(len(row_ids)) if i not in failed_idx]
+            if ok_row_ids:
+                ph = ",".join("?" * len(ok_row_ids))
+                conn.execute(f"UPDATE triples SET graph_stored=1 WHERE id IN ({ph})", ok_row_ids)
+                conn.commit()
+            if failed_idx:
+                # 本批有失败行：保持 pending 供下次同步重试，但本循环终止
+                #（否则下一轮又取到同一批行，写入再失败 ⇒ 死循环）。
+                logger.warning("graph_db.sync_pending_triples 批次内 %d 条写入失败（保持待同步）",
+                               len(failed_idx))
+                errors += len(failed_idx)
+                break
         except Exception as e:
             logger.warning("graph_db.sync_pending_triples 批次失败: %s", e)
-            errors += len(ids)
+            errors += len(row_ids)
             break
     return {"synced": synced, "pending_left": _pending_count(conn), "errors": errors}
 
