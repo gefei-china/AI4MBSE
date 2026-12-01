@@ -7,9 +7,9 @@ import uuid
 
 
 def _is_complete_sentence(text: str) -> bool:
-    """块是否为完整语义单元：以句尾标点结尾（。！？；;!?）。"""
+    """块是否为完整语义单元：以句尾标点结尾（。！？；;!?…）。"""
     t = (text or "").rstrip()
-    return bool(t) and t[-1] in "。！？；;!?"
+    return bool(t) and t[-1] in "。！？；;!?…"
 
 
 def _tail_sentence(text: str, overlap: int, max_len: int | None = None) -> str:
@@ -24,7 +24,10 @@ def _tail_sentence(text: str, overlap: int, max_len: int | None = None) -> str:
     start = max(0, len(text) - max_len)
     window = text[start:]
     last_end = -1
-    for m in re.finditer(r"[。！？；;！?\n]+", window):
+    # 2026-12-01 OCR P2：句界集合与 docstring/`_is_complete_sentence` 对齐 ——
+    # 原 regex 少了省略号 `…`（docstring 声称支持）⇒ 以 `……` 结尾的句子
+    # 被判非完整句，重叠尾巴退化成硬截断（半句话拼进下一块开头）。
+    for m in re.finditer(r"[。！？；;！?\n…]+", window):
         last_end = m.end()
     if last_end > 0:
         tail = window[last_end:].strip()
@@ -86,8 +89,8 @@ def chunk_text(text: str, size: int = 600, overlap: int = 90, min_chunk: int = 5
 
     for para in paragraphs:
         if len(para) > size:
-            # 超长段落：先按句切再组块
-            sentences = re.split(r"(?<=[。！？；\n])", para)
+            # 超长段落：先按句切再组块（句界与 _tail_sentence 同集合，含省略号）
+            sentences = re.split(r"(?<=[。！？；\n…])", para)
             for sent in sentences:
                 s = sent.strip()
                 if not s:

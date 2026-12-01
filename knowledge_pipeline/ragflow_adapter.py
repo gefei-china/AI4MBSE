@@ -33,11 +33,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from typing import Any
 
 from core import config
+
+logger = logging.getLogger("mbse.knowledge.ragflow")
 
 #: SDK 在库内的可选路径（ragflow-main/sdk/python）。不在则视为"未部署 SDK"。
 _SDK_CANDIDATES = (
@@ -144,7 +147,11 @@ def ragflow_chunk(filename: str, file_type: str, content: bytes,
                 if got:
                     st = getattr(got[0], "run_status", None)
                     state = str(st if st is not None else "3")
-            except Exception:
+            except Exception as e:
+                # 2026-12-01 OCR P2：轮询异常原来静默 break —— state 停在旧值，
+                # 后续按该值继续走。至少留痕，排障有迹可循。
+                logger.warning("RAGFlow 解析状态轮询失败（按当前状态继续）doc=%s: %s: %s",
+                               doc_id, type(e).__name__, str(e)[:120])
                 break
             if state in ("3", "DONE"):
                 break
@@ -155,16 +162,34 @@ def ragflow_chunk(filename: str, file_type: str, content: bytes,
             time.sleep(2)
             waited += 2
 
+        # 2026-12-01 OCR P2：超时退出时 state 可能仍是「未开始/进行中/取消」——
+        # 原实现直接去取分块，把**半解析**文档的分块当成功结果入库（静默部分结果）。
+        # 契约是「失败必降级」：这里返回 error，调用方自动回落本地切片，绝不入库残缺块。
+        if state not in ("3", "DONE"):
+            return {"ok": False, "mode": "error", "chunks": 0,
+                    "ms": int((time.time() - t0) * 1000),
+                    "reason": f"解析未完成（run_status={state}，等待 {waited}s）—— 拒绝入库半解析分块",
+                    "chunks_data": []}
+
         # ③ 取分块 —— ⚠️ Go 版 `Document.list_chunks` 返回 **`list[Chunk]` 对象**
         #   （不是 {"data":[...]} dict；实测 document.py:83）⇒ 必须走属性访问。
         rows = []
         page = 1
+        _capped = False
         while page <= 20:                      # 上限 20 页，防翻页失控
             items = doc.list_chunks(page=page, page_size=100) or []
             if not items:
                 break
             rows.extend(items)
             if len(items) < 100:
+                break
+            if page == 20:
+                # 2026-12-01 OCR P2：第 20 页仍是满页 ⇒ 后面还有块没取 ——
+                # 原实现直接停，>2000 块的文档**静默丢尾**（检索永远看不到末尾内容）。
+                # 本仓纪律：静默丢弃 = bug。显式标记 + 留痕，reason 里带截断口径。
+                _capped = True
+                logger.warning("RAGFlow 分块达到翻页上限（20 页 / %d 块），可能截断 doc=%s",
+                               len(rows), doc_id)
                 break
             page += 1
 
@@ -201,7 +226,10 @@ def ragflow_chunk(filename: str, file_type: str, content: bytes,
             })
         return {"ok": bool(chunks_out), "mode": "ragflow", "chunks": len(chunks_out),
                 "ms": int((time.time() - t0) * 1000),
-                "reason": f"解析 run_status={state}，{len(chunks_out)} 块" if chunks_out
+                "truncated": _capped,
+                "reason": (f"解析 run_status={state}，{len(chunks_out)} 块"
+                           + ("（⚠️ 达到翻页上限 20×100，可能截断）" if _capped else ""))
+                          if chunks_out
                           else "解析完成但 0 块",
                 "chunks_data": chunks_out}
     except Exception as e:                     # ★ 绝不外抛：可选依赖不能拖垮主链路
@@ -232,7 +260,10 @@ def ingest_with_ragflow(conn, filename: str, file_type: str, content: bytes,
             row = conn.execute("SELECT pipeline_detail FROM documents WHERE id=?",
                                (doc_id,)).fetchone()
             detail = json.loads((row[0] if row else "") or "{}")
-            detail["ragflow"] = {k: r[k] for k in ("ok", "mode", "ms", "chunks", "reason")}
+            detail["ragflow"] = {k: r[k] for k in ("ok", "mode", "ms", "chunks", "reason")
+                                 if k in r}
+            if "truncated" in r:               # 截断口径一并留给详情面板
+                detail["ragflow"]["truncated"] = bool(r["truncated"])
             conn.execute("UPDATE documents SET pipeline_detail=? WHERE id=?",
                          (json.dumps(detail, ensure_ascii=False), doc_id))
         except Exception:

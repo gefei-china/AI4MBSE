@@ -19,14 +19,22 @@
 """
 from __future__ import annotations
 
+import time
+
 _DEFAULT = 1200
-_CACHE: dict = {"v": None}
+_CACHE: dict = {"v": None, "t": 0.0}
+_TTL = 30.0          # 与 _tool_meta_cache 同口径：热路径免查询，配置变更半分钟内生效
 
 
 def limit() -> int:
-    """当前生效的内容上限（0 = 不截断）。失败回落默认值，绝不让配置问题阻断检索。"""
+    """当前生效的内容上限（0 = 不截断）。失败回落默认值，绝不让配置问题阻断检索。
+
+    ⚠️ 2026-12-01 OCR P2：原缓存**永不过期** —— 运行中改 `rag.chunk_content_chars`
+    （比如从 1200 调到 0 关截断）不会生效，必须重启；表现为「配置改了但检索输出没变」
+    且无任何提示。改为 30s TTL：热路径仍免查询，配置变更半分钟内生效。
+    """
     v = _CACHE.get("v")
-    if v is not None:
+    if v is not None and (time.time() - _CACHE.get("t") or 0) < _TTL:
         return v
     try:
         from core import config as _cfg
@@ -36,12 +44,14 @@ def limit() -> int:
     if n < 0:
         n = 0
     _CACHE["v"] = n
+    _CACHE["t"] = time.time()
     return n
 
 
 def reset_cache() -> None:
     """测试/门禁用：清掉缓存以便下次读到新配置。"""
     _CACHE["v"] = None
+    _CACHE["t"] = 0.0
 
 
 def clip(text: str) -> str:

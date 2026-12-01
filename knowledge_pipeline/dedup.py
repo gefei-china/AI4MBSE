@@ -95,8 +95,20 @@ def stamp_content_hash(conn, doc_id: int, content: bytes) -> str:
     return sha
 
 
+_COLS = ("id", "filename", "file_size", "chunk_count", "parse_status",
+         "created_at", "title")
+
+
 def _row_info(r) -> dict:
-    d = dict(r) if hasattr(r, "keys") else {}
+    # 2026-12-01 OCR P2：tuple row_factory 原直接返回 {} ⇒ 命中信息全丢，
+    # 提示语变成「库里已有文档 #0《》（0 块）」—— 判定结果是对的，
+    # 但给用户看的证据全空。按两条查询的固定列序做位置回退。
+    if hasattr(r, "keys"):
+        d = dict(r)
+    elif isinstance(r, (tuple, list)):
+        d = dict(zip(_COLS, r))
+    else:
+        d = {}
     return {
         "doc_id": int(d.get("id") or 0),
         "filename": d.get("filename") or "",
