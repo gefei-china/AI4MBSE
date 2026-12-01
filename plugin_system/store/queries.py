@@ -54,8 +54,15 @@ def _sync_install_count(conn, plugin_id):
         (plugin_id, plugin_id))
 
 
-def plugin_dto(row, user=None):
-    """行 → API 输出（含安装/启用状态、版本历史、审核记录）。"""
+def plugin_dto(row, user=None, conn=None):
+    """行 → API 输出（含安装/启用状态、版本历史、审核记录）。
+
+    2026-12-01 OCR 审查（high）：installed/enabled 此前**只**依赖调用方注入的
+    user["_installs"] 侧信道（仅 list_market/list_mine 注入）。plugin_detail /
+    create / update 等直接调 plugin_dto 的路径从未注入 ⇒ 真已安装的能力被报成
+    installed=False / enabled=None，consumable 恒 False —— 静默错误答案。
+    现在接受可选 conn：侧信道缺失时直接查 plugin_installs（单一事实来源）。
+    """
     d = dict(row)
     try:
         d["manifest"] = json.loads(d.get("manifest_json") or "{}")
@@ -78,10 +85,23 @@ def plugin_dto(row, user=None):
     d["installed"] = False
     d["enabled"] = None
     if user and user.get("id"):
-        inst = user.get("_installs") or {}
-        if d["plugin_id"] in inst:
-            d["installed"] = True
-            d["enabled"] = bool(inst[d["plugin_id"]]["enabled"])
+        inst = user.get("_installs")
+        if inst is None and conn is not None:
+            # 侧信道缺失 ⇒ 直查（幂等单行查询；列表路径仍走注入避免 N+1）
+            try:
+                _irow = conn.execute(
+                    "SELECT enabled FROM plugin_installs WHERE user_id=? AND plugin_id=?",
+                    (user["id"], d["plugin_id"])).fetchone()
+            except Exception:
+                _irow = None
+            if _irow is not None:
+                d["installed"] = True
+                d["enabled"] = bool(_irow["enabled"])
+        else:
+            inst = inst or {}
+            if d["plugin_id"] in inst:
+                d["installed"] = True
+                d["enabled"] = bool(inst[d["plugin_id"]]["enabled"])
     # 归属与权限标记（2026-09-16 新增）
     #   前端据此按权限渲染动作，避免"按钮看得见、点了才 403/409"的体验断层。
     #   口径与 routers.plugins._author_or_admin / store.soft_delete 保持一致。

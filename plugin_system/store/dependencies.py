@@ -43,6 +43,8 @@ def sync_dependencies(conn, plugin_id: str, manifest: dict) -> int:
     # 2026-11-29 OCR 审查（high）：DELETE + N INSERT 原无事务，中途异常留下
     # 半重建状态，后续任意写操作 commit 时会把半状态固化。改为整段原子 +
     # 失败回滚。用保存点而非直接 BEGIN，兼容调用方已开事务的场景。
+    # 2026-12-01 OCR 审查（high）：事务归属判定必须在任何写入之前
+    _own_tx = not getattr(conn, "in_transaction", False)
     _sp = "ocr_dep_sync_%d" % id(conn)
     conn.execute("SAVEPOINT " + _sp)
     try:
@@ -72,7 +74,12 @@ def sync_dependencies(conn, plugin_id: str, manifest: dict) -> int:
                          _sp, _re)
         logger.warning("依赖索引写入失败，已回滚到 SAVEPOINT %s: %s", _sp, _e)
         raise
-    conn.commit()
+    # 2026-12-01 OCR 审查（high）：调用方已有未提交事务时（正是选 SAVEPOINT 的
+    # 场景），RELEASE 只闭合嵌套保存点，这里的无条件 commit 会把**调用方整笔**
+    # 待提交写入一起提交 —— 调用方随后失败时再也无法回滚自己的写入。
+    # 只有本函数自持事务（进入时无未提交事务）时才由本函数提交。
+    if _own_tx:
+        conn.commit()
     return len(rows)
 
 

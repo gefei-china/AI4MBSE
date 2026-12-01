@@ -255,6 +255,55 @@ def _check_tools(client, cfg, headers, model: str, required: bool) -> dict:
                  "", lat)
 
 
+# ── Embedder 全局状态的探针期快照/还原（2026-12-01 OCR high）──
+# 探针不得改变运行时状态（否则「点一次测试」就制造 10 分钟 bigram 降级），
+# 但快照/置空/还原的是**进程级共享**的 Embedder 类属性：线程服务器下两个并发
+# 探针（或窗口期内的真实嵌入调用）互相踩 —— 后还源的探针会把先还源的探针
+# 还原好的真实状态覆盖回「探针期空态」，真实调用设置的配额封锁也可能被
+# finally 无条件还原覆盖掉（熔断被静默清零）。
+# 方案：模块级锁 + 引用计数 —— 只有第一个进入的探针持真实快照并置空，
+# 最后一个退出的探针才还原；两个 block-until 字段按 max 还原，
+# 使探针窗口期内真实调用设置的新封锁不被覆盖。
+_EMB_STATE_LOCK = __import__("threading").Lock()
+_EMB_STATE_SNAP = None
+_EMB_STATE_USERS = 0
+
+
+def _embed_state_clear():
+    """进入探针期：置空 Embedder 探针/封锁状态，返回（快照, 是否首个进入者）。"""
+    global _EMB_STATE_SNAP, _EMB_STATE_USERS
+    from knowledge_pipeline.embedder import Embedder as _E
+    with _EMB_STATE_LOCK:
+        first = _EMB_STATE_SNAP is None
+        if first:
+            _EMB_STATE_SNAP = (_E._PROBE_CACHE, _E._PROBE_STAMP,
+                               _E._QUOTA_BLOCK_UNTIL, _E._UNAVAIL_BLOCK_UNTIL,
+                               _E.LAST_QUOTA_ERROR)
+            _E._PROBE_CACHE = None
+            _E._PROBE_STAMP = 0.0
+        _EMB_STATE_USERS += 1
+        return _EMB_STATE_SNAP, first
+
+
+def _embed_state_restore(snap):
+    """退出探针期：最后一个退出者还原；block-until 字段取 max（不覆盖新封锁）。"""
+    global _EMB_STATE_SNAP, _EMB_STATE_USERS
+    from knowledge_pipeline.embedder import Embedder as _E
+    with _EMB_STATE_LOCK:
+        _EMB_STATE_USERS -= 1
+        if _EMB_STATE_USERS <= 0:
+            _pc, _ps, _qb, _ub, _lqe = snap
+            _E._PROBE_CACHE = _pc
+            _E._PROBE_STAMP = _ps
+            # 真实调用在探针窗口期设置的新封锁（时间戳更大）必须存活
+            _E._QUOTA_BLOCK_UNTIL = max(_qb, _E._QUOTA_BLOCK_UNTIL or 0.0)
+            _E._UNAVAIL_BLOCK_UNTIL = max(_ub, _E._UNAVAIL_BLOCK_UNTIL or 0.0)
+            if not _E.LAST_QUOTA_ERROR:
+                _E.LAST_QUOTA_ERROR = _lqe
+            _EMB_STATE_SNAP = None
+            _EMB_STATE_USERS = 0
+
+
 def _check_json(client, cfg, headers, model: str) -> dict:
     c = _mk("json", "结构化 JSON 输出", required=False)
     t0 = time.time()
@@ -271,7 +320,14 @@ def _check_json(client, cfg, headers, model: str) -> dict:
     if r.status_code != 200:
         return _done(c, "warn", f"HTTP {r.status_code}: {_err_text(r)} —— 不支持 response_format，"
                                 "结构化输出需靠提示词约束（可接受）", latency_ms=lat)
-    txt = _content_of(r.json())
+    # 2026-12-01 OCR 审查（high）：r.json() 无防护 —— 200 但正文被网关改成 HTML/
+    # 空体时抛 JSONDecodeError，冒泡到顶层探针处理器，**丢弃本次其余全部检查项**。
+    # 可选检查项自身的解析失败只值一条 warn。
+    try:
+        txt = _content_of(r.json())
+    except Exception as e:
+        return _done(c, "warn", f"HTTP 200 但响应体不是 JSON（{type(e).__name__}），"
+                                "结构化输出可用性未知", (getattr(r, "text", "") or "")[:120], lat)
     try:
         obj = json.loads(txt.strip().strip("`").replace("json\n", "", 1))
         if not isinstance(obj, (dict, list)):
@@ -300,7 +356,12 @@ def _check_vision(client, cfg, headers, model: str) -> dict:
     if r.status_code != 200:
         return _done(c, "fail", f"HTTP {r.status_code}: {_err_text(r)} —— 标记为 multimodal 但不接受"
                                 "图像输入，上传图片会被丢弃", latency_ms=lat)
-    txt = _content_of(r.json())
+    # 2026-12-01 OCR 审查（high）：r.json() 无防护，200 但正文非 JSON 会炸掉整份报告
+    try:
+        txt = _content_of(r.json())
+    except Exception as e:
+        return _done(c, "warn", f"HTTP 200 但响应体不是 JSON（{type(e).__name__}），"
+                                "视觉通路可用性未知", (getattr(r, "text", "") or "")[:120], lat)
     if not txt.strip():
         return _done(c, "fail", "接受了图片但正文为空 —— 视觉通道不可用", "", lat)
     return _done(c, "pass", "图像输入被接受并给出回答", txt[:60], lat)
@@ -589,14 +650,13 @@ def _check_embed_platform(cfg: dict, dim: int, is_effective: bool) -> dict:
     except Exception as e:                       # noqa: BLE001
         return _done(c, "warn", f"未加载到 Embedder：{type(e).__name__}: {e}")
 
-    # 探针不得改变运行时状态：熔断窗口与探活缓存先快照、跑完还原
-    # （否则「点一次测试」就会让服务进入 10 分钟 bigram 降级态，这是测试本身制造的故障）。
-    snap = (Embedder._PROBE_CACHE, Embedder._PROBE_STAMP,
-            Embedder._QUOTA_BLOCK_UNTIL, Embedder._UNAVAIL_BLOCK_UNTIL, Embedder.LAST_QUOTA_ERROR)
+    # 探针不得改变运行时状态（否则「点一次测试」就制造 10 分钟 bigram 降级）。
+    # 2026-12-01 OCR 审查（high）：改走 _embed_state_clear/_embed_state_restore
+    # （模块级锁 + 引用计数）—— 裸快照/还原在线程服务器下会被并发探针互相覆盖，
+    # 还可能把窗口期内真实调用设置的配额封锁清零。
+    snap, _first = _embed_state_clear()
     t0 = time.time()
     try:
-        Embedder._PROBE_CACHE = None
-        Embedder._PROBE_STAMP = 0.0
         with db_conn() as conn:
             # 两条文本：单条会命中 _QUERY_CACHE，测到的可能不是本次网络结果
             vecs, ver = Embedder(conn).embed_with_version(
@@ -608,9 +668,7 @@ def _check_embed_platform(cfg: dict, dim: int, is_effective: bool) -> dict:
         return _done(c, "fail", f"平台通路异常：{type(e).__name__}: {str(e)[:200]}",
                      latency_ms=int((time.time() - t0) * 1000))
     finally:
-        (Embedder._PROBE_CACHE, Embedder._PROBE_STAMP,
-         Embedder._QUOTA_BLOCK_UNTIL, Embedder._UNAVAIL_BLOCK_UNTIL,
-         Embedder.LAST_QUOTA_ERROR) = snap
+        _embed_state_restore(snap)
     lat = int((time.time() - t0) * 1000)
     if ver != "openai-compat":
         return _done(c, "fail",

@@ -789,7 +789,11 @@ class OpenAICompatProvider(BaseLLM):
             _rcap = float(_c_mt.get("llm", "output_ratio_cap", 0) or 0)
             _mceil = int(_c_mt.get("llm", "max_output_tokens", 32768) or 0)
         except Exception:
-            _rcap, _mceil = 0, 32768
+            # 2026-12-01 OCR 审查（high）：配置读取失败时把 _mceil 兜底成 32768
+            # 与本段 docstring「两层默认都 0 = 不启用」直接矛盾 —— 读不到配置
+            # 就静默启用一道 32768 的输出上限，能写长的 provider 被无声压短。
+            # 兜底语义必须与「未配置」一致：0（不启用）。
+            _rcap, _mceil = 0, 0
         # provider 级覆盖优先于全局：`model_params.max_output_tokens`
         #   —— 谁被上游拒就只给谁配（实测：provider 109 内部网关拒 112000，
         #      而 71/1 走 deepseek 官方**接受 112000**⇒ 全局收紧会误伤可用配置）。
@@ -1016,7 +1020,11 @@ class OpenAICompatProvider(BaseLLM):
                             # 正是 clamp 块要防的 `400: max_tokens exceeds ...`。
                             # clamp 档以 _ceil / cw 为硬上限；warn/off 档尊重用户放开。
                             _guard_now = _ctx_guard()
-                            _hard_cap = (_ceil or cw) if _guard_now == "clamp" else 0
+                            # 2026-12-01 OCR 审查（high）：`_ceil or cw` 在两者都配置时
+                            # 只取 _ceil（可能大于 cw）⇒ 思考预算可以超过上下文窗口。
+                            # 硬上限应取**已配置值的最小者**。
+                            _hard_cap = (min(_v for _v in (_ceil, cw) if _v)
+                                         if (_ceil or cw) else 0) if _guard_now == "clamp" else 0
                             _new_mt = min(_need_hi, _hard_cap) if _hard_cap else _need_hi
                             if _new_mt > mt:
                                 mt = _new_mt
@@ -1207,7 +1215,10 @@ class OpenAICompatProvider(BaseLLM):
                     if line.startswith("data: "):
                         yield line + "\n\n"
         except Exception as e:
-            yield f"data: {{\"choices\":[{{\"delta\":{{\"content\":\"\"}}}}]}}\n\n"
+            # 2026-12-01 OCR 审查（high）：此处**不得**先 yield 一个语法合法的空 delta
+            # 帧再 raise —— ASGI/流式消费层可能已把 200 与该帧刷给客户端，
+            # 上游错误被渲染成「成功但空回复」（正是本段 docstring 的 P0-a 失效模式）。
+            # 异常直接向上传播，让调用方以错误收尾。
             raise e from None
         finally:
             self.stats["real"] += 1

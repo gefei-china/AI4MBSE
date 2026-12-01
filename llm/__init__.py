@@ -974,8 +974,18 @@ class LLMClient:
             else:
                 _br = _gb()
                 _ok, _why = _br.allow(_pkey)
+                # 2026-12-01 OCR 审查（high）：在 allow() 之后**立即锁定代次**，
+                # 结算（record_*）时带回 —— 若本次请求期间别人把熔断打开/换代，
+                # 迟到的成功/失败不得作用于新一代状态。不锁代次 ⇒ 守卫形同虚设。
+                _pgen = 0
+                try:
+                    # status(k) 统一返回 {k: {...}} 外层形态（2026-10-06 契约）
+                    _pgen = int((_br.status(_pkey).get(_pkey) or {}).get("probe_gen") or 0)
+                except Exception:
+                    _pgen = 0
         except Exception:
             _br, _ok, _why = None, True, ""
+        _pgen = locals().get("_pgen", 0) if _br else 0
         if not _ok:
             # 主 provider 已熔断 ⇒ 不打它，直接走回退（见约束②）
             try:
@@ -1001,7 +1011,7 @@ class LLMClient:
             #   口径：下游已接受本次请求（拿到 resp）= 健康信号，流/非流一视同仁。
             #   生成器后续迭代失败属于客户端消费阶段，不在这里计入 provider 失败。
             if _br:
-                _br.record_success(_pkey)
+                _br.record_success(_pkey, probe_gen=_pgen)
             return resp, n, provider
         except Exception as e:  # noqa: BLE001
             last = e
@@ -1011,7 +1021,7 @@ class LLMClient:
             #   `_retryable(e)` 仍挡参数类 4xx，不会把客户端错误算到 provider 头上。
             if _br and self._retryable(e):
                 try:
-                    _br.record_failure(_pkey, f"{type(e).__name__}: {str(e)[:150]}")
+                    _br.record_failure(_pkey, f"{type(e).__name__}: {str(e)[:150]}", probe_gen=_pgen)
                 except Exception:
                     pass
         return self._chat_fallback(provider, messages, impl_kw, stream, tools, thinking, last)
@@ -1046,8 +1056,16 @@ class LLMClient:
             from llm.circuit_breaker import get_breaker as _gb2
             _fbr = _gb2()
             _fok, _fwhy = _fbr.allow(_fkey)
+            # 2026-12-01 OCR 审查（high）：代次锁定同主路（见上注释）
+            _fpgen = 0
+            try:
+                # status(k) 统一返回 {k: {...}} 外层形态（2026-10-06 契约）
+                _fpgen = int((_fbr.status(_fkey).get(_fkey) or {}).get("probe_gen") or 0)
+            except Exception:
+                _fpgen = 0
         except Exception:
             _fbr, _fok, _fwhy = None, True, ""
+        _fpgen = locals().get("_fpgen", 0) if _fbr else 0
         if not _fok:
             raise last          # 两条路都熔断 ⇒ 无路可走，抛主路的原因（更有诊断价值）
         try:
@@ -1059,12 +1077,12 @@ class LLMClient:
             # record_* 从不调用 ⇒ fallback provider 永久「探针在飞」被拒。
             # allow() 对 CLOSED 态无副作用，此处无条件结算在两种态下都正确。
             if _fbr:
-                _fbr.record_success(_fkey)
+                _fbr.record_success(_fkey, probe_gen=_fpgen)
             return resp, n, fb
         except Exception:
             if _fbr:
                 try:
-                    _fbr.record_failure(_fkey, "fallback provider 调用失败")
+                    _fbr.record_failure(_fkey, "fallback provider 调用失败", probe_gen=_fpgen)
                 except Exception:
                     pass
             raise last

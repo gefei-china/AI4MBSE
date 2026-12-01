@@ -19,7 +19,11 @@ from . import store
 
 # 子进程超时（秒）：网络调用放宽，本地解析收紧
 SCRIPT_TIMEOUT = 20
-MCP_TIMEOUT = 15
+# 2026-12-01 OCR 审查（high）：外层子进程预算必须**严格大于**内层各步之和。
+# 子脚本内层超时：initialize to=8 + tools/list to=8 + tools/call to=15 ⇒ 最坏 31s
+# + 解释器启动；外层 15s 会在内层还活着时把它杀掉，返回泛化的「执行超时」
+# 而非结构化 fail(...)（诊断信息全丢）。40 = 31 + 启动/调度余量。
+MCP_TIMEOUT = 40
 # 子进程环境裁剪：仅保留最小 PATH/系统变量，剔除可能引发副作用的密钥
 _SAFE_ENV = {
     "PATH": os.environ.get("PATH", ""),
@@ -189,7 +193,14 @@ def run_mcp(plugin, tool, params=None):
         "    fail(e)\n"
     )
     payload = [base_url, tool, params, known_tools]
-    r = _run_script(code, timeout=MCP_TIMEOUT, argv=[json.dumps(payload, ensure_ascii=False)])
+    # 2026-12-01 OCR 审查（medium）：params 里混入非 JSON 序列化值（datetime/bytes…）
+    # 会让这里直接抛 TypeError，违背「永不 raise、只回结构化结果」的函数契约。
+    try:
+        _argv = json.dumps(payload, ensure_ascii=False, default=str)
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "error": f"工具参数不可 JSON 序列化: {str(e)[:200]}",
+                "latency_ms": 0}
+    r = _run_script(code, timeout=MCP_TIMEOUT, argv=[_argv])
     if not r["ok"]:
         return {"ok": False, "error": r["error"], "latency_ms": r["latency_ms"]}
     try:

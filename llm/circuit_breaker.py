@@ -163,9 +163,14 @@ class CircuitBreaker:
         避免熔断前的在途请求迟到成功后立即闭合新熔断。
         """
         with self._lock:
-            # 注意：这里必须用 _state()（会建条目）—— CLOSED 态失败要累积计数，
-            # 用 .get() 会让连续失败恒不触发 OPEN（曾踩过此回归）。
-            st = self._state(key)
+            # 2026-12-01 OCR 审查（medium）：成功路径改用 .get() —— 对**从未失败过**
+            # 的 provider，一次成功不携带任何需要持久化的信息，建条目会让健康下游
+            # 以 phase=closed 出现在 status() 里，正是 allow() 文档警告的状态污染。
+            # （失败路径 record_failure 仍必须用 _state()：CLOSED 态失败要累积计数，
+            # 用 .get() 会让连续失败恒不触发 OPEN —— 那是修过的回归，不能回退。）
+            st = self._states.get(key)
+            if st is None:
+                return
             # 2026-11-29 OCR 审查（high）：迟到的 completion 不得改当前状态。
             if probe_gen and probe_gen != st.probe_gen:
                 return

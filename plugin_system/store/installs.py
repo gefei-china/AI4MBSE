@@ -87,15 +87,21 @@ def install(conn, plugin_id, user, enabled=True):
         (user["id"], plugin_id, p["current_version"], 1 if enabled else 0))
     # 2026-09-17 P2-2：重算而非 +1（幂等，重复安装不会虚增）
     _sync_install_count(conn, plugin_id)
-    conn.commit()
     # 2026-09-29（数据流转审计 · 断层2）：装回时同步恢复旧表可用性。
     #   此前只有"下架方向"的同步（uninstall/set_enabled/soft_delete → False），
     #   全局卸载（删系统级行，同步桥已把旧表置非 active）后重新安装，旧表仍是
     #   非 active → registry.load_from_db 继续排除 → **装回了 AI 也用不了**（假修复）。
     #   enabled=True 的安装把旧表写回 active，闭环才真正合上；重复写回幂等无害。
+    # 2026-12-01 OCR 审查（high）：安装行与 legacy 可用性**必须在同一事务提交**——
+    #   原实现两次 commit，进程在两提交之间死掉 ⇒ 安装行在、旧表仍非 active，
+    #   重现"装回了 AI 也用不了"且无任何报错。sync_to_legacy 只 UPDATE 不 commit，
+    #   合并后单次 commit 原子生效。
+    # 注：set_install_enabled（个人级启停）**刻意不**调 _sync_legacy_safe ——
+    #   legacy 旧表的可用性开关是全局口径，个人启停经 visibility.consumable_filter
+    #   按 plugin_installs.enabled 逐用户生效；在个人路径写全局开关会波及所有用户。
     if enabled:
         _sync_legacy_safe(conn, plugin_id, True)
-        conn.commit()
+    conn.commit()
     return True, None
 
 

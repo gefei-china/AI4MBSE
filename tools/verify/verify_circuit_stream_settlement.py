@@ -50,8 +50,10 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 def case_code() -> None:
     print("\nA. 代码级（流式必须结算探针位）")
     src = io.open(os.path.join(REPO, "llm", "__init__.py"), encoding="utf-8").read()
+    # 2026-12-01：结算调用升级为带 probe_gen（代次守卫在调用面生效），锚点随之更新；
+    # 契约不变：成功路径无条件结算（不排除 stream）。
     check("A1 成功路径无条件结算（不再排除 stream）",
-          "if _br:\n                _br.record_success(_pkey)" in src,
+          "if _br:\n                _br.record_success(_pkey, probe_gen=_pgen)" in src,
           "成功路径仍带 not stream")
     check("A2 失败路径无条件结算（不再排除 stream）",
           "if _br and self._retryable(e):\n                try:\n"
@@ -61,7 +63,7 @@ def case_code() -> None:
           "and not stream and self._retryable(e)" not in src
           and "if _br and not stream:" not in src, "残留旧条件")
     _i_allow = src.find("_br.allow(_pkey)")
-    _i_success = src.find("_br.record_success(_pkey)")
+    _i_success = src.find("_br.record_success(_pkey")
     check("A4 结算点在 allow 之后（同一条调用链）",
           0 < _i_allow < _i_success, "allow=%s success=%s" % (_i_allow, _i_success))
 

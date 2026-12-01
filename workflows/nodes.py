@@ -170,8 +170,32 @@ class FlowNodesMixin:
                                   "finish_reason": _fr,
                                   "max_tokens": FlowNodesMixin._eval_max_tokens(),
                                   "criteria": criteria}}
-            score = int(data.get("score", 0))
-            issues = data.get("issues") or []
+            # 2026-12-01 OCR 审查（high）：模型输出的 eval JSON **逐字段不可信**：
+            # score 非数字 int() 直接抛 ValueError（被外层 except 误判成"评审解析失败"）、
+            # issues 非 list 会被按字符迭代、_diag 非 dict 会让下方 .update() 抛错、
+            # 越界分数被照单全收。逐字段收敛 + 异常留痕。
+            _field_notes = []
+            try:
+                score = int(data.get("score", 0))
+            except (TypeError, ValueError):
+                _field_notes.append("score 非数字（%r）按 0 计" % (data.get("score"),))
+                score = 0
+            if not 0 <= score <= 100:
+                _field_notes.append("score 越界（%d）收敛到 [0,100]" % score)
+                score = max(0, min(100, score))
+            _raw_issues = data.get("issues")
+            if isinstance(_raw_issues, list):
+                issues = [str(x) for x in _raw_issues]
+            elif _raw_issues:
+                issues = [str(_raw_issues)]
+                _field_notes.append("issues 非列表，已整体转为单条")
+            else:
+                issues = []
+            _raw_diag = data.get("_diag")
+            if not isinstance(_raw_diag, dict):
+                if _raw_diag:
+                    _field_notes.append("_diag 非字典（%s），已丢弃" % type(_raw_diag).__name__)
+                _raw_diag = {}
             # ★★ 2026-10-30：**分数与通过线是主判据，模型自报的 passed 只作参考**。
             #   实测（本轮跑同一段报告两次）：score=75 而 passed=false —— 模型自己
             #   给的分数过了线（pass_score=70），它却在 passed 里写 false。
@@ -187,10 +211,13 @@ class FlowNodesMixin:
             meta = resp.get("_meta", {})
             meta = dict(meta) if isinstance(meta, dict) else {}
             meta.setdefault("finish_reason", _fr)   # 便于现场判读"是被截断还是模型没吐 JSON"
-            _diag = data.get("_diag") or {}
+            _diag = _raw_diag
             _diag.update({"criteria": criteria,
                           "max_tokens": FlowNodesMixin._eval_max_tokens(),
                           "pass_score": FlowNodesMixin._pass_score()})
+            if _field_notes:
+                _diag["field_notes"] = _field_notes
+                issues = list(issues) + ["评审 JSON 字段异常：" + "；".join(_field_notes)]
             if _inconsistent:
                 _diag["inconsistent"] = {
                     "model_passed": bool(_m_passed),

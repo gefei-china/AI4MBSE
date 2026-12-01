@@ -127,7 +127,7 @@ def create_plugin(body: dict,
     store.log_audit(conn, user, plugin["plugin_id"], "create",
                     {"version": normalized["version"], "type": normalized["type"]}, _client_ip(request))
     conn.commit()
-    return {"ok": True, "plugin": store.plugin_dto(plugin, user)}
+    return {"ok": True, "plugin": store.plugin_dto(plugin, user, conn=conn)}
 
 
 @router.get("/{pid}")
@@ -147,7 +147,7 @@ def plugin_detail(pid: str,
         (user["id"], pid)).fetchone())
     if not (p["scope"] == "public" or _author_or_admin(p, user) or _installed):
         raise HTTPException(404, "插件不存在")
-    d = store.plugin_dto(p, user)
+    d = store.plugin_dto(p, user, conn=conn)
     d["versions"] = store.list_versions(conn, pid)
     d["reviews"] = store.list_reviews(conn, pid)
     d["grants"] = store.list_grants(conn, pid)
@@ -186,7 +186,7 @@ def update_plugin(pid: str,
     store.log_audit(conn, user, pid, "update",
                     {"version": normalized["version"]}, _client_ip(request))
     conn.commit()
-    return {"ok": True, "plugin": store.plugin_dto(store.get_plugin(conn, pid), user)}
+    return {"ok": True, "plugin": store.plugin_dto(store.get_plugin(conn, pid), user, conn=conn)}
 
 
 @router.delete("/{pid}")
