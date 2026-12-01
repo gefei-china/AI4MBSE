@@ -63,6 +63,30 @@ def is_allowed_url(url: str, allow_hosts=(), deny_private: bool = True) -> tuple
     except Exception as e:
         return False, "URL 解析失败: %s" % str(e)[:80]
 
+def _check_resolved(url: str) -> None:
+    """deny_private 的 DNS 复核：域名必须解析到公网地址。
+
+    与 `is_allowed_url`（纯函数零 IO）分离：本函数做真实解析，只在发起请求前调用。
+    """
+    import ipaddress as _ip
+    import socket as _socket
+    host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    if not host:
+        return
+    try:
+        infos = _socket.getaddrinfo(host, None)
+    except Exception as e:
+        raise ValueError("域名解析失败（%s）：%s" % (host, str(e)[:80]))
+    for info in infos:
+        try:
+            ip = _ip.ip_address(info[4][0])
+        except Exception:
+            continue
+        if (ip.is_loopback or ip.is_private or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast):
+            raise ValueError("拒绝私网/保留地址（%s 解析到 %s）" % (host, ip))
+
+
 def _get(url: str, check_whitelist: bool = True) -> str:
     """抓取网页。`check_whitelist` 区分「用户给定的 URL」与「固定引擎 URL」。
 
@@ -83,15 +107,29 @@ def _get(url: str, check_whitelist: bool = True) -> str:
     try:
         from core import config as _cfg_nw
         _allow = _cfg_nw.get("web_search", "allow_hosts", "") or ""
-        _deny_private = bool(_cfg_nw.get("web_search", "deny_private", True))
+        # bool("false") 是 True ⇒ 配置写 false 根本关不掉；必须走 as_bool
+        _deny_private = _cfg_nw.as_bool("web_search", "deny_private", True)
     except Exception:
         _allow, _deny_private = "", True
     _hosts = [x for x in str(_allow).split(",") if x.strip()] if check_whitelist else []
     ok, why = is_allowed_url(url, _hosts, _deny_private)
     if not ok:
         raise ValueError("web_fetch 已拒绝：%s" % why)
+    if _deny_private:
+        # ★ 2026-12-01（OCR high）：deny_private 原先只对**字面 IP** 生效
+        # （ip_address(host) 解析失败即放行），任何解析到 127.0.0.1 / 10.x /
+        # 169.254.169.254 的域名都能穿透（nip.io 类服务、内网 DNS 名）。
+        # 实际建立连接前先按 DNS 解析结果逐 IP 复核。
+        _check_resolved(url)
     req = urllib.request.Request(url, headers=_HEADERS)
-    return _OPENER.open(req, timeout=_TIMEOUT_S).read().decode("utf-8", "ignore")
+    raw = _OPENER.open(req, timeout=_TIMEOUT_S)
+    body = raw.read()
+    # 编码按响应声明取：强制 utf-8 + errors="ignore" 会把 GBK 页面静默解成空串
+    charset = (raw.headers.get_content_charset() or "utf-8")
+    try:
+        return body.decode(charset, "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
 
 
 def _strip_tags(fragment: str) -> str:
@@ -196,7 +234,9 @@ def _api_search(query: str, limit: int) -> dict | None:
                 data=_json.dumps({"api_key": key, "query": query,
                                   "max_results": limit, "search_depth": "basic"}).encode(),
                 headers={"Content-Type": "application/json"}, method="POST")
-            data = _json.loads(_OPENER.open(req, timeout=_TIMEOUT_S).read().decode("utf-8", "ignore"))
+            _check_resolved("https://api.tavily.com/search")
+            _raw = _OPENER.open(req, timeout=_TIMEOUT_S)
+            data = _json.loads(_raw.read().decode(_raw.headers.get_content_charset() or "utf-8", "replace"))
             items = [{"title": r.get("title", ""), "url": r.get("url", ""),
                       "snippet": str(r.get("content", ""))[:200]}
                      for r in (data.get("results") or [])][:limit]
@@ -206,7 +246,9 @@ def _api_search(query: str, limit: int) -> dict | None:
                 data=_json.dumps({"query": query, "summary": True, "count": limit}).encode(),
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
                 method="POST")
-            data = _json.loads(_OPENER.open(req, timeout=_TIMEOUT_S).read().decode("utf-8", "ignore"))
+            _check_resolved("https://api.bochaai.com/v1/web-search")
+            _raw = _OPENER.open(req, timeout=_TIMEOUT_S)
+            data = _json.loads(_raw.read().decode(_raw.headers.get_content_charset() or "utf-8", "replace"))
             pages = ((data.get("data") or {}).get("webPages") or {}).get("value") or []
             items = [{"title": r.get("name", ""), "url": r.get("url", ""),
                       "snippet": str(r.get("summary") or r.get("snippet", ""))[:200]}

@@ -11,11 +11,33 @@ def log_audit(conn, user, plugin_id, action, detail=None, ip=""):
         (user_id, user_name, plugin_id, action, json.dumps(detail or {}, ensure_ascii=False), ip))
 
 
+_SECRET_KEY_MARKS = ("api_key", "apikey", "token", "secret", "password", "authorization", "credential")
+
+
+def _redact(params):
+    """调用参数快照脱敏：键名命中敏感词（api_key/token/secret/…）的值打码。
+
+    params 原样落库 ⇒ MCP 认证头与 API key 直接进 plugin_call_logs，任何能看
+    日志的人都能拿到凭据。深度遍历（嵌套 headers 里也藏 Authorization）。
+    """
+    if isinstance(params, dict):
+        out = {}
+        for k, v in params.items():
+            if any(m in str(k).lower() for m in _SECRET_KEY_MARKS):
+                out[str(k)] = "***已脱敏***"
+            else:
+                out[str(k)] = _redact(v)
+        return out
+    if isinstance(params, (list, tuple)):
+        return [_redact(x) for x in params]
+    return params
+
+
 def log_call(conn, plugin_id, tool_name, params, status, latency_ms=0, tokens=0):
     conn.execute(
         """INSERT INTO plugin_call_logs (plugin_id, tool_name, params_snapshot, status, latency_ms, tokens)
            VALUES (?,?,?,?,?,?)""",
-        (plugin_id, tool_name, json.dumps(params or {}, ensure_ascii=False)[:2000],
+        (plugin_id, tool_name, json.dumps(_redact(params or {}), ensure_ascii=False)[:2000],
          status, latency_ms, tokens))
 
 

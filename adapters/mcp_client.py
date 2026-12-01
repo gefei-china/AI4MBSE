@@ -30,12 +30,15 @@ def _parse_jsonrpc_body(resp) -> dict:
     """
     raw = resp.text or ""
     ctype = (resp.headers.get("content-type") or "").lower()
-    # 快路径：确实是 JSON 就直接解
+    # 快路径：确实是 JSON 就直接解 —— 但**仍要校验 JSON-RPC 形态**（本函数 docstring
+    # 的判据纪律）。旧实现两个快路径直接 resp.json() 返回 ⇒ 一个碰巧是 JSON 的
+    # 代理/网关响应（如 {"message":"forbidden"}）会被当成「成功但空结果」：
+    # initialize 缓存空握手、list_tools 返回 []、get_prompt 返回 ok:True 空载荷。
     if "application/json" in ctype and not raw.lstrip().startswith(("event:", "data:")):
-        return resp.json()
+        return _require_jsonrpc(resp.json(), raw, ctype)
     text = raw.strip()
     if text.startswith("{") or text.startswith("["):
-        return resp.json()
+        return _require_jsonrpc(resp.json(), raw, ctype)
     # SSE 封装：取第一条 `data:` 的载荷（JSON-RPC 单响应场景）
     if "text/event-stream" in ctype or text.startswith(("event:", "data:")):
         for line in text.splitlines():
@@ -54,6 +57,15 @@ def _parse_jsonrpc_body(resp) -> dict:
         raise ValueError("SSE 响应中未找到可解析的 JSON-RPC data 帧")
     # 都不是：给出可诊断的信息（含前若干字符，避免把 HTML 错误页当成 JSON 报错）
     raise ValueError(f"MCP 响应无法解析（content-type={ctype or 'unknown'}，body 前 120 字：{raw[:120]!r}）")
+
+
+def _require_jsonrpc(obj, raw: str, ctype: str):
+    """校验解析结果确实是 JSON-RPC 响应（含 result/error/jsonrpc 之一）。"""
+    if isinstance(obj, dict) and not ("result" in obj or "error" in obj or "jsonrpc" in obj):
+        raise ValueError(
+            "MCP 响应不是 JSON-RPC（缺 result/error/jsonrpc；content-type="
+            f"{ctype or 'unknown'}，body 前 120 字：{raw[:120]!r}）")
+    return obj
 
 
 def is_loopback_endpoint(endpoint: str) -> bool:
@@ -146,7 +158,17 @@ class MCPClient:
                           # 会把内置 MCP 误判 offline，见 is_loopback_endpoint 注释）
                           trust_env=not is_loopback_endpoint(url))
         resp.raise_for_status()
-        return _parse_jsonrpc_body(resp)
+        data = _parse_jsonrpc_body(resp)
+        # ★ 2026-12-01（OCR high）：JSON-RPC error 响应此前不在这一层上抛，
+        # 各方法各答各的——initialize 把空握手缓存进 _handshake（此后每次调用
+        # 都用这份空白）、list_* 返回 []、get_prompt 返回 ok:True 空载荷。
+        # 统一在这里判 error 并抛 ValueError（call_tool/get_prompt 的 try 会
+        # 转成 ok:False 的结构化错误；initialize/list_* 让调用方明确看到失败）。
+        err = data.get("error") if isinstance(data, dict) else None
+        if err:
+            raise ValueError("MCP %s 返回错误：%s"
+                             % (method, json.dumps(err, ensure_ascii=False)[:200]))
+        return data
 
     def initialize(self, force: bool = False) -> dict:
         """initialize 握手：协商 protocolVersion 并读取 capabilities/serverInfo。

@@ -611,11 +611,16 @@ def ingest_document(conn, filename: str, file_type: str, content: bytes,
                 # it should not be larger than 10），失败后静默降级为 4096 维 bigram 向量，
                 # 与主 embedding 的 1024 维不可比 → 污染 hyde_embedding（同表两个维度）。
                 # 这里与主向量路径保持一致，分批 8 条（<10 上限）。
+                # ★ 2026-12-01（OCR high）：请求列表必须只含**有问题的**索引。
+                # 原实现把空问题也拼成 "" 发出去（hyde_vecs 与 _hyde_idx 全体对齐），
+                # 而赋值循环 `next(_it) if _hyde_questions[i] else None` 对空问题
+                # **不推进**迭代器 ⇒ 后续有问题的块拿到的是别的块的向量（错位污染）。
+                _q_idx = [i for i in _hyde_idx if _hyde_questions[i]]
                 hyde_vecs, _ = embedder.embed_with_version(
-                    ["；".join(_hyde_questions[i]) for i in _hyde_idx], batch_size=8)
+                    ["；".join(_hyde_questions[i]) for i in _q_idx], batch_size=8)
                 _it = iter(hyde_vecs)
-                for i in _hyde_idx:
-                    _hyde_vecs[i] = next(_it) if _hyde_questions[i] else None
+                for i in _q_idx:
+                    _hyde_vecs[i] = next(_it)
             except Exception:
                 for i in _hyde_idx:
                     _hyde_vecs[i] = None

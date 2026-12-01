@@ -191,7 +191,10 @@ def mutations(ing, cfg):
 
     print("\n--- M2：删掉索引裁剪（退化成恒全量）⇒ H1 判红 ---")
     _IN_MUT[0] = True
-    mut_ing = ing.replace("[\"；\".join(_hyde_questions[i]) for i in _hyde_idx]",
+    # 2026-12-01（OCR P1 第四批）：HyDE 请求列表改为只含**有问题的**索引 `_q_idx`
+    #（空问题不再拼成 "" 发出去，向量不再错位），M2 的锚点随之更新——
+    # 变异语义不变：把裁剪后的列表换回「全量取数」，裁剪失效 ⇒ H1 判红。
+    mut_ing = ing.replace("[\"；\".join(_hyde_questions[i]) for i in _q_idx]",
                           "[\"；\".join(q) for q in _hyde_questions if q]", 1)
     _rec("M2 删掉索引裁剪 ⇒ H1 判红",
          (mut_ing != ing) and (not t_h1_cost_gate(mut_ing, cfg)))

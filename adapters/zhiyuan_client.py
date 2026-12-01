@@ -174,7 +174,10 @@ class ZhiyuanClient:
         # 平台统一外层 Result<T>：实测成功码 code==200（或 0）；业务失败 HTTP 仍为 200，code 非成功码
         code = data.get("code") if isinstance(data, dict) else None
         ok_codes = (0, 200, "0", "200")
-        if code not in ok_codes and data.get("msg") not in ("success", None):
+        # ★ 2026-12-01（OCR high）：`not in ("success", None)` 会把「msg 字段缺失」
+        # 当成成功放行——平台返回 {"code":500,"message":"..."}（无 msg）时业务失败
+        # 被静默当成正常结果。失败判据只看 code 与 msg 的显式成功值。
+        if code not in ok_codes and data.get("msg") != "success":
             return {"ok": False, "result": f"智源业务失败(code={code}): {data.get('message') or data.get('msg') or '未知错误'}"}
         payload = data.get("data", data) if isinstance(data, dict) else data
         text = json.dumps(payload, ensure_ascii=False)

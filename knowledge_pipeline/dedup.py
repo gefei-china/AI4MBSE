@@ -108,6 +108,24 @@ def _row_info(r) -> dict:
     }
 
 
+# ★ 2026-12-01（OCR high）：提示语必须与实际动作一致——
+# warn 只是提醒（文件**会**入库），"本次未重复入库" 是假的；
+# skip/block 已拦截，"继续上传即可" 会误导用户反复重传。
+_HINT_TAIL = {
+    "block": "本次上传已按 dup_content_policy=block 拦截。",
+    "skip": "本次未重复入库（dup_content_policy=skip）。",
+    "warn": "本次仍会入库（dup_content_policy=warn，仅提醒）；若为误传请先删除旧文档。",
+}
+_HINT_TAIL_NAME = {
+    "block": "本次上传已按 dup_name_policy=block 拦截。",
+    "skip": "本次未入库（dup_name_policy=skip，视为重传）。",
+    "warn": "本次仍会入库（dup_name_policy=warn，仅提醒）。",
+}
+
+# 活文档判据（与 duplicate_groups 的局部口径一致；软删/下架文档不参与查重）
+_LIVE_SQL = "COALESCE(lifecycle_status,'stored')!='deprecated'"
+
+
 def check_duplicate(conn, filename: str, content: bytes, *, exclude_id: int = 0) -> dict:
     """上传前的重复判定（只读）。
 
@@ -138,18 +156,21 @@ def check_duplicate(conn, filename: str, content: bytes, *, exclude_id: int = 0)
                 "SELECT d.id, d.filename, d.file_size, d.chunk_count, d.parse_status, "
                 "       d.created_at, COALESCE(m.title,'') AS title "
                 "FROM documents d LEFT JOIN doc_metadata m ON m.document_id=d.id "
-                "WHERE d.content_sha256=? AND d.id<>? "
+                "WHERE d.content_sha256=? AND d.id<>? AND " + _LIVE_SQL + " "
                 "ORDER BY d.id DESC LIMIT 1", (sha, int(exclude_id or 0))).fetchone()
             if r:
                 info = _row_info(r)
                 pol = _policy("dup_content_policy", "skip")
+                # 动作先落局部变量：out["action"] 在 update 应用前还是旧值（"proceed"）
+                _act = "block" if pol == "block" else ("skip" if pol == "skip" else "warn")
                 out.update({
                     "kind": "content", "policy": pol,
-                    "action": "block" if pol == "block" else ("skip" if pol == "skip" else "warn"),
+                    "action": _act,
                     "existing": info,
-                    "hint": "库里已有**完全相同**的文档 #%d《%s》（%d 块，%s 入库），"
-                            "本次未重复入库。" % (info["doc_id"], info["title"] or info["filename"],
-                                                info["chunk_count"], info["created_at"][:16]),
+                    "hint": "库里已有**完全相同**的文档 #%d《%s》（%d 块，%s 入库），%s"
+                            % (info["doc_id"], info["title"] or info["filename"],
+                               info["chunk_count"], info["created_at"][:16],
+                               _HINT_TAIL.get(_act, "")),
                 })
                 return out
         # ② 同名（内容不同或存量未知）
@@ -158,20 +179,21 @@ def check_duplicate(conn, filename: str, content: bytes, *, exclude_id: int = 0)
                 "SELECT d.id, d.filename, d.file_size, d.chunk_count, d.parse_status, "
                 "       d.created_at, COALESCE(m.title,'') AS title "
                 "FROM documents d LEFT JOIN doc_metadata m ON m.document_id=d.id "
-                "WHERE d.filename=? AND d.id<>? ORDER BY d.id DESC", (fn, int(exclude_id or 0))
+                "WHERE d.filename=? AND d.id<>? AND " + _LIVE_SQL + " ORDER BY d.id DESC", (fn, int(exclude_id or 0))
             ).fetchall()
             if rows:
                 info = _row_info(rows[0])
                 pol = _policy("dup_name_policy", "warn")
+                _act_name = "block" if pol == "block" else ("skip" if pol == "skip" else "warn")
                 out.update({
                     "kind": "name", "policy": pol,
                     "action": "block" if pol == "block" else ("skip" if pol == "skip" else "warn"),
                     "existing": info, "same_name_count": len(rows),
-                    "hint": "已有同名文档 #%d《%s》（%d 块，%s 入库）%s。"
-                            "若这是新版，继续上传即可；若是误传，请先删除旧文档。"
+                    "hint": "已有同名文档 #%d《%s》（%d 块，%s 入库）%s。%s"
                             % (info["doc_id"], info["title"] or info["filename"],
                                info["chunk_count"], info["created_at"][:16],
-                               ("；当前共 %d 份同名" % len(rows)) if len(rows) > 1 else ""),
+                               ("；当前共 %d 份同名" % len(rows)) if len(rows) > 1 else "",
+                               _HINT_TAIL_NAME.get(_act_name, "")),
                 })
                 return out
     except Exception as e:

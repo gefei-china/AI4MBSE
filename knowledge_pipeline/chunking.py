@@ -95,9 +95,12 @@ def chunk_text(text: str, size: int = 600, overlap: int = 90, min_chunk: int = 5
                 if buf_len + len(s) > size and buf:
                     _flush()
                 if len(s) > size:
-                    # 单句仍超长：硬切（滑动窗口，相邻块重叠 = overlap）
+                    # 单句仍超长：硬切（滑动窗口，相邻块重叠 = overlap）。
+                    # 硬切后必须清空 buf：_flush 留下的 overlap 尾属于**硬切之前**的
+                    # 正文，继续留在 buf 里会拼到硬切块之后（乱序 + 重复）。
                     for i in range(0, len(s), step):
                         chunks.append(s[i:i + size])
+                    buf, buf_len = [], 0
                 else:
                     buf.append(s)
                     buf_len += len(s)

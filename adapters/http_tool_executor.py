@@ -214,6 +214,12 @@ def exec_http_tool(name: str, arguments: dict | None = None) -> dict:
         params = _render_mapping(query_tpl, arguments) if query_tpl else None
     except KeyError as e:
         return {"ok": False, "result": f"工具「{name}」缺少必填参数: {e}"}
+    except (TypeError, ValueError, AttributeError) as e:
+        # headers/query 不是映射、timeout 非数字等配置/参数类型错误：原先只捕
+        # KeyError ⇒ 这些异常穿透到调用方变成 500，而不是 docstring 承诺的
+        # 「结构化错误，LLM 可恢复」。
+        return {"ok": False,
+                "result": f"工具「{name}」参数渲染失败（配置或参数类型不符）: {str(e)[:200]}"}
     if not url.strip() or not url.strip().startswith(("http://", "https://")):
         return {"ok": False,
                 "result": f"工具「{name}」连接参数未配置：请配置 {url_tpl} 引用的配置项（如 modeling.base_url）"

@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 from .extract import extract_text
-from .embedder import Embedder
+from .embedder import Embedder, EmbedQuotaExceeded
 from .ingest import ingest_document, chunking_params
 # P0-1（2026-11-01）：命中内容的统一长度预算（单一实现；原为 4 处硬编码 [:300]）
 from .textlimit import clip as _clip
@@ -196,7 +196,12 @@ def vector_search_embed(conn, query: str, top_k: int = 5, branches: list | None 
                 "origin": it.get("origin") or "upload",
             })
         return out
-    except Exception:
+    except EmbedQuotaExceeded:
+        # 该异常的设计语义就是「配额耗尽要显式失败」（embedding.on_quota_exhausted=block）；
+        # 裸 except 把它降级成 bigram ⇒ 上层以为检索正常，实际用的是另一个向量空间。
+        raise
+    except Exception as e:
+        logger.warning("向量检索降级 bigram：%s: %s", type(e).__name__, str(e)[:160])
         return _search_chunks_bigram(conn, query, top_k, branches, doc_names, exclude_ai,
                                      include_deprecated)
 
@@ -303,6 +308,9 @@ def reindex_document(conn, doc_id: int) -> dict:
 
     返回 {doc_id, parse_status, chunk_count, embed_version}
     """
+    # 事务归属：调用方已有未提交事务时，本函数不得替它 commit（会把调用方尚未
+    # 完成的其他写入一起提交）；此时由调用方负责提交/回滚。
+    _own_tx = not getattr(conn, "in_transaction", False)
     try:
         doc = conn.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
         if not doc:
@@ -347,7 +355,8 @@ def reindex_document(conn, doc_id: int) -> dict:
                 "UPDATE document_chunks SET embedding=?, embed_version=?, hyde_embedding=? WHERE id=?",
                 (json.dumps(normalize_vector(vec), ensure_ascii=False), embed_version,
                  json.dumps(normalize_vector(hvec), ensure_ascii=False) if hvec else "[]", c["id"]))
-        conn.commit()
+        if _own_tx:
+            conn.commit()
         # 数据变更：向量索引失效
         try:
             from adapters.vector_index import ChunkVectorIndex
