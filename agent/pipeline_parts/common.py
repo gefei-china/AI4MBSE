@@ -882,7 +882,6 @@ def reset_request_state(pipe) -> None:
     #   同类的跨请求串味（跨用户数据泄漏）。
     pipe._last_impact_graph = None
     # ── 编排 / 会话治理的瞬态标记 ──
-    pipe._orch_error = None
     pipe._last_clarify_skip = ""
 
     pipe._last_compaction = None

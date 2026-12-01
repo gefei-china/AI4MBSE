@@ -329,7 +329,8 @@ class OrchestrMixin:
             # 签名变更 / DB 读失败这些**真编程错误被静默降级成「本轮不编排」**，
             # 表现为「多 Agent 编排偶发不触发」，日志里一个字都没有。
             # 降级行为保留（返回 None，走单 Agent 直答），但必须可观测。
-            self._orch_error = str(e)[:150]
+            # 2026-12-01 OCR P2：`_orch_error` 全仓零读取点（写 3 处读 0 处的死状态）
+            # 已删除——logger.warning 就是留痕，不再另设无人消费的字段。
             logger.warning("团队编排启动失败（降级为单 Agent 直答）：%s", str(e)[:300])
             return None
 
@@ -450,9 +451,8 @@ class OrchestrMixin:
                 main_agent=getattr(self, "_team_main_agent", "") or "",
                 parent_user_msgs=[{"content": user_input, "label": "编排原始请求"}])
         except Exception as e:
-            # 2026-11-29 OCR 审查（medium）：同 _try_team_orchestration —— 静默降级
-            # 让"编排没触发"无从归因（`_orch_error` 全仓无读取点）。保留降级 + 留痕。
-            self._orch_error = str(e)[:150]
+            # 2026-11-29 OCR 审查（medium）：同 _try_team_orchestration —— 降级保留，
+            # 归因走 logger（_orch_error 死状态已删，见 _try_team_orchestration 注释）。
             logger.warning("编排启动失败（降级为单 Agent 直答）：%s", str(e)[:300])
             return None
 

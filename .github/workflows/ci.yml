@@ -683,6 +683,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_p2_plugin_store_misc.py
 
+      - name: Guard OCR-P2 planner hygiene (14 checks + 4 mutations: dead states/print vs logger/silent fail-open)
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_p2_planner_hygiene.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

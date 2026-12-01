@@ -487,7 +487,7 @@ def _direct_min_cov() -> float:
 def ensure_direct_delivery(content: str, primary, min_cov: float = None):
     """汇总出口兜底：成品没进正文 ⇒ 把原文前置成「直接交付物」小节。
 
-    返回 (新正文, 决策记录)。决策记录进 `self._last_direct_delivery`（观测/门禁用）。
+    决策（是否前置/收敛）直接作用于返回正文本身——本函数不落任何无人读取的状态字段。
     """
     info = {"applied": False, "coverage": 0.0, "reason": ""}
     if not content or not primary:
@@ -797,18 +797,17 @@ class FlowPlannerMixin:
                             content, _n2 = _dedupe(content)
                             if _n2:
                                 _dd["deduped"] = int(_n2)
-                        self._last_direct_delivery = _dd
-                    except Exception as _de:
-                        self._last_direct_delivery = {
-                            "applied": False, "reason": "error:%s" % str(_de)[:80]}
+                        pass
+                    except Exception:
+                        pass
                 else:
-                    self._last_direct_delivery = {"applied": False, "reason": "no_primary"}
+                    pass
                 return content.strip()
         except Exception:
             pass
         # 降级出口：拼接会把每份交付物**原文全量**带出 ⇒ 不需前置直答区，但要留痕
-        self._last_direct_delivery = {"applied": False, "reason": "degraded_join",
-                                      "primary": bool(_primary)}
+        #（2026-12-01 OCR P2：_last_direct_delivery 全仓零读取点，已删除；
+        #  直答区是否前置的唯一事实源是**正文本身**，不经由无人消费的字段。）
         # 拼接降级出口：各交付物的完整代码必然全量带入 ⇒ 必须收敛（同上）
         try:
             from agent.final_content import (dedupe_interim_code_blocks as _dedupe,
@@ -1452,14 +1451,19 @@ class FlowPlannerMixin:
                                  conversation_id=int(_oc.get("conv_id") or conversation_id or 0))
             finally:
                 _qc.close()
-        except Exception:
-            _n_queued = 0          # 入队失败不阻断汇总（与流式路径同一个 fail-open 方向）
+        except Exception as e:
+            # 2026-12-01 OCR P2：fail-open 不等于无痕 —— 写确认队列失败时子任务里
+            # 暂存的**平台写入**不会进人工确认单，表现为"写操作没生效"，必须可归因。
+            _n_queued = 0
+            logging.getLogger("mbse.planner").warning(
+                "汇总前批量入队写确认失败（本轮暂存写操作未入队，run=%s）: %s",
+                int(run_id or 0), str(e)[:200])
         if _n_queued:
-            try:
-                print("[orch-batch] run=%d 汇总前批量入队 %d 个写操作"
-                      % (int(run_id or 0), _n_queued), flush=True)
-            except Exception:
-                pass
+            # 2026-12-01 OCR P2：编排可观测点统一走 logger（原 print 在服务部署下
+            # 不进日志聚合，与 write_scope 的 logger 口径不一致）。
+            logging.getLogger("mbse.planner").info(
+                "[orch-batch] run=%d 汇总前批量入队 %d 个写操作",
+                int(run_id or 0), _n_queued)
         if len(done_items) >= 2:
             content = self._summarize_plan(done_items, plan, provider_id)
         else:
