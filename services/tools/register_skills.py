@@ -13,11 +13,24 @@
 """
 import json
 import os
+import re
 import sys
 import uuid
 
 from core.config import DB_PATH, STATIC_DIR
 from database import get_db
+
+def _frontmatter_of(skill_md: str) -> str:
+    """只取 SKILL.md 的 YAML 头（`--- ... ---`），不含正文。
+
+    ★ 2026-12-01（services 定向扫描 high）：`skills.frontmatter` 的语义是
+      "SKILL.md frontmatter 原文"，会以 `[:400]` 注入给模型。原实现把整份
+      SKILL.md（头 + 正文）写进去 ⇒ 模型在正文之前先看到一段被硬截断的正文
+      副本（tools/inventory_assets.py 记录的同型污染）。
+    """
+    m = re.match(r"^---\s*\n.*?\n---\s*", skill_md or "", re.S)
+    return m.group(0).rstrip() if m else ""
+
 
 SKILL_PACKAGES = [
     {
@@ -587,18 +600,20 @@ def main() -> None:
                     #   需要下发新版触发词时：`register_skills.py --force-content`（显式意图）。
                     conn.execute(
                         "UPDATE skills SET description=?, skill_type=?, category=?, "
-                        "allowed_tools=?, `references`=?, scripts=?, package_path=?, builtin=1, scope='public' "
-                        "WHERE id=?",
+                        "allowed_tools=?, `references`=?, scripts=?, package_path=?, "
+                        "frontmatter=?, builtin=1, scope='public' WHERE id=?",
                         (pkg["description"], pkg["skill_type"], pkg["category"],
-                         allowed_tools, refs, scripts, pkg_dir, row["id"]))
+                         allowed_tools, refs, scripts, pkg_dir,
+                         _frontmatter_of(pkg["skill_md"]), row["id"]))
                     print(f"[skills] 已更新元数据（保留人工正文与触发词）: {name} (id={row['id']})")
                 else:
                     conn.execute(
                         "UPDATE skills SET description=?, skill_type=?, triggers=?, category=?, content=?, "
                         "version=?, status='published', source='manual', allowed_tools=?, `references`=?, scripts=?, "
-                        "package_path=?, builtin=1, scope='public' WHERE id=?",
+                        "package_path=?, frontmatter=?, builtin=1, scope='public' WHERE id=?",
                         (pkg["description"], pkg["skill_type"], triggers, pkg["category"], pkg["skill_md"],
-                         pkg["version"], allowed_tools, refs, scripts, pkg_dir, row["id"]))
+                         pkg["version"], allowed_tools, refs, scripts, pkg_dir,
+                         _frontmatter_of(pkg["skill_md"]), row["id"]))
                     print(f"[skills] 已更新（--force-content 覆盖正文）: {name} (id={row['id']})")
             else:
                 # 无内置行 ⇒ 检查是否只有 AI 草稿/同名用户技能：若有则**跳过，
@@ -613,7 +628,7 @@ def main() -> None:
                         "frontmatter, package_path, status, version, source, allowed_tools, `references`, scripts, builtin, scope) "
                         "VALUES (?,?,?,?,?,?,?,?,'published','v1.0','manual',?,?,?,1,'public')",
                         (name, pkg["description"], pkg["skill_type"], triggers, pkg["category"], pkg["skill_md"],
-                         pkg["skill_md"], pkg_dir, allowed_tools, refs, scripts))
+                         _frontmatter_of(pkg["skill_md"]), pkg_dir, allowed_tools, refs, scripts))
                     print(f"[skills] 已创建: {name}")
             conn.commit()
     finally:

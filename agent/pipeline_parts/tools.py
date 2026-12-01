@@ -3247,6 +3247,16 @@ class ToolMixin:
                         effective_kb_scope['mode'] = req_scope['mode']
                     if req_scope.get('fragments'):
                         scope_att = req_scope['fragments']
+                else:
+                    # ★ 2026-12-01（services 定向扫描 high）：**显式**给了范围却一个都
+                    #   解析不出来（切片删除/范围不存在/库异常）时，绝不能退成
+                    #   req_scope=None —— 下游会把"没有范围"当成"不限制"，检索范围
+                    #   反而放宽到全库。这里直接失败，让调用方看到真实原因。
+                    raise ValueError(
+                        "知识库范围解析失败：指定的范围/切片均不可用（可能已删除），"
+                        "已拒绝放宽到全库检索")
+            except ValueError:
+                raise
             except Exception:
                 req_scope = None
         return req_scope, scope_att, effective_kb_scope

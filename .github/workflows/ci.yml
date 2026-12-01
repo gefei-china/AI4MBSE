@@ -627,6 +627,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_services_high10.py
 
+      - name: Guard services 高危第十一批 B 组（46 项 + 9 变异：震荡当 pass/注册表互斥与跨线程取消/范围 fail-closed）
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_services_high11.py
+
       # 闭环末端：端点必须有前端调用方、双臂评测不得编造数字。
       # 上一批实测教训：函数级判据全绿，但零调用方 ⇒ 281 条记忆永远停在 unverifiable。
       - name: Guard Dreaming 闭环末端（21 项 + 3 变异）

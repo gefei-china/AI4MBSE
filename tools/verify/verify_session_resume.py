@@ -103,10 +103,24 @@ def main():
     rec("B13 worker_done 供判定整轮是否结束", 'box["worker_done"]' in sse_src)
 
     orch_src = open(os.path.join(ROOT, "routers", "orchestration.py"), encoding="utf-8").read()
-    rec("B7 run 级 /interrupt 写停止标记+取消 detached",
-        "mark_stopped(_d.conv_id)" in orch_src and "_d.task.cancel()" in orch_src)
-    rec("B8 会话级 /interrupt 写停止标记+遍历 detached",
-        "_reg.mark_stopped(conv_id)" in orch_src and "find_by_conv(conv_id)" in orch_src)
+    ds_src = open(os.path.join(ROOT, "services", "detached_stream.py"), encoding="utf-8").read()
+    # ★ 2026-12-01 判据升级（services 定向扫描 high）：原判据断言源码里出现
+    #   `_d.task.cancel()` —— 那是**实现细节**，且正是缺陷本身：这两条路由是
+    #   `sync def`，跑在 FastAPI 线程池里，在这里直接 `Task.cancel()` 改的是
+    #   另一个线程事件循环的内部状态、不唤醒循环。契约是「写停止标记 + 取消
+    #   detached 任务」，实现收敛到 registry 的跨线程安全方法上；判据改为
+    #   断言新契约，并反向禁止在线程池里直接 cancel。
+    rec("B7 run 级 /interrupt 写停止标记+取消 detached（经 registry 跨线程投递）",
+        "mark_stopped(_d.conv_id)" in orch_src
+        and "_reg.cancel(run_id" in orch_src
+        and "_d.task.cancel()" not in orch_src
+        and "def cancel(self, run_id" in ds_src)
+    rec("B8 会话级 /interrupt 写停止标记+按会话取消 detached",
+        "_reg.mark_stopped(conv_id)" in orch_src
+        and "_reg.cancel_by_conv(conv_id" in orch_src
+        and "def cancel_by_conv(self, conv_id" in ds_src)
+    rec("B8b 跨线程取消经 loop.call_soon_threadsafe（不得在本线程直接 cancel）",
+        "loop.call_soon_threadsafe(task.cancel)" in ds_src)
 
     cfg_src = open(os.path.join(ROOT, "core", "config.py"), encoding="utf-8").read()
     rec("B9 配置节 session_resume.detach_grace_s=60",

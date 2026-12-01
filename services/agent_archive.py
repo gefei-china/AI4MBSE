@@ -312,8 +312,14 @@ def build_profile(history: dict, *, agent_id: int, version: str,
     # lower_better=False 的探索类读数（lineage_depth）**不作为 pass 证据**：
     # 深度 0 是下界值 = "没探索过"，把它算成"无负向"等于拿没数据当好消息
     # （冒烟实测踩到的诚实性缺陷：4/5 维 unknown 时曾误判 pass）。
+    # ★ 2026-12-01（services 定向扫描 high）：**oscillation 也不能当 pass 证据**。
+    #   它是 **agent 级**读数（该 agent 所有字段对的震荡），不是这一个变体的观测：
+    #   新注册的变体只要该 agent 有过任何字段对且没震荡，就会拿到 oscillation=0
+    #   ⇒ positives>0 ⇒ pass，与"没有历史的新变体永远不是 clean"直接冲突。
+    #   pass 证据必须来自**本变体**的观测（regressions/field_changes/field_diversity）。
     positives = sum(1 for d in known
                     if d["lower_better"] and d["negative"] == 0
+                    and d["name"] != "oscillation"
                     and d["value"] is not None and float(d["value"]) == 0.0)
     if negatives > 0:
         verdict = OUTCOME_REGRESSION

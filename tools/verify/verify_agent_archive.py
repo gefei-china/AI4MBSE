@@ -302,11 +302,21 @@ _hist_clean = {"agents": [{"id": 1, "name": "a", "version": "v2", "status": "act
                "field_pairs": {(1, "hil_level"): [("L0", "L1")],
                                (1, "kb_required"): [("0", "1")]},
                "version_depth": {(1, "v2"): 1}}
-_pc = aa.build_profile(_hist_clean, agent_id=1, version="v2", outcomes=[],
-                       settings=_CFG)
-check("A11b 有 lower_better 维度且 value==0（真无问题）⇒ pass",
+_pc = aa.build_profile(_hist_clean, agent_id=1, version="v2",
+                       outcomes=["pass", "pass"], settings=_CFG)
+check("A11b 本变体有足量结局且 0 回归（真无问题）⇒ pass",
       _pc["summary"]["verdict"] == "pass" and _pc["summary"]["positives"] >= 1,
       _pc["summary"])
+# A11c ★ 2026-12-01：agent 级震荡 0 不得给「无历史的新变体」发 pass
+_hist_new = {"agents": [{"id": 1, "name": "a", "version": "v3", "status": "active"}],
+             "agent_logs": [],
+             "field_pairs": {(1, "hil_level"): [("L0", "L1")]},
+             "version_depth": {(1, "v3"): 0}}
+_pn = aa.build_profile(_hist_new, agent_id=1, version="v3", outcomes=[],
+                       settings=_CFG)
+check("A11c ★ 新变体零历史（只有 agent 级震荡=0）⇒ 仍判 insufficient，不判 pass",
+      _pn["summary"]["verdict"] == "insufficient_data"
+      and _pn["summary"]["positives"] == 0, _pn["summary"])
 
 # A12 深度回溯防环（血缘成环时不死循环）
 _hist_cycle = {"agents": [{"id": 1, "name": "a", "version": "v1", "status": "active"}],
@@ -720,7 +730,7 @@ def _run_mutation_proofs():
     # M5 pass 判据放宽（探索读数也当 pass 证据 ⇒ 冒烟同型缺陷复现）
     _mutate_and_run(
         "M5 pass 判据放宽（探索读数当正面证据）⇒ A11a 判红",
-        "    positives = sum(1 for d in known\n                    if d[\"lower_better\"] and d[\"negative\"] == 0\n                    and d[\"value\"] is not None and float(d[\"value\"]) == 0.0)",
+        "    positives = sum(1 for d in known\n                    if d[\"lower_better\"] and d[\"negative\"] == 0\n                    and d[\"name\"] != \"oscillation\"\n                    and d[\"value\"] is not None and float(d[\"value\"]) == 0.0)",
         "    positives = sum(1 for d in known\n                    if d[\"negative\"] == 0)",
         _GATE, ("A11a",))
 

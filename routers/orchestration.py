@@ -295,10 +295,10 @@ def interrupt_run(run_id: int, body: dict = None, conn=Depends(db_session),
     _reg = _get_reg()
     _d = _reg.get(run_id)
     if _d is not None:
-        _d.reason = "user_stop"
+        # ★ 2026-12-01：标记与取消在 registry 内加锁；task.cancel 由
+        #   call_soon_threadsafe 投递回事件循环（本端点是 sync def，跑在线程池）。
         _reg.mark_stopped(_d.conv_id)
-        if _d.task is not None:
-            _d.task.cancel()
+        _reg.cancel(run_id, "user_stop")
     res = _do_interrupt(conn, run_id, body or {}, user)
     if not res.get("ok"):
         return JSONResponse({"error": res.get("error") or "中断失败", "run_id": run_id,
@@ -334,10 +334,7 @@ def interrupt_conversation(conv_id: int, body: dict = None, conn=Depends(db_sess
     from services.detached_stream import get_registry as _get_reg
     _reg = _get_reg()
     _reg.mark_stopped(conv_id)
-    for _d in _reg.find_by_conv(conv_id):
-        _d.reason = "user_stop"
-        if _d.task is not None:
-            _d.task.cancel()
+    _reg.cancel_by_conv(conv_id, "user_stop")
     from agent.orch_interrupt import active_run as _active_run
     r = _active_run(conn, conv_id)
     if not r:

@@ -43,6 +43,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Dict, Optional
 
@@ -93,17 +94,27 @@ class DetachedRegistry:
     """
 
     def __init__(self):
+        # ★ 2026-12-01（services 定向扫描 high）：注册表被**两个执行上下文**同时改：
+        #   sync 路由（FastAPI 线程池：interrupt_run / interrupt_conversation）调
+        #   mark_stopped / find_by_conv / cancel；事件循环上的 grace watcher 调
+        #   register / expired_ids / touch / unregister。普通 dict 在迭代中被插入会抛
+        #   RuntimeError: dictionary changed size during iteration，read-modify-write
+        #   也会丢更新。所有读写统一走这把可重入锁。
+        self._lock = threading.RLock()
         self._runs: Dict[int, _Detached] = {}
         self._stopped_convs: Dict[int, float] = {}   # conv_id -> 停止标记时间戳
 
     # ── 主动停止标记 ──────────────────────────────────────────────────
     def mark_stopped(self, conv_id: int, now: Optional[float] = None) -> None:
         """`/interrupt` 调用时写入。断连判据读它，决定**不**续跑。"""
-        self._stopped_convs[int(conv_id or 0)] = float(now if now is not None else time.monotonic())
+        with self._lock:
+            self._stopped_convs[int(conv_id or 0)] = float(
+                now if now is not None else time.monotonic())
 
     def clear_stopped(self, conv_id: int) -> None:
         """新一轮生成开始时清掉上一轮的停止标记，防 30s 内的旧标记误伤新轮。"""
-        self._stopped_convs.pop(int(conv_id or 0), None)
+        with self._lock:
+            self._stopped_convs.pop(int(conv_id or 0), None)
 
     def consume_stopped(self, conv_id: int, window_s: float = 30.0,
                         now: Optional[float] = None) -> bool:
@@ -113,7 +124,8 @@ class DetachedRegistry:
         超时未消费的标记自动作废。
         """
         cid = int(conv_id or 0)
-        ts = self._stopped_convs.pop(cid, None)
+        with self._lock:
+            ts = self._stopped_convs.pop(cid, None)
         if ts is None:
             return False
         return (float(now if now is not None else time.monotonic()) - float(ts)) <= float(window_s)
@@ -123,18 +135,22 @@ class DetachedRegistry:
                  now: Optional[float] = None) -> _Detached:
         d = _Detached(run_id, conv_id, task, agen,
                       float(now if now is not None else time.monotonic()))
-        self._runs[int(run_id)] = d
+        with self._lock:
+            self._runs[int(run_id)] = d
         return d
 
     def unregister(self, run_id: int) -> Optional[_Detached]:
-        return self._runs.pop(int(run_id), None)
+        with self._lock:
+            return self._runs.pop(int(run_id), None)
 
     def get(self, run_id: int) -> Optional[_Detached]:
-        return self._runs.get(int(run_id))
+        with self._lock:
+            return self._runs.get(int(run_id))
 
     def find_by_conv(self, conv_id: int):
         cid = int(conv_id or 0)
-        return [d for d in self._runs.values() if d.conv_id == cid]
+        with self._lock:
+            return [d for d in self._runs.values() if d.conv_id == cid]
 
     def touch(self, run_id: int, now: Optional[float] = None) -> bool:
         """订阅端认领：续 activity 时钟，取消 60s 收口倒计时。
@@ -142,25 +158,73 @@ class DetachedRegistry:
         `subscribe` 循环每次 poll 都调一次 ⇒ `last_activity` 反映"还有人在看"；
         页面关掉后 subscribe 连接随之结束，时钟停止续写，grace 到点即收口。
         """
-        d = self.get(run_id)
-        if d is None:
-            return False
-        d.claimed = True
-        d.last_activity = float(now if now is not None else time.monotonic())
+        with self._lock:
+            d = self._runs.get(int(run_id))
+            if d is None:
+                return False
+            d.claimed = True
+            d.last_activity = float(now if now is not None else time.monotonic())
         return True
 
     def claimed(self, run_id: int) -> bool:
-        d = self.get(run_id)
-        return bool(d and d.claimed)
+        with self._lock:
+            d = self._runs.get(int(run_id))
+            return bool(d and d.claimed)
 
     def expired_ids(self, grace_s: float, now: Optional[float] = None):
         """返回"activity 已超期"的 run_id（纯查询，供 watcher 收口）。"""
         t = float(now if now is not None else time.monotonic())
-        return [rid for rid, d in self._runs.items()
-                if (t - d.last_activity) >= float(grace_s)]
+        with self._lock:
+            return [rid for rid, d in self._runs.items()
+                    if (t - d.last_activity) >= float(grace_s)]
 
     def size(self) -> int:
-        return len(self._runs)
+        with self._lock:
+            return len(self._runs)
+
+    # ── 跨线程取消（sync 路由线程 → 事件循环 task）────────────────────
+    def cancel(self, run_id: int, reason: str = "user_stop") -> bool:
+        """标记并取消一个脱离任务；task.cancel 必须投递回它自己的事件循环。"""
+        with self._lock:
+            d = self._runs.get(int(run_id))
+            if d is None:
+                return False
+            d.reason = reason
+            task = d.task
+        _cancel_task_threadsafe(task)
+        return True
+
+    def cancel_by_conv(self, conv_id: int, reason: str = "user_stop") -> list:
+        """按会话取消全部脱离任务，返回被标记的 run_id 列表。"""
+        cid = int(conv_id or 0)
+        with self._lock:
+            ds = [d for d in self._runs.values() if d.conv_id == cid]
+            for d in ds:
+                d.reason = reason
+            tasks = [d.task for d in ds]
+        for t in tasks:
+            _cancel_task_threadsafe(t)
+        return [d.run_id for d in ds]
+
+
+def _cancel_task_threadsafe(task) -> None:
+    """把 `task.cancel()` 投递到 task 自己的 loop。
+
+    ⚠️ 直接在线程池线程里调 `Task.cancel()` 会改 asyncio 内部状态却不唤醒循环；
+    `call_soon_threadsafe` 才是跨线程唯一正确姿势（loop 已关闭则放弃）。
+    """
+    if task is None:
+        return
+    try:
+        loop = task.get_loop()
+        if loop is None or loop.is_closed():
+            return
+        loop.call_soon_threadsafe(task.cancel)
+    except Exception:
+        try:
+            task.cancel()
+        except Exception:
+            pass
 
 
 _registry = DetachedRegistry()

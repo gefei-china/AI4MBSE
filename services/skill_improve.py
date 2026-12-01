@@ -53,7 +53,8 @@ class SkillImprover:
         idle_days = int(cls._cfg("improve_idle_days", 30))
         max_rev = int(cls._cfg("improve_max_revisions", 5))
         rows = conn.execute(
-            "SELECT id, name, content, triggers, description, use_stats, feedback_notes, updated_at "
+            "SELECT id, name, content, triggers, description, use_stats, feedback_notes, updated_at, "
+            "skill_type, dependencies, allowed_tools "
             "FROM skills WHERE status='published'").fetchall()
         out = []
         now = time.time()
@@ -90,7 +91,13 @@ class SkillImprover:
             if hit:
                 out.append({"id": r["id"], "name": r["name"], "content": r["content"] or "",
                             "triggers": r["triggers"] or "[]", "description": r["description"] or "",
-                            "use_stats": st, "feedback_notes": r["feedback_notes"] or "[]"})
+                            "use_stats": st, "feedback_notes": r["feedback_notes"] or "[]",
+                            # ★ 2026-12-01（services 定向扫描 high）：草稿必须继承
+                            #   源技能的发布形态（类型/依赖/工具白名单），原实现硬编码
+                            #   'prompt' + '[]' ⇒ 发布草稿会**删掉**工具限制与依赖声明。
+                            "skill_type": r["skill_type"] or "prompt",
+                            "dependencies": r["dependencies"] or "[]",
+                            "allowed_tools": r["allowed_tools"] or "[]"})
         return out
 
     # ══════════════════════════════════════════════════════════════════
@@ -276,12 +283,12 @@ class SkillImprover:
                 "INSERT OR IGNORE INTO skills (name, skill_type, description, content, triggers, "
                 "version, status, source, use_stats, feedback_notes, dependencies, allowed_tools) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (skill["name"], "prompt", new_desc, new_body,
+                (skill["name"], skill.get("skill_type") or "prompt", new_desc, new_body,
                  json.dumps(new_triggers, ensure_ascii=False), new_ver,
                  "draft_revision", "ai_improve",
                  json.dumps(skill.get("use_stats") or {}, ensure_ascii=False),
                  json.dumps(notes[-5:], ensure_ascii=False),
-                 "[]", "[]"))
+                 skill.get("dependencies") or "[]", skill.get("allowed_tools") or "[]"))
             conn.commit()
             if cur.rowcount:
                 return {"name": skill["name"], "version": new_ver}

@@ -107,6 +107,15 @@ def resolve_scope(conn, scope_id=None, scope=None):
             except Exception:
                 pass
         fragments = "\n\n".join(parts)
+        # ★ 2026-12-01（services 定向扫描 high）：给了切片但一个都没解析出来
+        #   （document_id/chunk_index 缺失，或切片已被删除）⇒ **必须失败**。
+        #   原实现返回 ok:True + 空 fragments/docs，调用方按"没有范围"处理，
+        #   于是检索范围被悄悄放宽到全库 —— 想收窄反而扩大，是最危险的失败方向。
+        if not parts:
+            return {"ok": False, "mode": mode, "docs": [], "fragments": "",
+                    "chunk_ids": chunk_ids,
+                    "error": "切片范围无法解析：%d 个切片均不存在或缺少 document_id/chunk_index"
+                             % len(chunk_ids)}
     return {"ok": True, "mode": mode, "docs": doc_names, "fragments": fragments, "chunk_ids": chunk_ids}
 
 

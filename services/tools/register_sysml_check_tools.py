@@ -180,6 +180,13 @@ version: v1.0
   那是项目级合并口径，结论才代表整个工程。
 """
 
+
+def _frontmatter_of(skill_md: str) -> str:
+    """只取 YAML 头（`--- ... ---`）。frontmatter 列会注入给模型，不能塞正文。"""
+    import re as _re
+    m = _re.match(r"^---\s*\n.*?\n---\s*", skill_md or "", _re.S)
+    return m.group(0).rstrip() if m else ""
+
 SKILL_TRIGGERS = [
     "校验", "检查模型", "模型检查", "校验模型", "语法错误", "语法错", "模型报错", "编译错误",
     "词法", "语义错", "修复模型", "模型修复", "sysml 校验", "sysml v2", "建模", "生成模型",
@@ -245,7 +252,7 @@ def main() -> None:
                 "enabled=1, scope='public' WHERE name=?",
                 ("AI 建模自校验闭环：生成/修改 V2 代码后调用 sysml_v2_validate 取三路诊断，"
                  "按位置修复并再次校验（最多 3 轮）；不伪造通过。",
-                 trg, "AI建模", SKILL_MD, SKILL_MD, SKILL_NAME))
+                 trg, "AI建模", SKILL_MD, _frontmatter_of(SKILL_MD), SKILL_NAME))
             print(f"[register] skills：已更新「{SKILL_NAME}」(id={row['id']})")
         else:
             conn.execute(
@@ -255,7 +262,7 @@ def main() -> None:
                 (SKILL_NAME,
                  "AI 建模自校验闭环：生成/修改 V2 代码后调用 sysml_v2_validate 取三路诊断，"
                  "按位置修复并再次校验（最多 3 轮）；不伪造通过。",
-                 trg, "AI建模", SKILL_MD, SKILL_MD))
+                 trg, "AI建模", SKILL_MD, _frontmatter_of(SKILL_MD)))
             print(f"[register] skills：已创建「{SKILL_NAME}」")
         conn.commit()
     finally:

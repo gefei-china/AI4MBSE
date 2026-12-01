@@ -1003,23 +1003,31 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
     # ── 全链路优化：V2 生成候选默认候选待审闸门 ──
     # AI 建模（sysml_version_id>0）候选须先经 submit-review 提交审核：
     # 未提交（review_status != 'submitted'）则本次仅标记提交、不写入主图库。
+    # ★ 2026-12-01（services 定向扫描 high）：只拦**未提交子集**，其余候选继续走。
+    #   原实现只要命中一条未提交就整体 return ⇒ 同批已提交的 V2 候选、普通候选
+    #   被静默丢弃（既不确认也不提示）。
+    pending_review = 0
     try:
         _v2_cands = [c for c in cands if (c["sysml_version_id"] or 0) > 0]
         _unsubmitted = [c for c in _v2_cands if (c["review_status"] or "") != "submitted"]
         if _unsubmitted:
+            _u_ids = {c["id"] for c in _unsubmitted}
             for c in _unsubmitted:
                 conn.execute(
                     "UPDATE v2g_candidates SET review_status='submitted', "
                     "review_submitted_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",
                     (c["id"],))
             conn.commit()
-            logger.info("confirm_candidates: %d 条 V2 候选默认进入待审（未直接入库）",
-                        len(_unsubmitted))
-            return {"ok": True, "confirming": 0, "pending_review": len(_unsubmitted),
-                    "confirmed": 0, "created_nodes": [], "created_edges": [],
-                    "linked_chunks": set(), "aligned": [], "skipped": [],
-                    "rejected": [], "message":
-                        "V2 生成候选已进入待审核队列；请在标注审核/triple 审核完成后再确认入库"}
+            pending_review = len(_unsubmitted)
+            cands = [c for c in cands if c["id"] not in _u_ids]
+            logger.info("confirm_candidates: %d 条 V2 候选进入待审，其余 %d 条继续确认",
+                        pending_review, len(cands))
+            if not cands:
+                return {"ok": True, "confirming": 0, "pending_review": pending_review,
+                        "confirmed": 0, "created_nodes": [], "created_edges": [],
+                        "linked_chunks": set(), "aligned": [], "skipped": [],
+                        "rejected": [], "message":
+                            "V2 生成候选已进入待审核队列；请在标注审核/triple 审核完成后再确认入库"}
     except Exception as e:  # noqa: BLE001
         logger.warning("V2 待审门禁跳过（向后兼容）: %s", e)
     # ── 三元组唯一图写入源（入库链重构）：仅生成待审三元组，不直写 entities/relations ──
@@ -1046,6 +1054,9 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
                     "confirmed": _staged.get("triples", 0), "created_nodes": [],
                     "created_edges": [], "linked_chunks": list(linked_chunks),
                     "aligned": [], "skipped": [], "rejected": [],
+                    # ★ 2026-12-01：默认走这条（triple_only 默认开），待审条数也必须在
+                    #   返回值里可见 —— 否则前端只能看到"已确认 N"，看不到"另有 M 条在待审"。
+                    "pending_review": pending_review,
                     "message":
                         "候选已生成待审三元组（唯一图写入源），请在「⑤ 三元组统一审核」通过后写入图谱"}
         except ImportError:
@@ -1321,6 +1332,7 @@ def confirm_candidates(conn, batch_id: str | None = None, selected_ids: list | N
         print(f"[commit_repo] import 提交打点失败（不阻断业务）: {e}")
     conn.commit()
     return {"confirmed": len(created_nodes) + len(created_edges) + len(aligned),
+            "pending_review": pending_review,
             "nodes": created_nodes, "edges": created_edges, "rejected": rejected,
             "created_nodes": created_nodes, "linked_chunks": list(linked_chunks),
             "aligned": aligned, "skipped": skipped}

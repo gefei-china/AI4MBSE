@@ -114,7 +114,7 @@ SKILL_TOOL_DEFS = [
 # 为什么 output 用 base64：脚本 print 的中文在 Windows 管道默认 cp936，
 #   混进 JSON 会让父进程 decode 失败（与 sandbox.py 同一坑）。
 _RUNNER = r'''
-import base64, io, json, os, runpy, sys, traceback
+import base64, io, json, os, re, runpy, sys, traceback
 
 payload = json.loads(base64.b64decode(sys.stdin.buffer.read()).decode("utf-8"))
 path = payload["path"]
@@ -128,8 +128,13 @@ _old_out, _old_err = sys.stdout, sys.stderr
 sys.stdout, sys.stderr = _buf_out, _buf_err
 ret = None
 try:
-    if argv:
-        # 带参数：按模块加载并 run(**args)
+    # ★ 2026-12-01（services 定向扫描 high）：契约是「空参也调 run() 并打印」。
+    #   原实现空参一律 runpy ⇒ 只暴露 run()、没有 __main__ 的脚本零输出，
+    #   被报成「no output」。先用源码探测 `def run(`（不执行模块），有则加载调用；
+    #   没有才退回 runpy（等价 `python <script>`，避免二次执行模块级代码）。
+    _src = open(path, encoding="utf-8", errors="replace").read()
+    _has_run = re.search(r"(?m)^def\s+run\s*\(", _src) is not None
+    if argv or _has_run:
         import importlib.util
         spec = importlib.util.spec_from_file_location("_skill_script", path)
         mod = importlib.util.module_from_spec(spec)
