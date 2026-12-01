@@ -30,7 +30,23 @@ _HEADERS = {"User-Agent": _UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"}
 _TIMEOUT_S = 15
 
 #: 会话化 opener（带 cookie）
-_OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+# 2026-12-01 OCR P2（SSRF）：urllib 默认跟随 30x 重定向，而白名单/DNS 复核
+# 只打在**最初**的 URL 上 —— 一个公网 URL 302 到 http://169.254.169.254/ 或
+# 内网地址，就能穿透全部两道检查。重定向的每一跳必须过同一套判据。
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """重定向逐跳复核：目标必须是公网 http(s)（deny_private 恒生效）。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, why = is_allowed_url(newurl, (), True)
+        if not ok:
+            raise ValueError("重定向目标被拒绝（%s）：%s" % (why, str(newurl)[:200]))
+        _check_resolved(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(
+    _SafeRedirectHandler(),
+    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 def is_allowed_url(url: str, allow_hosts=(), deny_private: bool = True) -> tuple[bool, str]:

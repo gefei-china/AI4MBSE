@@ -195,7 +195,14 @@ def exec_http_tool(name: str, arguments: dict | None = None) -> dict:
                     pass  # 默认值自身引用缺失参数 → 忽略，保持原报错路径
 
     from core import config as _syscfg
+    # 2026-12-01 OCR P2：method 原样 `getattr(httpx, method.lower())` —— config 写错
+    # （如 "PUTT"、空串）时 AttributeError 穿到请求 try 里，报出来的是
+    # 「module has no attribute 'putt'」这种内部错误，排障指向不明。
+    # 白名单前置：不支持的动词在渲染阶段就给结构化配置错误。
     method = str(cfg.get("method") or "POST").upper()
+    if method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
+        return {"ok": False,
+                "result": f"工具「{name}」method 不支持: {method!r}（仅允许 GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS）"}
     url_tpl = str(cfg.get("url") or "")
     headers_tpl = cfg.get("headers") or {}
     body_tpl = cfg.get("body")

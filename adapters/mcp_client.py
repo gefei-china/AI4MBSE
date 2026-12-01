@@ -50,8 +50,8 @@ def _parse_jsonrpc_body(resp) -> dict:
                         obj = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    if isinstance(obj, dict) and ("result" in obj or "error" in obj
-                                                   or "jsonrpc" in obj):
+                    # 与 _require_jsonrpc 同口径：通知帧（无 result/error）不是响应
+                    if isinstance(obj, dict) and ("result" in obj or "error" in obj):
                         return obj
         # 只有 event:/注释，没有可解析的 data → 明确报错，别返回空 dict 假装成功
         raise ValueError("SSE 响应中未找到可解析的 JSON-RPC data 帧")
@@ -60,10 +60,17 @@ def _parse_jsonrpc_body(resp) -> dict:
 
 
 def _require_jsonrpc(obj, raw: str, ctype: str):
-    """校验解析结果确实是 JSON-RPC 响应（含 result/error/jsonrpc 之一）。"""
-    if isinstance(obj, dict) and not ("result" in obj or "error" in obj or "jsonrpc" in obj):
+    """校验解析结果确实是 **JSON-RPC 响应**（必须带 result 或 error）。
+
+    ⚠️ 2026-12-01 OCR P2：原判据 `result/error/jsonrpc 任一即可` —— 一条
+    **通知帧**（`{"jsonrpc":"2.0","method":"notifications/initialized"}`，无 id、
+    无 result/error）也能通过。Streamable HTTP 服务端常在响应前先推通知帧，
+    被当成响应消费后 initialize 缓存空握手、list_* 返回空 ——
+    通知不是响应，response 必须能和请求 id 对上（有 result 或 error）。
+    """
+    if isinstance(obj, dict) and not ("result" in obj or "error" in obj):
         raise ValueError(
-            "MCP 响应不是 JSON-RPC（缺 result/error/jsonrpc；content-type="
+            "MCP 响应不是 JSON-RPC 响应（缺 result/error，可能是通知帧；content-type="
             f"{ctype or 'unknown'}，body 前 120 字：{raw[:120]!r}）")
     return obj
 
