@@ -691,7 +691,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_view_element_recovery.py
 
-      - name: Guard activity diagram flow structure (10 checks + 2 mutations: start/action-chain/end)
+      - name: Guard activity diagram flow structure (13 checks + 3 mutations: start/action-chain/end/state-transition)
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_activity_flow_structure.py
       - name: Guard OCR-P2 plugin contract (22 checks + 7 mutations: manifest metadata/sync unique name/executor id & audit)
