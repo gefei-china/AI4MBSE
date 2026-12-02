@@ -64,9 +64,15 @@ if (data.err && data.err.length) console.log("err:", data.err);
 for (const name of ["wide", "narrow", "restored"]) {
   const s = states[name];
   console.log("\n── %s ──", name);
-  if (!s || !s.track) { chk(name + " 有测量值", false, "缺失"); continue; }
+  // ★ 2026-12-01（rest 扫描 high）：只判了 s.track，s.dW/dL/dR 任一缺失时
+  //   `s.dW[0]` 直接 TypeError 把整轮判据打死（既不是 PASS 也不是结构化 FAIL）。
+  //   现在逐项判空，缺失一律按该组判红并继续，保证输出可读。
+  const missing = !s || !s.track || !Array.isArray(s.dW) || !Array.isArray(s.dL) || !Array.isArray(s.dR);
+  if (missing) { chk(name + " 有测量值", false, !s ? "缺失" : "track/dW/dL/dR 不完整"); continue; }
   console.log("  track w=%s l=%s r=%s | status w=%s l=%s r=%s | dock w=%s l=%s r=%s",
-    s.track.w, s.track.l, s.track.r, s.status.w, s.status.l, s.status.r, s.dock.w, s.dock.l, s.dock.r);
+    s.track.w, s.track.l, s.track.r,
+    s.status && s.status.w, s.status && s.status.l, s.status && s.status.r,
+    s.dock && s.dock.w, s.dock && s.dock.l, s.dock && s.dock.r);
   chk(name + " 状态栏内容宽 == 消息列宽", s.dW[0] === 0, "Δw=" + s.dW[0]);
   chk(name + " 输入区内容宽 == 消息列宽", s.dW[1] === 0, "Δw=" + s.dW[1]);
   chk(name + " 状态栏左边界对齐", s.dL[0] === 0, "Δl=" + s.dL[0]);

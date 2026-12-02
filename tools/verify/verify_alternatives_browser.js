@@ -65,7 +65,12 @@ ab("close");
 fs.writeFileSync(OUT + "_verify_alt.json", JSON.stringify(log, null, 1), "utf8");
 
 // 断言结果直接落 stdout（ASCII，PowerShell 不会乱码）；中文细节读 JSON 文件
+// ★ 2026-12-01（rest 扫描 high）：旧断言用 inViewport——那是 scrollIntoView **之前**
+//   测的值；滚动后是否真的可见（visibleAfterScroll）测了却从没被断言。
+//   若页面首屏就把表格顶出视口/滚动失效，旧判据要么恒红要么测不到目标形态。
+//   改为同时要求「滚动后可见」：这才是门禁要证的行为。
 const ok = r && r.msgLevelTables >= 1 && r.hasSize === true &&
-           r.inViewport === true && r.dimRows === 5 && r.hasRecBadge === true;
+           r.inViewport === true && r.visibleAfterScroll === true &&
+           r.dimRows === 5 && r.hasRecBadge === true;
 console.log(ok ? "PASS" : "FAIL");
 process.exit(ok ? 0 : 1);

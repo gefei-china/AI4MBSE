@@ -25,7 +25,12 @@ global.document = {
   getElementById(id) { return stores[id] || (stores[id] = mkEl()); },
   styleSheets: [],
 };
-global.setTimeout = () => 0; global.clearTimeout = () => {};
+// ★ 2026-12-01（rest 扫描 high）：旧写法 `() => 0` 把回调整个丢掉——页面代码里
+//   任何 `await new Promise(r => setTimeout(r, ms))` 永远 pending，后续分支被
+//   静默跳过 ⇒ 门禁在"半执行"状态下仍可能全绿。用微任务同步放行回调，
+//   语义等价于"定时器立即到期"，Promise 链能走完，且测试不需要真等待。
+global.setTimeout = (fn, ms, ...a) => { if (typeof fn === 'function') queueMicrotask(() => fn(...a)); return 1; };
+global.clearTimeout = () => {};
 
 const fn = new Function(scripts.join('\n')
   + '\nreturn {CTX_CFG_CLUSTERS, CTX_CFG_FIELDS, CTX_CHECKS, ctxViz, ctxReadVals, loadCtxConfig};');

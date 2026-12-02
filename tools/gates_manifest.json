@@ -1035,6 +1035,12 @@
          "reason": "harness 闸「真的会拦」：enforce/shadow 真机 A/B（唯一变量=mode）+ conv=0 不再假绿 + 真库台账证据。★ 归 local 而非 pr：A1 断言生产配置 harness_mode='enforce'，干净库/env 下取默认值会翻红 —— 它是「落地验收」而不是「代码回归」。实测 1.0s"
       },
       {
+         "script": "verify_harness_coverage.py",
+         "tier": "local",
+         "timeout": 60,
+         "reason": "B3-4 独立验证覆盖率门禁（Agent-Harness 优化实施方案 2026-11-18 §B3-4）：harness_decisions 真库台账中 enforce+orch_enforce 占比 >= 80%（基线 4.4%，整改目标「enforce 成为主路径」）+ enforce 档 would_block=1 > 0（闸真的拦过）+ shadow 未回潮成多数；配 2 变异自证（enforce 伪装 shadow / 剔除拦截行，对应判据必须翻红）。归 local：读真库 mbse.db，CI 无真库。实测 2026-12-01：近 7 天 252 行占比 86.6%，6/0 全绿"
+      },
+      {
          "script": "verify_harness_verify_safety.py",
          "tier": "pr",
          "timeout": 180

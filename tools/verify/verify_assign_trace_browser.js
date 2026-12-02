@@ -66,8 +66,22 @@ async function evalJs(ws, expr, id, awaitPromise) {
   let probe = null;
   try {
     const r = await fetch(urlArg + '/api/monitor/assignment-trace?limit=200');
+    // ★ 2026-12-01（rest 扫描 high）：旧写法把**任何**异常都当"后端不可达 → 跳过"。
+    //   接口被删/路由断掉时返回 404/500（HTML 错误页还会让 r.json() 抛异常），
+    //   同样落进这条 skip 通道 ⇒ 门禁在接口坏掉的机器上永远"绿着不在场"。
+    //   现在：网络层失败（ECONNREFUSED 等）才允许跳过；HTTP ≥400 一律显式判红。
+    if (!r.ok) {
+      console.log('FAIL: 接口返回 HTTP ' + r.status + '（后端在跑但 /api/monitor/assignment-trace 不可用）');
+      process.exit(1);
+    }
     probe = await r.json();
-  } catch (e) { console.log('⚠️ 后端不可达，跳过：' + e.message); process.exit(0); }
+  } catch (e) {
+    if (e && e.cause && /ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(String(e.cause.code || e.cause))) {
+      console.log('⚠️ 后端不可达，跳过：' + e.message); process.exit(0);
+    }
+    console.log('FAIL: 探测异常（不当作后端不可达）：' + (e && e.message || e));
+    process.exit(1);
+  }
 
   const udd = fs.mkdtempSync(path.join(os.tmpdir(), 'wb_atbr_'));
   const port = 9382;
