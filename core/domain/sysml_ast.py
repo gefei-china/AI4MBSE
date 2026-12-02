@@ -66,6 +66,7 @@ _REL_SATISFY = "满足"
 _REL_GENERAL = "泛化"
 _REL_TYPE = "类型"
 _REL_CONTROL = "控制流"    # 活动图控制流（FlowUsage/SuccessionAsUsage，2026-12-01）
+_REL_TRANSITION = "迁移"   # 状态机迁移（仅 AST 残留 ReferenceUsage，成对恢复）
 
 
 def available() -> bool:
@@ -360,6 +361,26 @@ def parse_text_ast(code_text: str, timeout: int = 180):
 
     if _ctl_has_start:
         _ctl_virtual.add("开始")
+
+    # ── 2c) 状态机迁移（2026-12-01，同一导出层缺口）─────────────────────────
+    #   AST 探针实证：`transition a -> b;` 在 OMG AST 里**没有 Transition 元类**，
+    #   只留 2 条 ReferenceUsage（名字=a、b，按出现序）。保守恢复：只取名字命中
+    #   语义 state 节点、且未被其它语义关系消费的引用，按出现序两两配对。
+    _state_names = {nd["name"] for nd in nodes
+                    if (nd.get("properties") or {}).get("kind") == "state"}
+    if _state_names:
+        _consumed = {(e["source_name"], e["target_name"]) for e in edges}
+        cand = []
+        for n in ast["nodes"]:
+            if n["type"] != "ReferenceUsage" or n.get("name") not in _state_names:
+                continue
+            cand.append(n["name"])
+        # 成对恢复（奇数个丢弃最后一个，避免臆造迁移）
+        for i in range(0, len(cand) - 1, 2):
+            s, t = cand[i], cand[i + 1]
+            if s == t or (s, t) in _consumed:
+                continue
+            add(s, t, _REL_TRANSITION, {"sysml": "transition"})
 
     # ── 3) 虚拟控制节点并入节点集（与语义节点同名时不重复建）─────────────────────
     for vn in sorted(_ctl_virtual):

@@ -130,6 +130,30 @@ _r3 = generate_views_from_sysml(WITH_FLOW, view_types=["BDD"])
 _bdd_ids = {n["id"] for n in _r3["views"]["BDD"]["nodes"]}
 check("E1 BDD 不出现控制节点", "开始" not in _bdd_ids and "结束" not in _bdd_ids, _bdd_ids)
 
+# ═══════ F. 状态机迁移（同类导出层缺口） ═══════
+print("=== F. 状态机迁移 ===")
+STM_CODE = '''
+package TeleDemo {
+    state def flowState {
+        state idle;
+        state transmitting;
+        state fault;
+        transition idle -> transmitting;
+        transition transmitting -> fault;
+    }
+}
+'''
+_stm_parsed = parse_text_ast(STM_CODE)
+_tedges = [(e["source_name"], e["target_name"], e["relation_type"])
+           for e in _stm_parsed["edges"] if e["relation_type"] == "迁移"]
+check("F1 解析器恢复成对 transition（idle→transmitting→fault）",
+      ("idle", "transmitting", "迁移") in _tedges
+      and ("transmitting", "fault", "迁移") in _tedges, _tedges)
+_stm_view = generate_views_from_sysml(STM_CODE, view_types=["STM"])["views"]["STM"]
+check("F2 STM 视图有 transition 边（非孤立状态）",
+      len(_stm_view["edges"]) >= 2
+      and all(e["kind"] == "transition" for e in _stm_view["edges"]), _stm_view["edges"])
+
 # ═══════ 变异自证 ═══════
 print("=== 变异自证 ===")
 
@@ -152,6 +176,12 @@ def _m_no_parse(s):
     return s.replace(a, '    _CTL_TYPES = ()', 1)
 
 
+def _m_no_stm(s):
+    a = '    _state_names = {nd["name"] for nd in nodes'
+    assert a in s, "MA3 锚点失效"
+    return s.replace(a, '    _state_names = set()  # 变异：不恢复状态机迁移\n    _unused = {nd["name"] for nd in nodes', 1)
+
+
 # MA1 删投影补链
 _mut_vg = load_mod("services/view_generator.py", "_p2_vg_m1", _m_no_chain)
 import knowledge_pipeline  # noqa: F401  （保证包上下文）
@@ -171,6 +201,15 @@ try:
     check("MA2 删解析器恢复 ⇒ A 判红", not _ctl2, _ctl2)
 except Exception as e:
     check("MA2 删解析器恢复 ⇒ A 判红", False, "%s: %s" % (type(e).__name__, e))
+
+# MA3 删状态机恢复
+_mut_ast3 = load_mod("core/domain/sysml_ast.py", "_p2_ast_m3", _m_no_stm)
+try:
+    _p3 = _mut_ast3.parse_text_ast(STM_CODE)
+    _te3 = [e for e in _p3["edges"] if e["relation_type"] == "迁移"]
+    check("MA3 删状态机恢复 ⇒ F 判红", not _te3, _te3)
+except Exception as e:
+    check("MA3 删状态机恢复 ⇒ F 判红", False, "%s: %s" % (type(e).__name__, e))
 
 print("\n=== %d PASS / %d FAIL ===" % (_OK, _FAIL))
 sys.exit(1 if _FAIL else 0)
