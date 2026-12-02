@@ -620,4 +620,9 @@ def parse_text_ast(code_text: str, timeout: int = 180):
             "external": ast.get("external") or [],
             # OCR 复核（#9）：external 数组超上限被截断 ⇒ 有库外端点没报上来，
             # 上层会把它当「解不开」而漏边。必须让上层看得见，而不是静默。
-            "external_truncated": bool(ast.get("externalTruncated"))}
+            "external_truncated": bool(ast.get("externalTruncated")),
+            # ★ 2026-12-02 OCR 第三轮复核（#10）：节点表被 MAX_NODES 截断是**另一条**
+            #   截断通道 —— 导出器对「目标在本资源内、但不在已导出节点里」的引用是
+            #   直接丢弃（不写边、也不进 external），于是节点被裁掉的模型会静默丢边。
+            #   与 externalTruncated 同一条纪律「截断必须留痕」，一并透传给上层告警。
+            "truncated": bool(ast.get("truncated"))}

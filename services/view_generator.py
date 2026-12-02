@@ -470,6 +470,15 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     if parsed.get("external_truncated"):
         _ext_warn = ("库外端点记录已超上限被截断 —— 部分指向标准库（start/done）的"
                      "控制流可能因端点丢失而缺边，请缩小单次建模规模")
+    # ★ 2026-12-02 OCR 第三轮复核（#10）：节点表被 MAX_NODES 截断时，导出器对
+    #   「目标仍是本资源内的元素、但不在已导出节点里」的引用**直接丢弃**（不写边、
+    #   不算 external）。于是节点被裁掉的模型会**静默丢控制流边**，而唯一线索
+    #   `truncated` 此前既没被透传也没被消费 —— 与 `externalTruncated` 的「截断必须留痕」
+    #   纪律不对称。这里补上：两条截断通道都要能被上层看见。
+    if parsed.get("truncated"):
+        _tr_warn = ("元素节点数超上限被截断 —— 未进入导出范围的节点之间的边会缺失，"
+                    "视图呈现不全（这不是投影缺陷，请缩小单次建模规模或分片建模）")
+        _ext_warn = (_ext_warn + "；" if _ext_warn else "") + _tr_warn
     # ★ 2026-12-02 OCR 复核：判定「源码可信吗」不能只看 issueDetails 非空。
     #   导出器在校验器抛异常时给 issue_count = -1（**未知**），此时 details 必为空；
     #   旧写法把「未知」当成「干净」⇒ 既不告警、又照旧补链，等于把这次要消灭的
@@ -482,33 +491,40 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     # OCR 复核 #11 指出的「告警口径与补链行为不一致」，在这里被显式定为**有意为之**：
     # 只有「校验器明确报错 / 状态未知」才没收补链资格。
     _src_dirty = bool(_issues) or not _known_clean
-    src_warn = ""
+    # ★ 2026-12-02 OCR 第三轮复核（#7）：`unresolved` 与 `resolve_failed` 必须能**同时**报告。
+    #   它们是两个独立通道（源码引用写错 / 导出侧 eGet 抛异常回落），同一条引用完全可能
+    #   先进 resolveFailed 再仍是代理 —— 两者同时非空是**正常**的。旧写法是 `elif` 链，
+    #   一旦 _unres 非空就把 _rfail 整条吞掉，用户只看到「改源码」、看不到导出侧异常。
+    #   故前三条（校验器报错 / 状态未知 / 引用写错）保持互斥语义（说的是同一件事的不同
+    #   严重级），而 `_rfail` 独立成条。
+    src_warns = []
     if _issues:
         _f = _issues[0] or {}
-        src_warn = ("源码存在 %s 处语法/语义错误（首条：第 %s 行 %s）——"
-                    "出错的写法会让相关关系在 AST 里消失，视图缺失的边请先修源码"
-                    % (_icount if isinstance(_icount, int) and _icount >= 0 else len(_issues),
-                       _f.get("line") or "?", str(_f.get("message") or "")[:100]))
+        src_warns.append("源码存在 %s 处语法/语义错误（首条：第 %s 行 %s）——"
+                         "出错的写法会让相关关系在 AST 里消失，视图缺失的边请先修源码"
+                         % (_icount if isinstance(_icount, int) and _icount >= 0 else len(_issues),
+                            _f.get("line") or "?", str(_f.get("message") or "")[:100]))
     elif not _known_clean:
-        src_warn = ("源码未通过校验且拿不到错误明细（校验器不可用或超时，issue_count=%s）——"
-                    "无法确认模型合法，视图已按「不做补链」处理" % (_icount,))
-    elif _unres:
-        src_warn = ("源码有 %d 处引用无法解析（%s）——常见原因是 satisfy/perform/"
-                    "allocate 引用了 definition 而非 usage"
-                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values()),
-                       ", ".join(sorted(_unres)[:4])))
-    elif _rfail:
-        # ★ 2026-12-02 OCR 复核（#11）：`resolve_failed` 与 `unresolved` **不是一回事**。
+        src_warns.append("源码未通过校验且拿不到错误明细（校验器不可用或超时，issue_count=%s）——"
+                         "无法确认模型合法，视图已按「不做补链」处理" % (_icount,))
+    else:
+        if _unres:
+            src_warns.append("源码有 %d 处引用无法解析（%s）——常见原因是 satisfy/perform/"
+                             "allocate 引用了 definition 而非 usage"
+                             % (sum(int((v or {}).get("count") or 0) for v in _unres.values()),
+                                ", ".join(sorted(_unres)[:4])))
+        # ★ 2026-12-02 OCR 复核（#11/#7）：`resolve_failed` 与 `unresolved` **不是一回事**。
         #   unresolved = 目标仍在代理态 ⇒ 源码里的引用确实写错了（该改源码）；
         #   resolve_failed = 导出器 `eGet(ref,true)` 抛异常后回落 false 的次数 ⇒
         #   导出侧的异常，源码可能完全合法。把两者加进同一个数字、再统一给
         #   「引用了 definition」的修法建议，会把用户推去改一段没问题的源码。
-        #   另外同一条引用完全可能先进 resolveFailed（回落）再进 unresolved（仍是
-        #   代理）⇒ 求和会**重复计数**。因此拆成两条独立告警，且不合并不加总。
-        src_warn = ("导出器有 %d 次引用解析失败（%s）——这是**导出侧**异常后回落到"
-                    "未解析代理，相关关系可能整条缺失；请先看导出日志，不要先怀疑模型写错"
-                    % (sum(int(v or 0) for v in _rfail.values()),
-                       ", ".join(sorted(_rfail)[:4])))
+        #   另：同一条引用完全可能先进 resolveFailed 再仍是代理 ⇒ 求和会**重复计数**。
+        #   因此不做 `elif`：两者可以同时成立，各出一条，不合并不加总。
+        if _rfail:
+            src_warns.append("导出器有 %d 次引用解析失败（%s）——这是**导出侧**异常后回落到"
+                             "未解析代理，相关关系可能整条缺失；请先看导出日志，不要先怀疑模型写错"
+                             % (sum(int(v or 0) for v in _rfail.values()),
+                                ", ".join(sorted(_rfail)[:4])))
 
     views = {}
     for vt in types:
@@ -516,8 +532,8 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
             continue
         nodes, edges, warnings = _project(vt, entities, rels, None,
                                           allow_chain=not _src_dirty)
-        if src_warn:
-            warnings = [src_warn] + list(warnings or [])
+        if src_warns:
+            warnings = list(src_warns) + list(warnings or [])
         if _ext_warn:
             warnings = list(warnings or []) + [_ext_warn]
         views[vt] = _finalize(vt, nodes, edges, warnings)

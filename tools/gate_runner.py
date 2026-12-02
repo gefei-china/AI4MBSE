@@ -117,9 +117,21 @@ def run_one(path, timeout, db_path=None):
         if "Traceback (most recent call last)" in l:
             tb = " | ".join(lines[i:][-3:])[:400]
             break
-    status = ("PASS" if rc == 0
-              else "SKIP" if rc == SKIP_RC
-              else ("TIMEOUT" if rc == 124 else "FAIL"))
+    # ★ 2026-12-02 OCR 第三轮复核（#3）：`rc == SKIP_RC` **不能无条件**映射成 SKIP。
+    #   本仓有两个门禁是「先跑不依赖解析器的判据，再 SKIP」（活动图门禁的 P 段 G7/H1/H2、
+    #   元素恢复门禁的 G/A/B/C）。它们的 `check()` 只累加 `_FAIL`，SKIP 分支一出 77，
+    #   末尾的 `sys.exit(1 if _FAIL else 0)` 根本到不了 ⇒ **真实判据失败被记为 SKIP、
+    #   不进 failed[]、main() 仍返回 0** —— 正是本轮要消灭的「报表全绿但其实红了」。
+    #   `fails` 已在上方算好，故：有失败行一律 FAIL，只有干净退出才允许算 SKIP。
+    if rc == 0:
+        status = "PASS"
+    elif rc == 124:
+        status = "TIMEOUT"
+    elif rc == SKIP_RC and not fails:
+        status = "SKIP"
+    else:
+        # 含「rc == 77 但已打印 [FAIL]」与其它非零码：失败绝不被吞成 SKIP
+        status = "FAIL"
     return {"rc": rc, "ms": ms, "status": status, "fails": fails, "tb": tb,
             "tail": lines[-2:] if lines else []}
 
@@ -268,7 +280,7 @@ def main(argv=None):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "tier": list(tiers),
-                       "declared": declared, "executed": executed,                        "passed": passed,
+                       "declared": declared, "executed": executed, "passed": passed,
                        "skipped": [r["script"] for r in skipped],
                        "failed": [r["script"] for r in failed],
                        "timeout": [r["script"] for r in timeout],
