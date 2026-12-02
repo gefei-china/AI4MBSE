@@ -26,7 +26,21 @@ const factory = new Function(
 const M = factory({ getElementById: () => null, querySelector: () => null });
 const { CTX_CFG_CLUSTERS, CTX_CFG_FIELDS, CTX_CHECKS, ctxViz, ctxChecksHtml } = M;
 
-const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8')).schema || {};
+// ★ 2026-12-02（rest 扫描 high）：schema 改为**运行时从后端真源取**。
+//   旧写法读 tmp/p21/schema_snapshot.json —— tmp 是临时产物，新检出/清理后必 ENOENT，
+//   整个脚本在任何 check 之前就崩掉（实测复现）；即使存在也是某时刻的快照，
+//   与运行时 /api/system/config/schema 的真实 schema 可能不同步。
+//   现在用子进程调 routers.config.config.schema()（与端点同一真源），
+//   取不到时按结构化 FAIL 处理（A5/A6 判红并给出原因），不再抛栈崩场。
+let schema = null, schemaErr = '';
+try {
+  const py = `import sys,json;sys.path.insert(0,r"${REPO.replace(/\\/g, '\\\\')}")
+from routers.config import config
+print(json.dumps(config.schema(), ensure_ascii=False))`;
+  schema = JSON.parse(require('child_process').execFileSync(
+    'python', ['-c', py], { encoding: 'utf8' }).trim());
+} catch (e) { schemaErr = String(e.message || e).slice(0, 200); }
+const ssection = (s) => (schema && schema[s]) || {};
 
 console.log('='.repeat(78));
 console.log('P1-4b 前端自检：耦合簇渲染 + 约束校验 + schema 契约');
@@ -34,8 +48,17 @@ console.log('='.repeat(78));
 
 // ══ A 结构完整性 ═══════════════════════════════════════════════════════════
 console.log('\n── A 结构完整性 ──');
-check('A1 共 7 个参数簇', CTX_CFG_CLUSTERS.length === 7, 'got ' + CTX_CFG_CLUSTERS.length);
 const clusterIds = CTX_CFG_CLUSTERS.map(c => c.id);
+// ★ 2026-12-02（rest 扫描 high）：旧断言写死「共 7 个参数簇」，实际已 12 个 ⇒ 恒红死门禁。
+//   改为下界 + 必需簇齐全：凡是带校验器（CTX_CHECKS 键）或可视化的簇必须存在，
+//   新增簇不需要改测试。
+check('A1 簇数下界（>=12）且校验簇齐全',
+      CTX_CFG_CLUSTERS.length >= 12 &&
+      // 每个校验器都被某簇引用、每个簇引用的校验器都存在（checks 键 ≠ 簇 id，如 funnel→ladder）
+      Object.keys(CTX_CHECKS).every(k => CTX_CFG_CLUSTERS.some(c => (c.checks || []).includes(k))) &&
+      CTX_CFG_CLUSTERS.every(c => (c.checks || []).every(k => k in CTX_CHECKS)) &&
+      ['funnel', 'budget', 'dual', 'weights', 'order'].every(v => CTX_CFG_CLUSTERS.some(c => c.viz === v)),
+      'got ' + CTX_CFG_CLUSTERS.length + ' 簇 / checks=' + Object.keys(CTX_CHECKS).join(','));
 check('A2 簇 id 无重复', new Set(clusterIds).size === clusterIds.length);
 
 const orphans = CTX_CFG_FIELDS.filter(f => !clusterIds.includes(f.cluster));
@@ -48,11 +71,12 @@ console.log('\n── schema 契约（前端字段 ↔ 后端 schema）──');
 const missing = [], mismatch = [];
 for (const f of CTX_CFG_FIELDS) {
   const [s, k] = f.key.split('.');
-  const meta = (schema[s] || {})[k];
+  const meta = ssection(s)[k];
   if (!meta) { missing.push(f.key); continue; }
   if (meta.type && meta.type !== f.type) mismatch.push(`${f.key}: 前端 ${f.type} vs schema ${meta.type}`);
 }
-check('A5 全部字段在 schema 中存在', missing.length === 0, '缺失: ' + missing.join(','));
+check('A5 全部字段在 schema 中存在', missing.length === 0,
+      schema ? '缺失: ' + missing.join(',') : 'schema 真源不可用: ' + schemaErr);
 check('A6 字段类型与 schema 一致', mismatch.length === 0, mismatch.join('; '));
 check(`A7 字段总数 = ${CTX_CFG_FIELDS.length}（原 26 项 + 新增/补暴露）`,
       CTX_CFG_FIELDS.length >= 31, 'got ' + CTX_CFG_FIELDS.length);
@@ -134,13 +158,21 @@ check('B15 dense 阈值 <0.5 → warn（旧值会被告警）', lv(CTX_CHECKS.du
 
 // ══ C 渲染输出 ═════════════════════════════════════════════════════════════
 console.log('\n── C 渲染输出 ──');
+// ★ 2026-12-02（rest 扫描 high）：vision/ocr/autoexec/replan 四簇 viz='none' 且 checks=[]
+//   ⇒ ctxViz/ctxChecksHtml 均返回 ''，旧断言「渲染非空 >40」对纯提示型簇必然失败。
+//   现在只对「有可视化或带校验器」的簇要求非空渲染；纯提示型簇只要求返回值是字符串。
 for (const c of CTX_CFG_CLUSTERS) {
   const html = ctxViz(c, OKV) + ctxChecksHtml(c, OKV);
-  check(`C-${c.id} 渲染非空且为 HTML 片段`, typeof html === 'string' && html.length > 40,
+  const renderable = c.viz !== 'none' || ((c.checks || []).length > 0);
+  check(`C-${c.id} ${renderable ? '渲染非空且为 HTML 片段' : '纯提示型簇返回合法字符串'}`,
+        renderable ? (typeof html === 'string' && html.length > 40)
+                   : typeof html === 'string',
         `len=${html ? html.length : 0}`);
-  check(`C-${c.id} 无未替换占位（undefined/NaN/null）`,
-        !/undefined|NaN|\[object Object\]/.test(html),
-        (html.match(/undefined|NaN|\[object Object\]/) || []).join(','));
+  if (html) {
+    check(`C-${c.id} 无未替换占位（undefined/NaN/null）`,
+          !/undefined|NaN|\[object Object\]/.test(html),
+          (html.match(/undefined|NaN|\[object Object\]/) || []).join(','));
+  }
 }
 const funnelHtml = ctxViz(CTX_CFG_CLUSTERS.find(c => c.viz === 'funnel'), OKV);
 check('C1 漏斗视图含四层容量数字', funnelHtml.includes('20') && funnelHtml.includes('10') && funnelHtml.includes('3'));

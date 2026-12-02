@@ -1,6 +1,12 @@
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const out = {};
+  // ★ 2026-12-02（rest 扫描 high）：monkey-patch 与 DOM 夹具此前只在**正常路径**还原——
+  //   中途任何一步抛异常，window.api / sendResume / toast 的桩和注入的卡会留在页面里，
+  //   污染同一会话里后续 payload 的断言（假红/假绿都可能）。快照提前 + try/finally 兜底。
+  const _api0 = window.api, _sr0 = window.sendResume, _toast0 = window.toast;
+  let holder = null;
+  try {
   const QS = NEWQS;                 // 会话 337 / 消息 2790 的真库题目（3 题、每题 3-4 选项）
   out.qSourceCount = QS.length;
 
@@ -96,14 +102,14 @@
   window.toast = (m) => { window.__toasts.push(String(m)); try { _toast(m); } catch (e) {} };
   if (typeof clarifyGo === 'function') clarifyGo(card, 0);
   if (inp0) inp0.value = '';
-  const _api0 = window.api; window.api = async () => { window.__badPost = 1; return {}; };
+  const _apiGuard = window.api; window.api = async () => { window.__badPost = 1; return {}; };
   if (typeof clarifyAnswerSend === 'function') await clarifyAnswerSend();
   await sleep(300);
   out.guardToastCount = (window.__toasts || []).length;
   out.guardJumpedToQ1 = card.dataset.step === '0';
   out.guardStepVisible = visIdx().i === 0;
   out.guardNoRequest = !window.__badPost;            // 守卫拦截 → 根本没发请求
-  window.api = _api0;
+  window.api = _apiGuard;
 
   // ⑥ 正常提交：拦下 api 与 sendResume，检查真实请求体
   if (inp0) inp0.value = 'PlantUML，另附端口与值属性';
@@ -133,9 +139,17 @@
     const v = c[2790];
     return v === undefined ? null : (typeof v === 'object' && !!v && Array.isArray(v.questions));
   })();
-  window.api = _api; window.sendResume = _sr; window.toast = _toast;
+  window.api = _api0; window.sendResume = _sr0; window.toast = _toast0;
   // 清场：删掉本 payload 造的卡与挂起，避免污染真实库/界面
   holder.remove();
   if (typeof setPendingClarify === 'function') setPendingClarify(null);
   return JSON.stringify(out);
+  } finally {
+    // 异常路径同样还原 patch 与夹具；错误随返回值上报，不再静默留场
+    try {
+      window.api = _api0; window.sendResume = _sr0; window.toast = _toast0;
+      if (holder && holder.parentNode) holder.remove();
+      if (typeof setPendingClarify === 'function') setPendingClarify(null);
+    } catch (e) { out.cleanupError = String(e && e.message || e).slice(0, 120); }
+  }
 })()

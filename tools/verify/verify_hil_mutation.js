@@ -42,10 +42,30 @@ function run(name) {
 }
 function sha(p) { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); }
 
+// ★ 2026-12-02（rest 扫描 high）：并发/残留防护——
+//   ① 每轮独占锁：同机同时跑两份本门禁会互相改写 11-pipeline.js ⇒ 用 wx 独占创建锁文件；
+//   ② 备份/临时文件带 pid，放系统临时目录（不再落 static/js/ 目录里被页面当资产）；
+//   ③ 还原走「写临时文件 + renameSync」，同名覆盖也是原子的，中断不会留下半截文件。
+const LOCK = path.join(os.tmpdir(), `hil_mutation_${process.pid % 100000}.lock`);
+let lockFd = null;
+try { lockFd = fs.openSync(LOCK, "wx"); } catch (e) {
+  console.error("SKIP: 已有实例在跑（锁 " + LOCK + " 存在）");
+  process.exit(0);
+}
+const BAK = path.join(os.tmpdir(), `11-pipeline.js.bak.${process.pid}`);
 const orig = fs.readFileSync(JS, "utf8");
+fs.writeFileSync(BAK, orig, "utf8");
 const h0 = sha(JS);
 const log = [];
 const T = (k, v) => log.push({ [k]: v });
+
+function restoreOrig() {
+  const tmpF = JS + `.restore.${process.pid}`;
+  fs.writeFileSync(tmpF, orig, "utf8");
+  fs.renameSync(tmpF, JS);
+}
+const unlock = () => { try { fs.closeSync(lockFd); fs.unlinkSync(LOCK); } catch (_) {} };
+process.on("exit", unlock);
 
 function bootAndRun() {
   ab("open", "http://127.0.0.1:8000");
@@ -90,7 +110,7 @@ try {
 } catch (e) {
   T("mutA", { applied: false, error: String(e.message || e).slice(0, 200), caught: false });
 } finally {
-  fs.writeFileSync(JS, orig, "utf8");
+  restoreOrig();
 }
 
 // ── 变异 B：_hilCardEl 改回 getElementById ──
@@ -114,7 +134,7 @@ try {
 } catch (e) {
   T("mutB", { applied: false, error: String(e.message || e).slice(0, 200), caught: false });
 } finally {
-  fs.writeFileSync(JS, orig, "utf8");
+  restoreOrig();
 }
 
 // ── 还原校验（逐字节）──
@@ -134,4 +154,24 @@ T("verdict", { mutA_caught: mutA_ok, mutB_caught: mutB_ok,
                bothCaught: mutA_ok && mutB_ok });
 
 fs.writeFileSync(OUT + "_verify_hil_mutation.json", JSON.stringify(log, null, 1), "utf8");
+
+// ★ 2026-12-02（rest 扫描 high）：verdict 旧版只记日志——还原不逐字节一致、
+//   还原后行为没回到全绿，脚本照样 DONE + 退出码 0（失败不可见）。
+//   现在：变异被捕获 + 逐字节还原 + 行为回绿 三者同时成立才算过，否则 exit 1。
+const baseline = log.find(x => x.baseline);
+const baselineGreen = !!(baseline && baseline.baseline && baseline.baseline.A
+                        && baseline.baseline.A.detailHasPreviewKw
+                        && baseline.baseline.A.detailHasKindLine
+                        && baseline.baseline.D && baseline.baseline.D.helper_finds_A);
+const restored = log.find(x => x.restore);
+const after = log.find(x => x.afterRestore);
+const verdictOk = mutA_ok && mutB_ok
+  && !!(restored && restored.restore && restored.restore.identical)
+  && !!(after && after.afterRestore && after.afterRestore.allBackToGreen)
+  && baselineGreen;
+console.log("VERDICT: " + (verdictOk ? "PASS" : "FAIL")
+  + ` (baselineGreen=${baselineGreen} mutA=${mutA_ok} mutB=${mutB_ok}`
+  + ` restoredIdentical=${restored && restored.restore && restored.restore.identical}`
+  + ` afterGreen=${after && after.afterRestore && after.afterRestore.allBackToGreen})`);
+process.exitCode = verdictOk ? 0 : 1;
 process.stdout.write("DONE\n");

@@ -63,12 +63,18 @@ print(json.dumps(out, ensure_ascii=False))
 
 function main() {
   const { clusters, fields, src } = loadUiArrays();
-  const schema = loadBackendSchema();
+  // ★ 2026-12-02（rest 扫描 high）：旧写法对 python import 无任何错误处理——
+  //   python 不在 PATH / 指到 Python 2 / core.config 导入失败时 execFileSync 直接抛栈，
+  //   门禁以"崩溃"收场而不是结构化 FAIL。现在收敛为判红并提前收尾。
+  let schema = null, schemaErr = '';
+  try { schema = loadBackendSchema(); }
+  catch (e) { schemaErr = String(e && e.message || e).slice(0, 200); }
 
   check('A', '前端文件加载成功', Array.isArray(clusters) && Array.isArray(fields),
         `簇 ${clusters && clusters.length} 个 / 字段 ${fields && fields.length} 条`);
-  check('A', '后端 schema 加载成功', Object.keys(schema).length > 0,
-        `${Object.keys(schema).length} 个 section`);
+  check('A', '后端 schema 加载成功', !!schema && Object.keys(schema).length > 0,
+        schema ? `${Object.keys(schema).length} 个 section` : `加载失败: ${schemaErr}`);
+  if (!schema) { setImmediate(() => finish()); return; }
 
   // ══ A. 前端字段 key 必须存在于后端 schema ══
   const missingInBackend = [];
@@ -135,38 +141,62 @@ function main() {
   //    判据：除 core/config.py（声明处）与 tools/verify（测试）外，
   //    必须能在其他 .py 里搜到该键名（说明真的被读了）。
   (function antiDeadSwitch() {
-    const { execFileSync } = require('child_process');
-    // ⚠️ 已知既有死开关白名单（**不是本轮引入的**，但要如实登记而不是假装没有）。
-    //    加白必须写明「为什么是死的」+「谁引入的」，且数量受上限约束（见下一条判据），
-    //    防止这个表变成"以后新死开关往里一塞就过"的垃圾桶。
+    // ★ 2026-12-02（rest 扫描 high + 实测）：旧实现对每个键 spawn 一次 `git grep -F`，
+    //   实测单次 ~1.8s × 69 键 ≈ 2 分钟起 —— 门禁实际上跑不完（本机实测 90s 超时无输出）。
+    //   改为 `git ls-files` 一次列出 tracked .py/.js，**读盘一次、内存子串匹配**，
+    //   语义与旧过滤规则完全一致，耗时从 ~2min 降到 <1s。
+    //   同时收紧判据（OCR 159）：裸子串会把「只在注释里提到」也算"被读取"（假通过）；
+    //   现在要求键名以**带引号的字符串字面量**形态出现（'key' / "key"），
+    //   注释里不带引号的提及不再计入。已知局限：f-string/拼接键仍可能漏报，
+    //   白名单 KNOWN_DEAD 兜底。
     const KNOWN_DEAD = {
       'context.budget_retrieval_ratio':
         '既有（非本轮）：实际读的是绝对值键 context.budget_retrieval_tokens'
         + '（agent/pipeline_parts/history.py），占比制这个键全仓无产品代码读取。'
         + '界面上标著"占比制覆盖绝对值"，但拨了不生效。',
+      // ★ 2026-12-02（E 组判据收紧后新揪出）：真死开关——全仓只在 core/config.py
+      //   声明/描述、core/config_audit.py 标注、tools/ 标定脚本里出现，
+      //   业务 .py 零读取点（与 config_audit.NO_BUSINESS_CONSUMER_KEYS 口径一致）。
+      //   界面上可拨但拨了不生效；接线属产品决策，先如实登记。
+      'context.semantic_fallback_gate_dense':
+        '既有（非本轮）：「工作流语义补召门（dense 路）」声明了 UI 开关但业务代码零读取点'
+        + '（core/config_audit.NO_BUSINESS_CONSUMER_KEYS 同口径）；接线前拨动无效。',
     };
+    const tracked = execFileSync('git', ['ls-files', '*.py', '*.js'],
+                                 { cwd: ROOT, encoding: 'utf8' })
+      .split('\n').filter(Boolean)
+      .filter((f) => f !== 'core/config.py')            // 声明处不算"读取"
+      .filter((f) => !f.startsWith('tools/verify/'))    // 门禁脚本不算
+      .filter((f) => !f.startsWith('docs/'))            // 文档不算
+      .filter((f) => !f.endsWith('35-ctxconfig.js'));   // 配置页自身不算
+    const contents = new Map();
+    for (const f of tracked) {
+      try { contents.set(f, fs.readFileSync(path.join(ROOT, f), 'utf8')); } catch (e) { /* 删除中的文件跳过 */ }
+    }
     const dead = [];
     for (const f of fields) {
       const k = String(f.key || '').split('.')[1];
       if (!k) continue;
-      // ⚠️ 必须在**整个仓库**搜，不能只搜子目录 ——
-      //   第一版只搜 agent/ workflows/ routers/ services/，漏掉了仓库根目录的
-      //   services/knowledge_engine.py / services/memory_service.py 等，误报了 22 个"死开关"
-      //   （实际 rag.recall_k 在 services/knowledge_engine.py:352 被读）。
-      //   ⇒ 这是**判据的假阳性**，按纪律先证伪自己再报问题。
-      let hit = '';
-      try {
-        hit = execFileSync('git', ['grep', '-l', '-F', k], { cwd: ROOT, encoding: 'utf8' });
-      } catch (e) {
-        hit = '';   // grep 无结果时退出码 1
+      const esc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // ① 精确：键名以带引号字符串字面量出现（'key' / "key"）
+      let found = false;
+      const literal = new RegExp('["\\\']' + esc + '["\\\']');
+      // ② 动态键：f"budget_{kind}_tokens" 这类模板拼接读取。键是模板的实例化形态：
+      //    去掉某个**中间段**后剩下 前缀_{var}_后缀（budget_retrieval_tokens → budget_{var}_tokens）。
+      //    第一版只查字面量时把这三个键误判成死开关（实际 ctx_budget_tokens 动态读取），
+      //    先证伪自己再收紧。
+      let dyn = null;
+      const parts = k.split('_');
+      if (parts.length >= 3) {
+        for (let i = 1; i < parts.length - 1 && !dyn; i++) {
+          const pre = parts.slice(0, i).join('_'), suf = parts.slice(i + 1).join('_');
+          dyn = new RegExp('["\\\']' + pre + '_\\{[^}]{1,30}\\}_' + suf.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '["\\\']');
+        }
       }
-      const files = String(hit).split('\n').filter(Boolean)
-        .filter((f) => !f.endsWith('core/config.py'))       // 声明处不算"读取"
-        .filter((f) => !f.startsWith('tools/verify/'))      // 门禁脚本不算
-        .filter((f) => !f.startsWith('docs/'))              // 文档不算
-        .filter((f) => f.endsWith('.py') || f.endsWith('.js'))
-        .filter((f) => !f.endsWith('35-ctxconfig.js'));      // 配置页自身不算
-      if (files.length === 0 && !KNOWN_DEAD[f.key]) dead.push(f.key);
+      for (const [, text] of contents) {
+        if (literal.test(text) || (dyn && dyn.test(text))) { found = true; break; }
+      }
+      if (!found && !KNOWN_DEAD[f.key]) dead.push(f.key);
     }
     check('E', '★★界面上每个开关都被产品代码真实读取（无死开关）',
           dead.length === 0, `以下开关拨了不会生效：${JSON.stringify(dead)}`);
