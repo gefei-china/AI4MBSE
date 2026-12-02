@@ -130,8 +130,14 @@ def _parse_or_die(code, tag):
         if not _sa.available():
             print("SKIP %s —— 解析运行时/资产不可用（可用=False）" % tag)
             sys.exit(77)
+        # ★ 2026-12-02 OCR 第四轮复核（#4）：同活动图门禁 —— `available()` 不查 JAVAC，
+        #   而 `_ensure_class()` 在 javac 缺失时也 return False。缺 javac 是环境问题，
+        #   必须 SKIP；只有「javac 在而编译失败」才是导出器缺陷。
+        if not os.path.isfile(_sa.JAVAC):
+            print("SKIP %s —— 缺少 javac（运行时资产不全，无法编译胶水类）" % tag)
+            sys.exit(77)
         if not _sa._ensure_class():
-            print("[FAIL] %s —— 资产齐全但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
+            print("[FAIL] %s —— javac 在，但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
             print("     这是**导出器自身缺陷**（不是环境缺失、不是判据问题）："
                   "先跑 `javac` 看编译错误，AST 导出链路整体不可信。")
             sys.exit(1)

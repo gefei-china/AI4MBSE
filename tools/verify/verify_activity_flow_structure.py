@@ -296,8 +296,15 @@ def _parse_or_die(code, tag):
         if not _SA.available():
             print("SKIP %s —— 解析运行时/资产不可用（可用=False）" % tag)
             sys.exit(77)
+        # ★ 2026-12-02 OCR 第四轮复核（#3）：`available()` 只查 JAVA/JAR/SRC/LIB，**不查
+        #   JAVAC**；而 `_ensure_class()` 在 javac 缺失时也 return False。若不先分开，
+        #   「机器上没装 javac」会被报成「导出器自身缺陷」—— 正是本次要消除的误诊，
+        #   还会在没有 javac 的环境上造出假红。故：缺 javac = 环境缺失 ⇒ SKIP(77)。
+        if not os.path.isfile(_SA.JAVAC):
+            print("SKIP %s —— 缺少 javac（运行时资产不全，无法编译胶水类）" % tag)
+            sys.exit(77)
         if not _SA._ensure_class():
-            print("[FAIL] %s —— 资产齐全但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
+            print("[FAIL] %s —— javac 在，但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
             print("     这是**导出器自身缺陷**（不是环境缺失、不是判据问题）："
                   "先跑 `javac` 看编译错误，AST 导出链路整体不可信。")
             sys.exit(1)
@@ -698,10 +705,12 @@ except Exception as e:
     check("MA10 边集不按 sel 收窄 ⇒ G10 判红（主链断在 x）", False,
           "%s: %s" % (type(e).__name__, e))
 
-_mut_ast11 = load_mod("core/domain/sysml_ast.py", "_p2_ast_m11", _m_ext_coarse)
+
 try:
-    # load_mod 的副作用本身就是一条证据：变异源码仍能被 import（锚点替换没破坏语法）。
-    assert _mut_ast11 is not None, "MA11 变异源码无法导入（语法被破坏）"
+    # 不赋值的 load_mod 调用本身就是证据：变异源码语法被破坏时它会**抛异常**，
+    # 由外层 except 记红。（★ OCR 第四轮 #6：原先写的 `assert _mut_ast11 is not None`
+    # 恒真 —— load_mod 要么返回模块、要么抛，永远不会返回 None。）
+    load_mod("core/domain/sysml_ast.py", "_p2_ast_m11", _m_ext_coarse)
     # H2 是**源码形态**判据 ⇒ 喂文本，而不是喂变异模块对象。
     _m11_src = _m_ext_coarse(_AST_SRC)
     # ★ 对判据（源成立 + 变异体不成立）：只断言后半句会和 `_m_ext_coarse` 的替换动作同义反复。
@@ -721,7 +730,7 @@ try:
     check("MA12 退回 elif 互斥 ⇒ H3 判红（导出侧告警被吞掉）",
           ("导出器" in _both_w) and ("导出器" not in _w12_txt), _w12_txt[:120])
 except Exception as e:
-    check("MA12 两类病因合并 ⇒ H1 判红（导出侧异常被说成源码写错）", False,
+    check("MA12 退回 elif 互斥 ⇒ H3 判红（导出侧告警被吞掉）", False,
           "%s: %s" % (type(e).__name__, e))
 
 _mut_vg13 = load_mod("services/view_generator.py", "_p2_vg_m13", _m_drop_trunc_warn)

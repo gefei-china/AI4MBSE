@@ -696,7 +696,12 @@ jobs:
         #   久而久之没人再看。故就地映射 77→0 并打 notice（notice 会显示在 run 摘要上，
         #   保证「SKIP ≠ 通过」不丢语义）。
         run: |
-          python tools/verify/verify_view_element_recovery.py; rc=$?
+          # ★ 2026-12-02 OCR 第四轮复核（#1）：GH Actions 默认 shell 是 `bash -e`，
+          #   写 `python x.py; rc=$?` 会在脚本以 77 退出时**立刻中止**，rc=$? 与下面的
+          #   77 映射全都执行不到 ⇒ 本 step 仍以 77 失败。必须让调用处在 -e 下不致命：
+          #   `cmd || rc=$?` 是 `||` 的左侧，非零不会触发 -e。
+          rc=0
+          python tools/verify/verify_view_element_recovery.py || rc=$?
           if [ "$rc" -eq 77 ]; then
             echo "::notice title=SKIP(77)::运行时资产缺失，本门禁未验证（SKIP ≠ 通过）"
             exit 0
@@ -710,7 +715,10 @@ jobs:
         #   若 P 段有回归，脚本退出码是 1（见 sys.exit(1 if _FAIL else 77)），
         #   不会被这里的 77 映射吃掉 —— 失败的仍是红，未验证的才是 notice。
         run: |
-          python tools/verify/verify_activity_flow_structure.py; rc=$?
+          # ★ 2026-12-02 OCR 第四轮复核（#2）：同上一个 step —— `bash -e` 下必须用
+          #   `|| rc=$?`，否则 77 直接中止、映射与 notice 全部丢失。
+          rc=0
+          python tools/verify/verify_activity_flow_structure.py || rc=$?
           if [ "$rc" -eq 77 ]; then
             echo "::notice title=SKIP(77)::运行时资产缺失，仅 P 段契约已验（SKIP ≠ 通过）"
             exit 0
