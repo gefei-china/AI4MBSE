@@ -217,14 +217,18 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     out = {}
     for e in ast["edges"]:
         out.setdefault(e["source"], []).append((e["ref"], e["target"]))
-    # 库外端点（导出器 2026-12-02 起单独给出）：source → [ref, ...]。目标 id 形如
-    # "ext1"，**不在本资源节点表里**。用它把两种「端点解析不出来」分开：
-    #   有 external 记录 ⇒ 端点是标准库元素（start/done），补虚拟节点是对的；
-    #   没有       ⇒ 引用根本解不开（源码错），绝不能补 —— 否则就是"幻觉连线"。
+    # 库外端点（导出器 2026-12-02 起单独给出）：**按 (source, ref) 精确索引**。
+    # 目标 id 形如 "ext1"，不在本资源节点表里。用它把两种「端点解析不出来」分开：
+    #   该 (节点, 引用名) 确有库外记录 ⇒ 链尾是标准库元素（start/done），补虚拟节点是对的；
+    #   没有                        ⇒ 引用根本解不开（源码错），绝不能补 —— 否则"幻觉连线"。
+    # ★ 2026-12-02 OCR 复核（#10）：旧实现只按 source 索引、且在校验「这个节点有外部
+    #   引用」时就置 saw_ext，**不看是哪个引用名** ⇒ 一个节点只要有**任意**外部引用，
+    #   另一条真正解不开的端点链也会被判成「库外」，于是补出幻影 开始/结束。
+    #   现在按 (节点, 引用名) 精确索引，判定时要求该引用名**属于会被跟随的端点级引用**。
     _EXT_BY_SRC = {}
     for _x in (ast.get("external") or []):
         try:
-            _EXT_BY_SRC.setdefault(_x["source"], []).append(_x["ref"])
+            _EXT_BY_SRC.setdefault(_x["source"], set()).add(_x["ref"])
         except (KeyError, TypeError):
             continue
 
@@ -407,11 +411,23 @@ def parse_text_ast(code_text: str, timeout: int = 180):
             nxt = []
             for cur in frontier:
                 nd = nmap.get(cur) or {}
+                # 注：`cur != start` 这一分支在当前实现里**不可达**（语义节点在父层
+                # 边循环中就直接进 cands，从不入 nxt；而 start 自身被排除）。
+                # 保留为不变量守卫：若日后改成「整层先入 frontier 再判定」，
+                # 这里能挡住「把语义节点当骨架继续下穿」。OCR 复核 #5 已指出，
+                # 删掉反而会让后续改动的失败形态变成静默多解。
                 if cur != start and NODE_KINDS.get(nd.get("type")) and nd.get("name"):
                     cands.append(cur)
                     continue                      # 语义节点是终点，不再往下穿
-                if _EXT_BY_SRC.get(cur):
-                    saw_ext = True
+                # ★ OCR 复核（#10）：库外端点**不是边**（导出器对库外目标不写悬空边，
+                #   只写进 external[]），所以它永远不会出现在 `out` 里 —— 判定不能放在
+                #   边循环中匹配。正确问法是「本节点有没有一个**会被跟随的端点级引用**
+                #   是库外的」：这样的分支在 BFS 里是合法的死胡同（链尾 = 标准库元素），
+                #   而不是「解不开」。要求「无同名 in-model 边」是关键 —— 同名边存在时
+                #   说明这条引用其实解得开，库外记录属于另一条同名引用，不算本分支终点。
+                for _r in (_EXT_BY_SRC.get(cur) or ()):
+                    if _r in _LEAF_REFS and not any(rr == _r for rr, _t in out.get(cur, ())):
+                        saw_ext = True
                 for r, t in out.get(cur, ()):
                     if t in seen or r not in _LEAF_REFS:
                         continue
@@ -501,10 +517,15 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                         tgt = nm(leaf)
             # ★ 只有**确认**是库外端点才补虚拟节点。`leaf is None`（解不开 / 歧义）
             #   一律不补 —— 那是源码有错，补出来就是 OCR 指出的"幻觉连线"。
-            if ext_src and tgt:
+            # ★ OCR 复核（#15）：两个替换不能互为前置，否则「两端都在库外」双双跳过。
+            #   实测 `first start then done;`（合法）⇒ ext_src=True, ext_tgt=True 而
+            #   src/tgt 全为 None：旧写法 `if ext_src and tgt:` 因 tgt 空不执行、
+            #   `if ext_tgt and src:` 因 src 空也不执行 ⇒ 这条 开始→结束 被静默丢弃，
+            #   正是本次要消灭的「漏边」。对侧判据要**把库外端点也算作有端点**。
+            if ext_src and (tgt or ext_tgt):
                 src = "开始"
                 _ctl_virtual.add("开始")
-            if ext_tgt and src:
+            if ext_tgt and (src or ext_src):
                 tgt = "结束"
                 _ctl_virtual.add("结束")
             if src and tgt and src != tgt:
@@ -596,4 +617,7 @@ def parse_text_ast(code_text: str, timeout: int = 180):
             "parse_issues": ast.get("issueDetails") or [],
             "unresolved": ast.get("unresolved") or {},
             "resolve_failed": ast.get("resolveFailed") or {},
-            "external": ast.get("external") or []}
+            "external": ast.get("external") or [],
+            # OCR 复核（#9）：external 数组超上限被截断 ⇒ 有库外端点没报上来，
+            # 上层会把它当「解不开」而漏边。必须让上层看得见，而不是静默。
+            "external_truncated": bool(ast.get("externalTruncated"))}

@@ -26,7 +26,8 @@ import org.omg.sysml.interactive.SysMLInteractive;
  * 新增语法支持由升级 OMG 解析器获得，不需要改这里。
  *
  * 用法：java -cp "checker.jar;<outdir>" SysMLAstExport <file.sysml> [标准库目录]
- * 输出：单行 JSON {ok, roots, issues, truncated, nodes[], edges[]}
+ * 输出：单行 JSON {ok, roots, issues, issueDetails[], unresolved{}, resolveFailed{},
+ *                  truncated, externalTruncated, nodes[], edges[], external[]}
  */
 public class SysMLAstExport {
 
@@ -59,10 +60,21 @@ public class SysMLAstExport {
      */
     static final java.util.LinkedHashSet<String> EXT_REFS = new java.util.LinkedHashSet<>(
             java.util.Arrays.asList("target", "subsettedFeature", "referencedFeature",
-                                    "featureTarget", "memberElement", "ownedMemberElement"));
+                                    "featureTarget"));
+    // ★ 2026-12-02 OCR 复核（#9）：`memberElement` / `ownedMemberElement` 已从 EXT_REFS
+    //   **移除**。它们是**通用成员引用**，对本资源内每个 Membership 都会触发；一旦目标
+    //   落在库里（如 `import ScalarValues::*`），它们就会先吃掉 MAX_EXT 预算，把真正
+    //   的端点引用（target/subsettedFeature）挤掉 ⇒ 控制流端点被误判成「解不开」，
+    //   上层静默漏边。端点判定只认「指向特征/目标」的四个引用名。
+    //   实测（2026-12-02 探针，`first start then done;`）：external 记录的 ref 全是
+    //   target / subsettedFeature / referencedFeature，无一条 memberElement。
     static final int MAX_EXT = 5000;
     static StringBuilder EXTERNAL = new StringBuilder();
     static int extSeq = 0;
+    /** 已记录的 (source|ref|target) —— 同一条外部端点会被多个骨架节点重复遍历到。 */
+    static java.util.HashSet<String> EXT_SEEN = new java.util.HashSet<>();
+    /** external 数组是否因 MAX_EXT 被截断（截断即漏端点，上层需要知道）。 */
+    static boolean extTruncated = false;
     /** 第一遍收集到的全部元素（按包含序），供第二遍统一处理引用 —— 避免引用早于目标被访问。 */
     static List<EObject> ALL = new ArrayList<>();
 
@@ -171,6 +183,7 @@ public class SysMLAstExport {
                     + ",\"unresolved\":" + unresolvedJson()
                     + ",\"resolveFailed\":" + resolveFailedJson()
                     + ",\"truncated\":" + truncated
+                    + ",\"externalTruncated\":" + extTruncated
                     + ",\"nodes\":[" + nodes + "],\"edges\":[" + edges + "]"
                     + ",\"external\":[" + EXTERNAL + "]}");
         } catch (Throwable t) {
@@ -233,6 +246,13 @@ public class SysMLAstExport {
                     v = o.eGet(ref, false);
                 } catch (RuntimeException t2) {
                     continue;
+                } catch (StackOverflowError so2) {
+                    // OCR 复核（#4）：回落分支原先只接 RuntimeException。深代理链在
+                    // **回落**这一步同样可能栈溢出，逃到 main 的 catch(Throwable) 会
+                    // 把整份导出变成 {"ok":false} —— 与「单条怪引用不毁导出」的约定
+                    // 相矛盾。这里与主调用保持对称处理：计数后放弃这一条引用。
+                    noteResolveFailed(ref.getName());
+                    continue;
                 }
             } catch (StackOverflowError so) {
                 noteResolveFailed(ref.getName());
@@ -260,9 +280,26 @@ public class SysMLAstExport {
             return;
         }
         if (!IDS.containsKey(t)) {
-            // 目标已解析但不在包含树里 ⇒ 标准库元素。只对控制流骨架的引用名留痕，
-            // 且用独立的 external 数组（不混进 edges，避免污染常规关系统计）。
-            if (EXT_REFS.contains(refName) && extSeq < MAX_EXT) {
+            // 目标已解析但不在包含树里。**两种完全不同的原因必须分开**（OCR 复核 #8）：
+            //   ① `t.eResource() == INPUT` —— 它是**本资源**的元素，只是没进包含树
+            //      （MAX_NODES 截断打住了遍历）。这**不是**库外端点，当 external 报上去
+            //      会让上层补出幻影「开始/结束」，正是本次要消灭的症状 ⇒ 直接丢弃。
+            //   ② 资源不同 —— 真的是标准库元素（Actions 库的 start/done）⇒ 合法端点。
+            //      （eResource() 为 null 的游离对象归此侧：既然不在本资源，就不是
+            //       「本资源里被截断」的那种情况。）
+            if (t.eResource() == INPUT) return;
+            // 只对控制流骨架的端点引用名留痕，用独立 external 数组（不混进 edges，
+            // 避免污染常规关系统计）。同一条外部端点会被多个骨架节点重复遍历到
+            // ⇒ 先按 (source|ref|target) 去重，否则 MAX_EXT 会被重复记录吃掉。
+            if (EXT_REFS.contains(refName)) {
+                String key = id(s) + "|" + refName + "|id:" + System.identityHashCode(t);
+                if (!EXT_SEEN.add(key)) return;
+                if (extSeq >= MAX_EXT) {
+                    // ★ OCR 复核（#9）：截断必须留痕。旧写法静默丢弃 ⇒ 上层看不到
+                    //   external ⇒ 合法端点被判「解不开」⇒ 漏边且无任何诊断。
+                    extTruncated = true;
+                    return;
+                }
                 if (EXTERNAL.length() > 0) EXTERNAL.append(",");
                 EXTERNAL.append("{\"source\":\"").append(id(s))
                         .append("\",\"ref\":\"").append(esc(refName))

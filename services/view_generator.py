@@ -464,12 +464,23 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     _icount = parsed.get("issue_count")
     _unres = parsed.get("unresolved") or {}
     _rfail = parsed.get("resolve_failed") or {}
+    # OCR 复核（#9）：库外端点表被截断 ⇒ 有合法端点没报到上层，会被当「解不开」而
+    # 静默漏边。这条与「源码有问题」无关，单独作为一条告警追加。
+    _ext_warn = ""
+    if parsed.get("external_truncated"):
+        _ext_warn = ("库外端点记录已超上限被截断 —— 部分指向标准库（start/done）的"
+                     "控制流可能因端点丢失而缺边，请缩小单次建模规模")
     # ★ 2026-12-02 OCR 复核：判定「源码可信吗」不能只看 issueDetails 非空。
     #   导出器在校验器抛异常时给 issue_count = -1（**未知**），此时 details 必为空；
     #   旧写法把「未知」当成「干净」⇒ 既不告警、又照旧补链，等于把这次要消灭的
     #   「解析问题被补链掩盖」原样放回来了。未知与脏一律按**不可信**处理
     #   （宁可无边不臆造）；只有明确 issue_count == 0 才允许补链。
     _known_clean = (isinstance(_icount, int) and _icount == 0)
+    # 注：`unresolved`（单条引用指错对象）**不**计入 `_src_dirty`。它说明的是某条
+    # 关系写错（如 satisfy 指向 definition），模型整体仍然合法、控制流骨架完好；
+    # 因此只告警、不停止补链。`resolve_failed` 同理（那是导出侧异常，与源码无关）——
+    # OCR 复核 #11 指出的「告警口径与补链行为不一致」，在这里被显式定为**有意为之**：
+    # 只有「校验器明确报错 / 状态未知」才没收补链资格。
     _src_dirty = bool(_issues) or not _known_clean
     src_warn = ""
     if _issues:
@@ -481,12 +492,23 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     elif not _known_clean:
         src_warn = ("源码未通过校验且拿不到错误明细（校验器不可用或超时，issue_count=%s）——"
                     "无法确认模型合法，视图已按「不做补链」处理" % (_icount,))
-    elif _unres or _rfail:
+    elif _unres:
         src_warn = ("源码有 %d 处引用无法解析（%s）——常见原因是 satisfy/perform/"
                     "allocate 引用了 definition 而非 usage"
-                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values())
-                       + sum(int(v or 0) for v in _rfail.values()),
-                       ", ".join(sorted(set(list(_unres) + list(_rfail)))[:4])))
+                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values()),
+                       ", ".join(sorted(_unres)[:4])))
+    elif _rfail:
+        # ★ 2026-12-02 OCR 复核（#11）：`resolve_failed` 与 `unresolved` **不是一回事**。
+        #   unresolved = 目标仍在代理态 ⇒ 源码里的引用确实写错了（该改源码）；
+        #   resolve_failed = 导出器 `eGet(ref,true)` 抛异常后回落 false 的次数 ⇒
+        #   导出侧的异常，源码可能完全合法。把两者加进同一个数字、再统一给
+        #   「引用了 definition」的修法建议，会把用户推去改一段没问题的源码。
+        #   另外同一条引用完全可能先进 resolveFailed（回落）再进 unresolved（仍是
+        #   代理）⇒ 求和会**重复计数**。因此拆成两条独立告警，且不合并不加总。
+        src_warn = ("导出器有 %d 次引用解析失败（%s）——这是**导出侧**异常后回落到"
+                    "未解析代理，相关关系可能整条缺失；请先看导出日志，不要先怀疑模型写错"
+                    % (sum(int(v or 0) for v in _rfail.values()),
+                       ", ".join(sorted(_rfail)[:4])))
 
     views = {}
     for vt in types:
@@ -496,6 +518,8 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
                                           allow_chain=not _src_dirty)
         if src_warn:
             warnings = [src_warn] + list(warnings or [])
+        if _ext_warn:
+            warnings = list(warnings or []) + [_ext_warn]
         views[vt] = _finalize(vt, nodes, edges, warnings)
     return {"parsed": {"nodes": len(entities), "edges": len(rels)}, "views": views,
             "intent": intent,
@@ -736,10 +760,20 @@ def _project(view_type: str, entities: list, rels: list, conn,
         sel = [e for e in sel
                if _elem_kind(e) != "action"
                or not (e.get("properties") or {}).get("is_definition")]
+        # ★ 2026-12-02 OCR 复核（high）：边集必须与节点集同步收窄。
+        #   上一版只把定义从 `sel` 剔除，`edges` 仍按 valid_rels 全量构建 ⇒ 指向被
+        #   剔除定义的边（如 `action x : Foo` 的 类型→dependency 边 x→Foo）虽然稍后
+        #   会被 `_finalize` 丢弃，却**先参与了拓扑/补链判定**：`outs[x]={Foo}` 让
+        #   补链循环的 `if outs.get(a) ...: continue` 跳过合法主链 x→y ⇒ 主链断在 x、
+        #   y 变游离方块（实测：`action def Foo{…} action x:Foo; action y;` 出
+        #   开始→x 但缺 x→y；无定义的对照源码则 开始→x→y→结束 正常）。
+        #   与 PAR 分支的 `sel_ids` 过滤保持一致。
+        sel_ids = {e["id"] for e in sel}
         edges = []
         for r in valid_rels:
             k = _edge_kind(r["type"])
-            if k in ("flow", "controlflow", "succession", "dependency"):
+            if k in ("flow", "controlflow", "succession", "dependency") \
+                    and r["source"] in sel_ids and r["target"] in sel_ids:
                 edges.append(_edge(emap[r["source"]], emap[r["target"]], k, r))
         # 2026-12-01（视图规范：活动图必须是正式流程，不是孤立动作方块）：
         # OMG AST 导出层会丢掉 `flow a -> b` 的端点（FlowUsage 无 containment 子），
