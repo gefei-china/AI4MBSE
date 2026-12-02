@@ -256,25 +256,21 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     #   实测唯一形态（item/attribute/port/part/usecase/requirement/constraint
     #   都有各自元类），据此恢复为 actor 节点，供用例图/顺序图消费。
     #   反向引用查父：edges 里 (OwningMembership --owned--> RefUsage)。
-    _package_ids = {n["id"] for n in ast["nodes"] if n["type"] == "Package"}
     for n in ast["nodes"]:
         if n["type"] != "ReferenceUsage" or not n.get("name"):
             continue
-        # 2026-12-02 OCR：仅 OwningMembership 不够（Namespace/UseCase 也有该形态）——
-        # 必须确认该 membership 本身归属 Package（Package → OwningMembership → RefUsage）。
-        parents = [e["source"] for e in ast["edges"]
-                   if e["target"] == n["id"] and e["ref"] == "owned"
-                   and (nmap.get(e["source"]) or {}).get("type") == "OwningMembership"]
-        # 2026-12-02 OCR：仅 OwningMembership 不够（NestedAction 内也有该形态）。
-        #   exporter 实测：actor 的 membership 挂在顶层 Namespace 下，且该
-        #   Namespace --ownedElement--> ReferenceUsage；嵌套引用挂的是 UseCaseUsage
-        #   等语义节点的 Namespace（无对应 Package）。据此排除非包级引用。
+        # 2026-12-02 OCR：仅 OwningMembership 不够（用例内嵌 actor 也有该形态）。
+        #   exporter 实测判别边：顶层 actor 有 `Namespace --ownedElement--> RefUsage`；
+        #   嵌套在 UseCaseUsage 里的引用**没有**这条边（挂在语义节点下）。
+        #   直接对当前 ref 查一次即可，不需要绕 membership 假循环。
         package_level = any(
-            any(e["target"] == n["id"] and e["ref"] == "ownedElement"
-                and (nmap.get(e["source"]) or {}).get("type") == "Namespace"
-                for e in ast["edges"])
-            for _ in parents)
+            e["target"] == n["id"] and e["ref"] == "ownedElement"
+            and (nmap.get(e["source"]) or {}).get("type") == "Namespace"
+            for e in ast["edges"])
         if not package_level:
+            continue
+        if n["name"] in {nd["name"] for nd in nodes}:
+            # 2026-12-02 OCR：与既有语义节点同名（如 action 也叫「开始」）时不重复提升
             continue
         nid = n["name"]
         id_of[n["id"]] = nid
@@ -395,7 +391,10 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                     continue
                 resolved = _ctl_named(t)
                 if not resolved:
-                    if r == "target":
+                    # 2026-12-02 OCR：具名端点经 connectorEnd/endFeature/featureTarget
+                    # 进来解析失败时也不能当匿名 done —— 只要不是显式 source 端，
+                    # 一律记「终点未解析」，宁可无边不臆造。
+                    if r != "source":
                         unresolved_target = True
                     continue
                 if r == "source":

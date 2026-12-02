@@ -694,21 +694,25 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
         # 因此即便源码写了控制流也可能解析出 0 条边 ⇒ 投影层按**文档序**补全
         # 「开始 → 动作1 → … → 动作N → 结束」主链，已有显式边（如 then done）
         # 保留并跳过重复，孤立节点不再出现。异常分支由 decide/分支边单独表达。
-        sel_ids = {e["id"] for e in sel}
         linked = {(e.get("source"), e.get("target")) for e in edges}
         # 文档序：生成源码路径的 entities 按 AST 出现序（parse_text_ast）；DB 路径
         # `_load_graph` 的 ORDER BY entity_type, name 是字母序，**不是文档序**。
         # 2026-12-02 OCR：DB 路径必须按 relation 里的显式先后重建顺序 ——
         # 有显式控制流边时以其拓扑序为准；无显式边才退回 entities 原序。
         def _ensure_ctl_node(name):
+            # 2026-12-02 OCR：只复用 kind=control 的同名节点 —— 若源码真有
+            # `action 开始;`，复用它会产生 开始→开始 自环且吞掉真正的控制节点。
             for e in sel:
-                if e["name"] == name:
+                if e["name"] == name and _elem_kind(e) == "control":
                     return e["id"]
-            ctl = {"id": name, "name": name, "entity_type": "控制节点",
+            # 仅当 name 已被实体占用时才加后缀（默认 id=name，兼容前端/门禁）
+            cid = name
+            if any(e["id"] == cid for e in sel):
+                cid = "__ctl_" + name
+            ctl = {"id": cid, "name": name, "entity_type": "控制节点",
                    "properties": {"kind": "control"}}
             sel.append(ctl)
-            sel_ids.add(name)
-            return name
+            return cid
 
         actions = [e for e in sel if _elem_kind(e) == "action"]
         if actions:

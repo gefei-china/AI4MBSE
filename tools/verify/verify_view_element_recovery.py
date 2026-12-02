@@ -176,7 +176,6 @@ except Exception as e:
 _m = load_mod("services/view_generator.py", "_p2_vg_ma3", _m_no_attr)
 try:
     # 用变异模块的 generate_views_from_sysml（其 _project 为变异版）
-    import knowledge_pipeline  # noqa: F401
     _v = _m.generate_views_from_sysml(PAR_CODE, view_types=["PAR"])["views"]["PAR"]
     _bb = [e for e in _v["edges"] if e["kind"] == "bind"]
     check("MA3 删 attribute 投影 ⇒ B2 判红", not _bb, _v["edges"])

@@ -77,6 +77,7 @@ const SVM_EDGE_STYLE = (function(){
     extend:     {stroke:k.purple,  dash:'6 3', marker:'svm-arrow-pur', diamond:false},
     allocate:   {stroke:k.primary, dash:'8 4', marker:'svm-arrow-blu', diamond:false},
     flow:       {stroke:k.primary, dash:'',    marker:'svm-arrow-blu', diamond:false},
+    controlflow:{stroke:k.primary, dash:'',    marker:'svm-arrow-blu', diamond:false},
     connect:    {stroke:k.primary, dash:'',    marker:'',             diamond:false},
     message:    {stroke:k.primary, dash:'',    marker:'svm-arrow-blu', diamond:false},
     transition: {stroke:k.red,     dash:'',    marker:'svm-arrow-red', diamond:false},
@@ -87,7 +88,7 @@ const SVM_EDGE_STYLE = (function(){
 const SVM_EDGE_LABEL = {
   composition: '', dependency: '', satisfy: '«satisfy»', derive: '«deriveReqt»',
   conflict: '«conflict»', include: '«include»', extend: '«extend»',
-  allocate: '«allocate»', flow: '', connect: '', message: '', transition: '', bind: '',
+  allocate: '«allocate»', flow: '', controlflow: '', connect: '', message: '', transition: '', bind: '',
   verify: '«verify»', alias: '«alias»', succession: '«succession»',
 };
 // 简单分层布局：按入度分层（拓扑层）+ 同层横向排列
