@@ -91,6 +91,21 @@ UC_ILLEGAL = 'package T { part def Operator; actor Op; }'
 from core.domain.sysml_ast import parse_text_ast
 from services.view_generator import generate_views_from_sysml
 
+# ★ 2026-12-02 OCR 复核：本门禁**全部**判据都跑在 OMG 官方解析器上（java-runtime +
+#   checker.jar + sysml.library，三者均 .gitignore、CI runner 上不存在）。缺资产时
+#   `parse_text_ast` 返回 None，第一条判据就 AttributeError 崩 —— 而崩的原因是环境缺
+#   资产，不是判据有问题，且"21 项检查"一条都没真跑。按兄弟门禁 verify_view_hierarchy
+#   的既定范式处理：`available()` 显式探测、缺就 SKIP 并打印缺什么。
+#   不用 try/except 吞异常 —— 那会把「解析器真的坏了」和「没装 java」压成同一种表现。
+import core.domain.sysml_ast as _sa
+if not _sa.available():
+    print("SKIP 视图元素恢复门禁 —— OMG SysML v2 解析器不可用")
+    print("     原因：缺少 java-runtime / checker.jar / sysml.library（available()=False）")
+    print("     影响：本门禁全部 21 项判据都需真实解析（含 G1-G3 的合法性自证），"
+          "该维度在本次运行中**未验证**（SKIP ≠ 通过）。")
+    print("     恢复：补上随包运行时后重跑。")
+    sys.exit(0)
+
 # ═══════ G. 合法性自证（判据前提）═══════
 print("=== G. fixture 合法性自证 ===")
 _pg = parse_text_ast(UC_CODE)

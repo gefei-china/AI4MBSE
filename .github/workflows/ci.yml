@@ -687,11 +687,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_p2_planner_hygiene.py
 
-      - name: Guard view element recovery (21 checks + 6 mutations: legality-proof/actor/bind/PAR attr/satisfy endpoint/no-fabrication/diagnostics)
+      - name: Guard view element recovery (21 checks + 6 mutations: legality-proof/actor/bind/PAR attr/satisfy endpoint/no-fabrication/diagnostics; SKIP when bundled OMG parser absent)
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_view_element_recovery.py
 
-      - name: Guard activity diagram flow structure (21 checks + 4 mutations: legality-proof/start-action-chain-end/state-transition/issue passthrough)
+      - name: Guard activity diagram flow structure (29 checks + 8 mutations: legality-proof/start-action-chain-end/state-transition/def-not-a-step/phantom-endpoint/unknown-state; SKIP when bundled OMG parser absent)
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_activity_flow_structure.py
       - name: Guard OCR-P2 plugin contract (22 checks + 7 mutations: manifest metadata/sync unique name/executor id & audit)
