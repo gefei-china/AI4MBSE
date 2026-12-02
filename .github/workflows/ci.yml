@@ -687,13 +687,35 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_p2_planner_hygiene.py
 
-      - name: Guard view element recovery (27 results = 21 judgments + 6 mutations: legality-proof/actor/bind/PAR attr/satisfy endpoint/no-fabrication/diagnostics; SKIP when bundled OMG parser absent)
+      - name: Guard view element recovery (21 results = 15 judgments + 6 mutations — legality-proof/actor/bind/PAR attr/satisfy endpoint/no-fabrication/diagnostics; exit 77 = SKIP mapped to notice)
         if: ${{ !cancelled() }}
-        run: python tools/verify/verify_view_element_recovery.py
+        # ★ 2026-12-02 OCR 第三轮复核（#1/#5）：本 step 是**裸跑脚本**，不经 gate_runner。
+        #   而脚本在 CI runner 上（java-runtime/checker.jar/sysml.library 均 gitignore 未随包）
+        #   走的是 SKIP 分支、退出码 77 —— GitHub Actions 把任何非零码当 step 失败 ⇒
+        #   本 job 每跑必红。那正是 SKIP 设计要消除的「常红」：它把「未验证」埋进红色噪声里，
+        #   久而久之没人再看。故就地映射 77→0 并打 notice（notice 会显示在 run 摘要上，
+        #   保证「SKIP ≠ 通过」不丢语义）。
+        run: |
+          python tools/verify/verify_view_element_recovery.py; rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::notice title=SKIP(77)::运行时资产缺失，本门禁未验证（SKIP ≠ 通过）"
+            exit 0
+          fi
+          exit "$rc"
 
-      - name: Guard activity diagram flow structure (38 results = 26 judgments + 12 mutations: legality-proof/start-action-chain-end/state-transition/def-not-a-step/phantom-endpoint/unknown-state; SKIP when bundled OMG parser absent)
+      - name: Guard activity diagram flow structure (41 results = 28 judgments + 13 mutations; G7/H1/H2/H3/H4 run without the parser, the rest needs it; exit 77 = SKIP mapped to notice)
         if: ${{ !cancelled() }}
-        run: python tools/verify/verify_activity_flow_structure.py
+        # ★ 2026-12-02 OCR 第三轮复核（#2/#4）：同上一个 step —— 裸跑时 77 会被判红。
+        #   注意本门禁的 P 段（G7/H1/H2/H3）**不依赖解析器**、在 CI 上真跑；
+        #   若 P 段有回归，脚本退出码是 1（见 sys.exit(1 if _FAIL else 77)），
+        #   不会被这里的 77 映射吃掉 —— 失败的仍是红，未验证的才是 notice。
+        run: |
+          python tools/verify/verify_activity_flow_structure.py; rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::notice title=SKIP(77)::运行时资产缺失，仅 P 段契约已验（SKIP ≠ 通过）"
+            exit 0
+          fi
+          exit "$rc"
       - name: Guard OCR-P2 plugin contract (22 checks + 7 mutations: manifest metadata/sync unique name/executor id & audit)
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_p2_plugin_contract.py

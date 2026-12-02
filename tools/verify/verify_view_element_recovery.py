@@ -123,10 +123,18 @@ def _parse_or_die(code, tag):
     """
     p = parse_text_ast(code)
     if p is None:
-        if not _sa.available() or not _sa._ensure_class():
-            print("SKIP %s —— 解析运行时/编译产物不可用（可用=%s，类=%s）"
-                  % (tag, _sa.available(), _sa._ensure_class()))
+        # ★ 2026-12-02 OCR 第三轮复核（#12）：`available()` 与 `_ensure_class()` 的 False
+        #   **含义相反**，原来用 `or` 合并 ⇒ 「SysMLAstExport.java 编译失败」（导出器真坏了）
+        #   被记成 SKIP、报「未验证」，门禁永远不红。拆分：缺资产 ⇒ SKIP(77)；
+        #   资产在而类造不出来 ⇒ FAIL(1)。
+        if not _sa.available():
+            print("SKIP %s —— 解析运行时/资产不可用（可用=False）" % tag)
             sys.exit(77)
+        if not _sa._ensure_class():
+            print("[FAIL] %s —— 资产齐全但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
+            print("     这是**导出器自身缺陷**（不是环境缺失、不是判据问题）："
+                  "先跑 `javac` 看编译错误，AST 导出链路整体不可信。")
+            sys.exit(1)
         print("[FAIL] %s —— 资产齐全但解析返回 None（JVM 崩溃 / 编译产物损坏 / 超时）"
               % tag)
         sys.exit(1)

@@ -359,6 +359,48 @@ def nightly_violations(jobs, nightly_gates):
     return bad
 
 
+def runner_skip_semantics():
+    """用四个合成脚本实测 `gate_runner.run_one` 的三态映射，返回违规描述。
+
+    ★ 2026-12-02 OCR 第三轮复核（#3）：本仓有两个门禁是「先跑不依赖解析器的判据、
+    再 SKIP」——`check()` 只累加失败计数，SKIP 分支一出 77，末尾的
+    `exit(1 if _FAIL else 0)` 根本到不了。旧 gate_runner 见 77 就记 SKIP ⇒
+    一次**真实判据失败**在报表里变成「未验证（SKIP）」、不进 `failed[]`、
+    `main()` 仍返回 0。把失败吞成 SKIP，正是本仓反复踩的「报表全绿但其实红了」。
+    """
+    import importlib.util
+    import tempfile
+    spec = importlib.util.spec_from_file_location(
+        "_gate_runner_under_test", os.path.join(ROOT, "tools", "gate_runner.py"))
+    if spec is None or spec.loader is None:
+        return ["无法加载 tools/gate_runner.py"]
+    gr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gr)
+    cases = {
+        # (脚本正文, 期望 status)
+        "pass": ("print('[OK] all good')\nimport sys; sys.exit(0)\n", "PASS"),
+        "fail": ("print('[FAIL] real failure')\nimport sys; sys.exit(1)\n", "FAIL"),
+        "skip": ("print('SKIP —— 运行时资产缺失')\nimport sys; sys.exit(77)\n", "SKIP"),
+        # 关键用例：判据先失败、随后才 SKIP ⇒ 必须仍记 FAIL
+        "fail_then_skip": ("print('[FAIL] contract broken')\n"
+                           "import sys; sys.exit(77)\n", "FAIL"),
+    }
+    bad = []
+    d = tempfile.mkdtemp(prefix="gate_skip_sem_")
+    for tag, (body, want) in cases.items():
+        path = os.path.join(d, "%s.py" % tag)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        try:
+            got = gr.run_one(path, 60).get("status")
+        except Exception as e:                      # noqa: BLE001
+            bad.append("%s: 调用 run_one 抛 %s: %s" % (tag, type(e).__name__, e))
+            continue
+        if got != want:
+            bad.append("%s: 期望 %s 实得 %s" % (tag, want, got))
+    return bad
+
+
 def check_all(m):
     gates = m.get("gates") or []
 
@@ -505,6 +547,36 @@ def check_all(m):
     _bad = [s for s in {"x.py", "y.py"} if _t.get(s) not in (None, "pr")]
     rec("G11b 判据自证（合成 broken 样本被判红）", _bad == ["x.py"], "got=%s" % _bad)
 
+    # G12 **SKIP 语义不得吞掉失败**（★ 2026-12-02 OCR 第三轮 #3）
+    #    本仓约定「门禁脚本退出码 77 = SKIP」，由 gate_runner 单列条数。但判定必须是
+    #    「干净退出才算 SKIP」——只要脚本已经打印过失败行，就一律 FAIL，否则
+    #    「先跑判据再 SKIP」的门禁会把真实回归伪装成「未验证」。
+    _sem = runner_skip_semantics()
+    rec("G12 gate_runner 的 SKIP(77) 只认干净退出（先打印 FAIL 再 77 ⇒ FAIL）",
+        not _sem, "；".join(_sem))
+
+
+def _mut_skip_semantics():
+    """变异（#3）：把 gate_runner 的三态判定退回「见 77 即 SKIP」（吞掉已打印的失败）"""
+    import importlib.util
+    import tempfile
+    src_path = os.path.join(ROOT, "tools", "gate_runner.py")
+    src = open(src_path, encoding="utf-8").read()
+    anchor = "    elif rc == SKIP_RC and not fails:"
+    assert src.count(anchor) == 1, "M9 锚点失效"
+    mutated = src.replace(anchor, "    elif rc == SKIP_RC:  # 变异：见 77 即 SKIP", 1)
+    assert mutated != src, "M9 变异未落到被测代码"
+    d = tempfile.mkdtemp(prefix="gate_skip_mut_")
+    p = os.path.join(d, "gr_mut.py")
+    open(p, "w", encoding="utf-8", newline="\n").write(mutated)
+    spec = importlib.util.spec_from_file_location("_gr_mut9", p)
+    gr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gr)
+    sc = os.path.join(d, "fail_then_skip.py")
+    open(sc, "w", encoding="utf-8", newline="\n").write(
+        "print('[FAIL] contract broken')\nimport sys; sys.exit(77)\n")
+    return gr.run_one(sc, 60).get("status")
+
 
 def mutations(m):
     """变异自证：改坏清单，判据必须红。"""
@@ -603,6 +675,17 @@ def mutations(m):
             _mut.append(("M8 删掉 .js 前端门禁 ⇒ G5b 判红（前端论域不得缩窄）",
                          any(x[1].startswith("G5b") for x in f),
                          "、".join(x[1][:26] for x in f[:3])))
+
+        # M9 三态判定退回「见 77 即 SKIP」⇒ G12 判红（锁死「SKIP 吞 FAIL」这个回归）
+        #    变异跑在**另一份临时副本**上（不是 rerun(manifest)），因为 G12 测的是
+        #    gate_runner 的行为，不是清单内容。
+        try:
+            _got9 = _mut_skip_semantics()
+            _mut.append(("M9 见 77 即 SKIP ⇒ G12 判红（失败被吞成未验证）",
+                         _got9 == "SKIP", "变异体把 FAIL 记成 %s" % _got9))
+        except Exception as e:                      # noqa: BLE001
+            _mut.append(("M9 见 77 即 SKIP ⇒ G12 判红（失败被吞成未验证）",
+                         False, "%s: %s" % (type(e).__name__, e)))
     finally:
         _results.clear()
         check_all(base)

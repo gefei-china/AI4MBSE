@@ -158,6 +158,37 @@ def _fake_strict_unres(_code):
             "resolve_failed": {}}
 
 
+def _fake_strict_both(_code):
+    """两类解析异常**同时**出现：同一引用先进 resolveFailed（回落），仍停在代理态。
+
+    ★ 2026-12-02 OCR 第三轮复核（#7）：旧实现的 `elif _rfail` 链只在两者**各自孤立**
+    出现时被 H1 覆盖到，两者同时非空这一组合从没被验过 —— 而代码注释里恰好承认
+    「同一条引用会先进 resolveFailed 再进 unresolved」，即这个组合是**常态**。
+    该组合下 _rfail 告警被整条吞掉，用户只被引导去改源码。
+    """
+    return {"nodes": [{"name": "a", "entity_type": "动作",
+                       "properties": {"kind": "action"}}],
+            "edges": [], "issue_count": 0, "parse_issues": [],
+            "unresolved": {"satisfiedRequirement": {"count": 2, "sample": "R -> 1.sysml#|1"}},
+            "resolve_failed": {"satisfiedRequirement": 3}}
+
+
+def _fake_strict_trunc(_code):
+    """节点表被 MAX_NODES 截断（导出器对「目标在本资源内但不在已导出节点里」的引用直接丢弃）。"""
+    return {"nodes": [{"name": "a", "entity_type": "动作",
+                       "properties": {"kind": "action"}}],
+            "edges": [], "issue_count": 0, "parse_issues": [],
+            "unresolved": {}, "resolve_failed": {}, "truncated": True}
+
+
+def _fake_strict_ext_trunc(_code):
+    """库外端点表被 MAX_EXT 截断。"""
+    return {"nodes": [{"name": "a", "entity_type": "动作",
+                       "properties": {"kind": "action"}}],
+            "edges": [], "issue_count": 0, "parse_issues": [],
+            "unresolved": {}, "resolve_failed": {}, "external_truncated": True}
+
+
 def _with_strict(fake, fn):
     _orig = _SA.parse_strict
     _SA.parse_strict = fake
@@ -187,6 +218,29 @@ check("H1 两类解析失败告警按病因分离（导出侧异常不得说成�
       "导出器" in _rf_w and "源码有" not in _rf_w
       and "源码有" in _un_w and "导出器" not in _un_w, (_rf_w[:120], _un_w[:120]))
 
+# ★ 2026-12-02 OCR 第三轮复核（#7）：H1 只验「各自孤立」的两种形态，恰好漏掉
+#   「两者同时非空」—— 而那是**常态**（同一引用先进 resolveFailed 再停在代理态）。
+#   旧 `elif` 链在该组合下把 _rfail 整条吞掉，报表上只剩「改源码」的错误引导。
+_both_act = _with_strict(_fake_strict_both, lambda: generate_views_from_sysml(
+    "package T { }", view_types=["ACT"])["views"]["ACT"])
+_both_w = " ".join(_both_act["warnings"] or [])
+check("H3 两类病因同时出现时两条告警都在（互斥即静默丢信息）",
+      "导出器" in _both_w and "源码有" in _both_w, _both_w[:160])
+
+# ★ 2026-12-02 OCR 第三轮复核（#10）：截断有**两条**通道 —— 节点表（MAX_NODES）与
+#   库外端点表（MAX_EXT）。此前只给后者留痕：节点被裁掉时导出器把「目标在本资源内、
+#   但不在已导出节点里」的引用**直接丢弃**（不写边、也不算 external），视图静默缺边，
+#   而用户得不到任何提示。两条通道的纪律必须一致：都得有一条告警说出来。
+_tr_act = _with_strict(_fake_strict_trunc, lambda: generate_views_from_sysml(
+    "package T { }", view_types=["ACT"])["views"]["ACT"])
+_ext_act = _with_strict(_fake_strict_ext_trunc, lambda: generate_views_from_sysml(
+    "package T { }", view_types=["ACT"])["views"]["ACT"])
+_tr_w = " ".join(_tr_act["warnings"] or [])
+_extr_w = " ".join(_ext_act["warnings"] or [])
+check("H4 两条截断通道（节点表 / 库外端点表）都留痕告警",
+      "节点数超上限" in _tr_w and "库外端点记录已超上限" in _extr_w,
+      ("节点截断告警=%r" % _tr_w[:60], "端点截断告警=%r" % _extr_w[:60]))
+
 
 # ★ 2026-12-02 OCR 复核（#10）：库外判定必须精确到「(节点, 引用名)」。旧实现只要该
 #   节点有**任意** external 记录就置 saw_ext ⇒ 与端点无关的外部引用会让另一条解不开
@@ -194,10 +248,22 @@ check("H1 两类解析失败告警按病因分离（导出侧异常不得说成�
 #   的端点引用」和「解不开的端点引用」），故以**代码形态判据**兜底：断言节点级判定
 #   已消失、按引用名判定的守卫在场。标注清楚，不冒充行为判据。
 _AST_SRC = io.open(os.path.join(ROOT, "core/domain/sysml_ast.py"), encoding="utf-8").read()
+
+
+def _h2_ok(src):
+    """H2 的形态判据本体，抽成函数供 H2 与 MA11 **共用**。
+
+    ★ 2026-12-02 OCR 第三轮复核（#9）：原 MA11 断言「变异后精确守卫串消失 + 节点级串出现」，
+    而 `_m_ext_coarse()` 做的就是这两处替换 ⇒ 该断言**恒真**（套套逻辑），H2 的条件被改坏、
+    或被改成恒 True 的废话，MA11 照样绿。抽出函数后 MA11 判「源文本成立、变异文本不成立」，
+    才真正检验了 H2 的判别力。
+    """
+    return ("_EXT_BY_SRC.get(cur):" not in src
+            and 'if _r in _LEAF_REFS and not any(rr == _r for rr, _t in out.get(cur, ())):' in src)
+
+
 check("H2 库外判定按「(节点, 引用名)」而非节点级（防回退到幻影端点）",
-      "_EXT_BY_SRC.get(cur):" not in _AST_SRC
-      and 'if _r in _LEAF_REFS and not any(rr == _r for rr, _t in out.get(cur, ())):' in _AST_SRC,
-      "节点级外部引用判定复活")
+      _h2_ok(_AST_SRC), "节点级外部引用判定复活")
 
 if not _SA.available():
     print("SKIP 活动图流程结构门禁 —— OMG SysML v2 解析器不可用")
@@ -205,7 +271,11 @@ if not _SA.available():
     print("     影响：本门禁余下判据（含 G1-G4 合法性自证）都需真实解析，"
           "该维度在本次运行中**未验证**（SKIP ≠ 通过；退出码 77，不进 PASS 计数）。")
     print("     恢复：补上随包运行时后重跑。")
-    sys.exit(77)   # 77 = SKIP（gate_runner 认得，不进 PASS 计数）
+    # ★ 2026-12-02 OCR 第三轮复核（#8）：P 段（G7/H1/H2）**特意前移到 SKIP 之前**，
+    #   就是为了「CI 上没有 Java 资产时这几条契约仍然真跑」。但它们只累加 `_FAIL`，
+    #   若此处一律 `sys.exit(77)`，一次真实契约回归会被报成 SKIP、永不判红 ——
+    #   前移的目的当场落空。故：已累加失败 ⇒ 1（红），干净 ⇒ 77（SKIP）。
+    sys.exit(1 if _FAIL else 77)
 
 
 def _parse_or_die(code, tag):
@@ -219,10 +289,18 @@ def _parse_or_die(code, tag):
     """
     p = parse_text_ast(code)
     if p is None:
-        if not _SA.available() or not _SA._ensure_class():
-            print("SKIP %s —— 解析运行时/编译产物不可用（可用=%s，类=%s）"
-                  % (tag, _SA.available(), _SA._ensure_class()))
+        # ★ 2026-12-02 OCR 第三轮复核（#12）：`available()` 与 `_ensure_class()` 的 False
+        #   **含义相反**，原来用 `or` 合在一起 ⇒ 两种情况都记 SKIP，于是
+        #   「SysMLAstExport.java 编译失败」（导出器真坏了）被伪装成「环境缺资产、未验证」，
+        #   门禁永远绿。拆分：缺运行时/资产 ⇒ SKIP(77)；资产在而类造不出来 ⇒ FAIL(1)。
+        if not _SA.available():
+            print("SKIP %s —— 解析运行时/资产不可用（可用=False）" % tag)
             sys.exit(77)
+        if not _SA._ensure_class():
+            print("[FAIL] %s —— 资产齐全但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
+            print("     这是**导出器自身缺陷**（不是环境缺失、不是判据问题）："
+                  "先跑 `javac` 看编译错误，AST 导出链路整体不可信。")
+            sys.exit(1)
         print("[FAIL] %s —— 资产齐全但解析返回 None（JVM 崩溃 / 编译产物损坏 / 超时）"
               % tag)
         print("     这不是判据失败，也不是源码问题；先跑 "
@@ -237,8 +315,9 @@ _legal_parsed = _parse_or_die(WITH_FLOW, "WITH_FLOW")
 check("G1 活动图 fixture 本身合法（issue_count==0）",
       _legal_parsed.get("issue_count") == 0,
       _legal_parsed.get("parse_issues"))
+_stm_parsed = _parse_or_die(STM_CODE, "STM_CODE")
 check("G2 状态机 fixture 本身合法（issue_count==0）",
-      parse_text_ast(STM_CODE).get("issue_count") == 0)
+      _stm_parsed.get("issue_count") == 0, _stm_parsed.get("parse_issues"))
 
 _illegal = generate_views_from_sysml(ILLEGAL_FLOW, view_types=["ACT"])
 _iw = (_illegal["views"]["ACT"].get("warnings") or [""])[0]
@@ -323,7 +402,7 @@ check("E1 BDD 不出现控制节点", "开始" not in _bdd_ids and "结束" not 
 
 # ═══════ F. 状态机迁移 ═══════
 print("=== F. 状态机迁移 ===")
-_stm_parsed = parse_text_ast(STM_CODE)
+# 复用 G2 的解析结果（同一 fixture 不重复起 Java 子进程）
 _tedges = [(e["source_name"], e["target_name"], e["relation_type"])
            for e in _stm_parsed["edges"] if e["relation_type"] == "迁移"]
 check("F1 解析器恢复迁移（idle→transmitting→fault）",
@@ -341,7 +420,7 @@ check("F2 STM 视图只有 transition 边（无「开始→状态」假控制流
 #   只有**确认库外**才补。下面两条 fixture 就是这个区分的正反证。
 GHOST_CODE = 'package T { action def F { action a; first a then ghost; } }'
 START_CODE = 'package T { action def F { action a; first start then a; } }'
-_ghost = parse_text_ast(GHOST_CODE)
+_ghost = _parse_or_die(GHOST_CODE, "GHOST_CODE")
 _ghost_ctl = [(e["source_name"], e["target_name"]) for e in _ghost["edges"]
               if e["relation_type"] == "控制流"]
 # ★ 2026-12-02 OCR 复核（#7）：只断言「0 条控制流边」是空前提 —— 若连可解端点
@@ -352,7 +431,7 @@ check("G5 端点解不开时不造幻影结束（前提：可解端点仍在、i
       and "a" in {n["name"] for n in (_ghost.get("nodes") or [])}
       and _ghost_ctl == [], (_ghost.get("issue_count"), _ghost_ctl,
                              [n["name"] for n in (_ghost.get("nodes") or [])]))
-_st = parse_text_ast(START_CODE)
+_st = _parse_or_die(START_CODE, "START_CODE")
 _st_ctl = [(e["source_name"], e["target_name"]) for e in _st["edges"]
            if e["relation_type"] == "控制流"]
 check("G6 端点确认在库外（start）时照常补开始节点",
@@ -365,7 +444,7 @@ check("G6 端点确认在库外（start）时照常补开始节点",
 #   下它补出的是幻影「结束」，而 G5 的标题却写「不造幻影**开始**」。earlier 侧
 #   （`if ext_src and tgt: src = "开始"`）此前**只有 G6 正例、没有负例**，于是「把解不开
 #   的源当库外」这条回归（本轮正在修的 miss_src）一路绿灯。这里补上对称负例。
-_gs = parse_text_ast(GHOST_SRC_CODE)
+_gs = _parse_or_die(GHOST_SRC_CODE, "GHOST_SRC_CODE")
 _gs_ctl = [(e["source_name"], e["target_name"]) for e in _gs["edges"]
            if e["relation_type"] == "控制流"]
 check("G8 解不开的端点在 earlier 侧时同样不造幻影开始（对称负例）",
@@ -377,7 +456,7 @@ check("G8 解不开的端点在 earlier 侧时同样不造幻影开始（对称�
 # ═══════ G9. 两端都在库外：合法的 开始→结束 不得丢 ═══════
 # ★ 2026-12-02 OCR 复核（#15）：两个虚拟端点替换互为前置 ⇒ `first start then done;`
 #   两端都库外时两边都被跳过，合法的 开始→结束 被静默丢弃（正是本改动要消灭的漏边）。
-_be = parse_text_ast(BOTH_EXT_CODE)
+_be = _parse_or_die(BOTH_EXT_CODE, "BOTH_EXT_CODE")
 _be_ctl = [(e["source_name"], e["target_name"]) for e in _be["edges"]
            if e["relation_type"] == "控制流"]
 check("G9 两端都在库外（start/done）⇒ 仍有 开始→结束 控制流边",
@@ -580,11 +659,21 @@ def _m_ext_coarse(s):
     return out
 
 
+def _m_drop_trunc_warn(s):
+    # 变异（#10）：节点表截断不再留痕（退回「静默丢边」，用户看不到任何提示）
+    a = '    if parsed.get("truncated"):'
+    assert s.count(a) == 1, "MA13 锚点失效"
+    out = s.replace(a, '    if False and parsed.get("truncated"):  # 变异：截断不留痕', 1)
+    assert out != s, "MA13 变异未落到被测代码"
+    return out
+
+
 def _m_warn_merge(s):
-    # 变异（#11）：两类解析失败重新合并成一条「源码写错」告警
-    a = "    elif _unres:"
+    # 变异（#7）：把独立的两条告警退回「两者互斥」的 elif 语义 ——
+    # `_unres` 非空即吞掉导出侧告警。这精确复刻了被修掉的那个缺陷形态。
+    a = "        if _rfail:"
     assert s.count(a) == 1, "MA12 锚点失效"
-    out = s.replace(a, "    elif _unres or _rfail:  # 变异：合并两类病因", 1)
+    out = s.replace(a, "        if _rfail and not _unres:  # 变异：退回 elif 语义", 1)
     assert out != s, "MA12 变异未落到被测代码"
     return out
 
@@ -611,26 +700,40 @@ except Exception as e:
 
 _mut_ast11 = load_mod("core/domain/sysml_ast.py", "_p2_ast_m11", _m_ext_coarse)
 try:
-    _m11_src = io.open(os.path.join(ROOT, "core/domain/sysml_ast.py"), encoding="utf-8").read()
-    _m11_src = _m_ext_coarse(_m11_src)
-    # 变异体必须让 H2 的形态判据失效（节点级判定复活、精确守卫消失）。
+    # load_mod 的副作用本身就是一条证据：变异源码仍能被 import（锚点替换没破坏语法）。
+    assert _mut_ast11 is not None, "MA11 变异源码无法导入（语法被破坏）"
+    # H2 是**源码形态**判据 ⇒ 喂文本，而不是喂变异模块对象。
+    _m11_src = _m_ext_coarse(_AST_SRC)
+    # ★ 对判据（源成立 + 变异体不成立）：只断言后半句会和 `_m_ext_coarse` 的替换动作同义反复。
     check("MA11 库外判定退回节点级 ⇒ H2 判红（精确守卫消失）",
-          'if _r in _LEAF_REFS and not any(rr == _r for rr, _t in out.get(cur, ())):'
-          not in _m11_src and "_EXT_BY_SRC.get(cur):" in _m11_src,
-          "变异体里精确守卫仍在")
+          _h2_ok(_AST_SRC) and not _h2_ok(_m11_src),
+          "变异体仍满足 H2 ⇒ 该形态判据对变异无感知（判据无效）")
 except Exception as e:
     check("MA11 库外判定退回节点级 ⇒ H2 判红（精确守卫消失）", False,
           "%s: %s" % (type(e).__name__, e))
 
 _mut_vg12 = load_mod("services/view_generator.py", "_p2_vg_m12", _m_warn_merge)
 try:
-    _w12 = _with_strict(_fake_strict_rfail, lambda: _mut_vg12.generate_views_from_sysml(
+    _w12 = _with_strict(_fake_strict_both, lambda: _mut_vg12.generate_views_from_sysml(
         "package T { }", view_types=["ACT"])["views"]["ACT"])
     _w12_txt = " ".join(_w12["warnings"] or [])
-    check("MA12 两类病因合并 ⇒ H1 判红（导出侧异常被说成源码写错）",
-          "导出器" not in _w12_txt, _w12_txt[:120])
+    # 对判据：源上 H3 成立（两条都在），变异体上不成立（导出侧告警被吞）。
+    check("MA12 退回 elif 互斥 ⇒ H3 判红（导出侧告警被吞掉）",
+          ("导出器" in _both_w) and ("导出器" not in _w12_txt), _w12_txt[:120])
 except Exception as e:
     check("MA12 两类病因合并 ⇒ H1 判红（导出侧异常被说成源码写错）", False,
+          "%s: %s" % (type(e).__name__, e))
+
+_mut_vg13 = load_mod("services/view_generator.py", "_p2_vg_m13", _m_drop_trunc_warn)
+try:
+    _w13 = _with_strict(_fake_strict_trunc, lambda: _mut_vg13.generate_views_from_sysml(
+        "package T { }", view_types=["ACT"])["views"]["ACT"])
+    _w13_txt = " ".join(_w13["warnings"] or [])
+    # 对判据：源上有这条告警，变异体上没有。
+    check("MA13 节点截断不留痕 ⇒ H4 判红（静默丢边）",
+          ("节点数超上限" in _tr_w) and ("节点数超上限" not in _w13_txt), _w13_txt[:120])
+except Exception as e:
+    check("MA13 节点截断不留痕 ⇒ H4 判红（静默丢边）", False,
           "%s: %s" % (type(e).__name__, e))
 
 print("\n=== %d PASS / %d FAIL ===" % (_OK, _FAIL))
