@@ -102,23 +102,49 @@ if not _sa.available():
     print("SKIP 视图元素恢复门禁 —— OMG SysML v2 解析器不可用")
     print("     原因：缺少 java-runtime / checker.jar / sysml.library（available()=False）")
     print("     影响：本门禁全部 21 项判据都需真实解析（含 G1-G3 的合法性自证），"
-          "该维度在本次运行中**未验证**（SKIP ≠ 通过）。")
+          "该维度在本次运行中**未验证**（SKIP ≠ 通过；退出码 77，不进 PASS 计数）。")
     print("     恢复：补上随包运行时后重跑。")
-    sys.exit(0)
+    # ★ 2026-12-02 OCR 复核（#13）：原先 `sys.exit(0)` —— 而 `tools/gate_runner.py`
+    #   只判 `rc == 0`，于是「资产缺失、21 项判据一条没跑」在机器报告里是 **PASS**，
+    #   「SKIP ≠ 通过」只写在注释里、报表上完全看不出来。改用 77（gate_runner 现认得，
+    #   记为 SKIP 并单列条数）。
+    sys.exit(77)
+
+
+def _parse_or_die(code, tag):
+    """解析；None 时区分「资产/编译不可用」与「资产在但解析失败」。
+
+    ★ 2026-12-02 OCR 复核（#12）：`available()` 只覆盖 java/checker.jar/源码/库四项，
+    不覆盖 `javac` 缺失、类编译失败（`_ensure_class()` 返回 False）、JVM 异常退出、
+    180s 超时 —— 这些情况下 `parse_text_ast()` 同样返回 None，随后 `_pg.get(...)` 立刻
+    AttributeError 崩掉，正是注释里声称已消除的崩溃形态。这里显式判 None（不套
+    try/except 吞异常），给出**可行动**结论：缺资产 ⇒ SKIP(77)；资产在而解析失败
+    ⇒ FAIL(1)，并说明这不是判据问题。
+    """
+    p = parse_text_ast(code)
+    if p is None:
+        if not _sa.available() or not _sa._ensure_class():
+            print("SKIP %s —— 解析运行时/编译产物不可用（可用=%s，类=%s）"
+                  % (tag, _sa.available(), _sa._ensure_class()))
+            sys.exit(77)
+        print("[FAIL] %s —— 资产齐全但解析返回 None（JVM 崩溃 / 编译产物损坏 / 超时）"
+              % tag)
+        sys.exit(1)
+    return p
 
 # ═══════ G. 合法性自证（判据前提）═══════
 print("=== G. fixture 合法性自证 ===")
-_pg = parse_text_ast(UC_CODE)
+_pg = _parse_or_die(UC_CODE, "UC_CODE")
 check("G1 合法 actor 源 issue_count==0（前提：不是残缺 AST）",
       _pg.get("issue_count") == 0, _pg.get("parse_issues"))
-_pg2 = parse_text_ast(SAT_CODE)
+_pg2 = _parse_or_die(SAT_CODE, "SAT_CODE")
 check("G2 合法 satisfy 源 issue_count==0",
       _pg2.get("issue_count") == 0, _pg2.get("parse_issues"))
-_pg3 = parse_text_ast(PAR_CODE)
+_pg3 = _parse_or_die(PAR_CODE, "PAR_CODE")
 check("G3 合法 bind 源 issue_count==0",
       _pg3.get("issue_count") == 0, _pg3.get("parse_issues"))
 # G4 反向自证：校验器真的在跑（非法源必须报错，否则 issue_count 恒 0 毫无意义）
-_pg4 = parse_text_ast(SAT_ILLEGAL)
+_pg4 = _parse_or_die(SAT_ILLEGAL, "SAT_ILLEGAL")
 check("G4 校验器有效：非法 satisfy 源 issue_count>0",
       (_pg4.get("issue_count") or 0) > 0 and bool(_pg4.get("parse_issues")),
       (_pg4.get("issue_count"), _pg4.get("parse_issues")))
@@ -135,7 +161,7 @@ check("A2 actor 必须带 in_use_case 标记（作用例成员，不是包级）
                             for n in _actors),
       [n.get("properties") for n in _actors])
 # A3 判别性：非法包级 actor 既不能恢复、也必须报诊断（不得静默当 actor）
-_pia = parse_text_ast(UC_ILLEGAL)
+_pia = _parse_or_die(UC_ILLEGAL, "UC_ILLEGAL")
 _aia = [n["name"] for n in _pia["nodes"] if (n.get("properties") or {}).get("kind") == "actor"]
 check("A3 非法包级 actor 不误收，且上报诊断",
       _aia == [] and (_pia.get("issue_count") or 0) > 0,

@@ -49,6 +49,14 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(ROOT, "tools", "gates_manifest.json")
 TIERS = ("pr", "nightly", "local")
+# ★ 2026-12-02 OCR 复核（#13）：本执行器原先只判 `rc == 0`，而门禁在「运行时资产
+#   缺失」时按兄弟门禁范式 `sys.exit(0)` —— 于是 SKIP 在机器报告里被计成 **PASS**，
+#   「SKIP ≠ 通过」只写在注释里，报表上完全看不出来（实测：两个视图门禁的 50 项
+#   判据在 CI 上一条都没真跑，报告却是绿的）。
+#   现在约定：**退出码 77 = SKIP**（沿用 autotools 惯例）。SKIP 既不算通过、也不
+#   算失败，但在汇总里单列条数，且写入 JSON 的 skipped[]，让「声明了但没验证」
+#   这件事在报告里可见。
+SKIP_RC = 77
 
 
 def load_manifest(path=MANIFEST):
@@ -109,7 +117,9 @@ def run_one(path, timeout, db_path=None):
         if "Traceback (most recent call last)" in l:
             tb = " | ".join(lines[i:][-3:])[:400]
             break
-    status = "PASS" if rc == 0 else ("TIMEOUT" if rc == 124 else "FAIL")
+    status = ("PASS" if rc == 0
+              else "SKIP" if rc == SKIP_RC
+              else ("TIMEOUT" if rc == 124 else "FAIL"))
     return {"rc": rc, "ms": ms, "status": status, "fails": fails, "tb": tb,
             "tail": lines[-2:] if lines else []}
 
@@ -218,7 +228,7 @@ def main(argv=None):
         print("  [%3d/%d] %-7s %6.1fs  %-46s %s" % (
             i, declared, r["status"], r["ms"] / 1000.0, name[:46],
             (r["fails"][0] if r["fails"] else "")[:60]), flush=True)
-        if args.fail_fast and r["status"] != "PASS":
+        if args.fail_fast and r["status"] in ("FAIL", "TIMEOUT"):
             print("  --fail-fast：已停止（后续 %d 条未执行）" % (declared - i))
             break
 
@@ -227,10 +237,19 @@ def main(argv=None):
     passed = sum(1 for r in results if r["status"] == "PASS")
     failed = [r for r in results if r["status"] == "FAIL"]
     timeout = [r for r in results if r["status"] == "TIMEOUT"]
+    skipped = [r for r in results if r["status"] == "SKIP"]
 
     print("=" * 78)
-    print("汇总：声明 %d / 已执行 %d / 通过 %d / 失败 %d / 超时 %d / 缺失 %d  用时 %.1fs"
-          % (declared, executed, passed, len(failed), len(timeout), len(missing), elapsed))
+    print("汇总：声明 %d / 已执行 %d / 通过 %d / 失败 %d / 超时 %d / 跳过 %d / 缺失 %d  用时 %.1fs"
+          % (declared, executed, passed, len(failed), len(timeout), len(skipped),
+             len(missing), elapsed))
+    if skipped:
+        print("-" * 78)
+        print("  注意：以下 %d 条**未验证**（运行时资产缺失等原因主动 SKIP，SKIP ≠ 通过）："
+              % len(skipped))
+        for r in skipped:
+            print("  ○ %-9s %-44s %s" % (r["status"], r["script"][:44],
+                                          (r.get("tail") or [""])[0][:70]))
     if failed or timeout:
         print("-" * 78)
         for r in failed + timeout:
@@ -249,7 +268,8 @@ def main(argv=None):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "tier": list(tiers),
-                       "declared": declared, "executed": executed, "passed": passed,
+                       "declared": declared, "executed": executed,                        "passed": passed,
+                       "skipped": [r["script"] for r in skipped],
                        "failed": [r["script"] for r in failed],
                        "timeout": [r["script"] for r in timeout],
                        "missing": missing, "ms_total": int(elapsed * 1000),
