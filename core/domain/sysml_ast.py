@@ -230,6 +230,12 @@ def parse_text_ast(code_text: str, timeout: int = 180):
             continue
         entity_type, kind = k
         props = {"kind": kind}
+        # 定义 vs 使用（XxxDefinition / XxxUsage）：活动图/状态机的「流程节点」只能是
+        # **usage**（动作/状态的实例）；把 `action def F` 也串进 开始→…→结束 会把
+        # 类型定义画成流程里的一个步骤（2026-12-02 实测：legal 无 flow 源码出现
+        # 开始→F→a→b→结束）。这里如实标注，由投影层决定要不要用。
+        if n["type"].endswith("Definition"):
+            props["is_definition"] = True
         # 类型（usage → definition）：part X : Y → part_type=Y
         for r, t in out.get(n["id"], ()):
             if r == "definition" and t in nmap and nmap[t]["name"]:
@@ -251,31 +257,29 @@ def parse_text_ast(code_text: str, timeout: int = 180):
         nodes.append({"name": nid, "entity_type": entity_type,
                       "properties": props, "def_id": nid})
 
-    # ── 1b) actor（2026-12-02）──────────────────────────────────────────────────
-    #   `actor Op;` 在 AST 里是包级 ReferenceUsage（父 OwningMembership）；
-    #   实测唯一形态（item/attribute/port/part/usecase/requirement/constraint
-    #   都有各自元类），据此恢复为 actor 节点，供用例图/顺序图消费。
-    #   反向引用查父：edges 里 (OwningMembership --owned--> RefUsage)。
-    for n in ast["nodes"]:
-        if n["type"] != "ReferenceUsage" or not n.get("name"):
+    # ── 1b) actor（2026-12-02 重写：改成**只认 ActorMembership**）──────────────
+    #   ⚠️ 上一版按「包级 ReferenceUsage」恢复 actor —— 但探针实证 `actor Op;` 写在
+    #   **包级是语法错**（"mismatched input 'actor' expecting '}'"），那一版其实是在
+    #   非法源码的残缺 AST 上做启发式，和活动图补链是同一类自欺。
+    #   v2 的 actor 只能作为**用例/用例定义的成员**出现：
+    #       use case Transmit { subject s : Operator; actor operator; }
+    #   合法写法（issue_count==0）会生成 ActorMembership --owned--> PartUsage。
+    #   这里只做「把那个 PartUsage 的 kind 改标成 actor」，不新增节点、不猜名字。
+    for am in ast["nodes"]:
+        if am["type"] != "ActorMembership":
             continue
-        # 2026-12-02 OCR：仅 OwningMembership 不够（用例内嵌 actor 也有该形态）。
-        #   exporter 实测判别边：顶层 actor 有 `Namespace --ownedElement--> RefUsage`；
-        #   嵌套在 UseCaseUsage 里的引用**没有**这条边（挂在语义节点下）。
-        #   直接对当前 ref 查一次即可，不需要绕 membership 假循环。
-        package_level = any(
-            e["target"] == n["id"] and e["ref"] == "ownedElement"
-            and (nmap.get(e["source"]) or {}).get("type") == "Namespace"
-            for e in ast["edges"])
-        if not package_level:
-            continue
-        if n["name"] in {nd["name"] for nd in nodes}:
-            # 2026-12-02 OCR：与既有语义节点同名（如 action 也叫「开始」）时不重复提升
-            continue
-        nid = n["name"]
-        id_of[n["id"]] = nid
-        nodes.append({"name": nid, "entity_type": "参与者",
-                      "properties": {"kind": "actor"}, "def_id": nid})
+        for r, t in out.get(am["id"], ()):
+            if r not in ("owned", "memberElement", "ownedMemberElement"):
+                continue
+            tid = id_of.get(t)
+            if not tid:
+                continue
+            for nd in nodes:
+                if nd["name"] == tid:
+                    nd["entity_type"] = "参与者"
+                    nd["properties"]["kind"] = "actor"
+                    nd["properties"]["in_use_case"] = True
+                    break
 
     # ── 2) 边 ────────────────────────────────────────────────────────────────────
     def nm(i):
@@ -308,25 +312,33 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                 a = _resolve_leaf(ast, ends[0], out, skip_kinds=("port",))
                 b = _resolve_leaf(ast, ends[1], out, skip_kinds=("port",))
                 add(nm(a), nm(b), _REL_CONNECT, {"sysml": "connect"})
-        # 满足：satisfy <需求> by <部件>
+        # 满足：satisfy <需求 usage> by <部件>
         elif n["type"] == "SatisfyRequirementUsage":
+            # ★ 2026-12-02：需求端要从 **satisfiedRequirement** 读（派生引用）。
+            #   此前只读 assertedConstraint（指向自身）⇒ 需求图/追溯图永远 0 条
+            #   满足边。探针实证（导出器升级后）：`requirement r : R; satisfy r by s;`
+            #   → satisfiedRequirement → RequirementUsage(r)、satisfyingFeature → PartUsage(s)。
+            #   ⚠️ 源码写成 `satisfy R by s;`（R 是 requirement **def**）时该引用本身
+            #   非法（"Couldn't resolve reference to Feature 'R'. Must reference a
+            #   requirement."），解析器不会凭空造出端点 —— 由 parse_issues 上报。
             req = None
             for r, t in out.get(n["id"], ()):
-                if r in ("assertedConstraint", "constraintDefinition", "definition"):
+                if r == "satisfiedRequirement":
                     req = t
                     break
+            if req is None:
+                for r, t in out.get(n["id"], ()):
+                    if r in ("assertedConstraint", "constraintDefinition", "definition"):
+                        req = t
+                        break
             who = None
             for r, t in out.get(n["id"], ()):
-                if r in ("directedFeature", "directedUsage", "subjectParameter",
-                         "satisfyingFeature"):
+                if r in ("satisfyingFeature", "directedFeature", "directedUsage",
+                         "subjectParameter"):
                     who = _resolve_leaf(ast, t, out)
                     break
-            if who:
-                # 2026-12-02：需求端在 AST 里只剩自引用（FeatureReferenceExpression
-                # 无目标名）⇒ 无法恢复。保留「满足方 → 需求」的可见性：需求名从
-                # satisfyingFeature 所属 membership 链上搜不到时标为占位，不臆造端点。
-                if req is not None and nm(req) and nm(req) != nm(who):
-                    add(nm(who), nm(req), _REL_SATISFY, {"sysml": "satisfy"})
+            if who and req and nm(req) and nm(req) != nm(who):
+                add(nm(who), nm(req), _REL_SATISFY, {"sysml": "satisfy"})
         # 绑定：bind a.x = b.y → 两端沿 FeatureChaining 钻到末端语义节点
         elif n["type"] == "BindingConnectorAsUsage":
             ends = [t for r, t in out.get(n["id"], ()) if r in ("connectorEnd", "endFeature")]
@@ -335,106 +347,141 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                 b = _resolve_leaf(ast, ends[1], out)
                 add(nm(a), nm(b), _REL_BIND, {"sysml": "bind"})
 
-    # ── 2b) 活动控制流（2026-12-01，视图规范：活动图必须是「正式的流程」）──────────
-    #   AST 实证（FlowProbe 探针）：
-    #   · `then done;` / `then X;` = **SuccessionAsUsage**：named `source` 端点可解析
-    #     （按名回查语义节点）；匿名 connectorEnd（earlier/laterOccurrence）= 隐式 done/承接。
-    #   · `first start;` = 只有匿名 earlierOccurrence 的 SuccessionAsUsage ⇒ 存在显式开始。
-    #   · `flow a -> b;` = **FlowUsage：端点在本导出中完全丢失**（无 containment 子、
-    #     resolve 引用全空）——无法恢复方向，留待升级导出器；顺序语义由投影层
-    #     （view_generator.ACT 的文档序链）兜底成 开始→动作→…→结束。
+    # ── 2b) 活动控制流 ─────────────────────────────────────────────────────────
+    #   ★ 2026-12-02 重写。此前这里是「文档序补链 + 成对 ReferenceUsage 配对」的启发式，
+    #   根因不是导出层丢数据，而是**源码写的是非法语法**：`activity def`（应 action def）、
+    #   `flow a -> b;`（v2 无此写法）、`transition a -> b;`（应 transition first a then b）。
+    #   OMG 解析器对非法源直接报语法错（IssueProbe 实测 15 条）⇒ AST 只剩残缺骨架 ⇒
+    #   端点全丢。启发式再把「解析失败」画成「有连线的流程」，把真因藏了起来。
+    #
+    #   合法写法在 AST 里**端点完整**（探针实证）：
+    #     SuccessionAsUsage --owned--> EndFeatureMembership --> ReferenceUsage
+    #        --owned--> ReferenceSubsetting --target--> ActionUsage
+    #     TransitionUsage --owned--> Membership(memberElement=state) + 嵌套 SuccessionAsUsage
+    #   所以：只按真实端点建边；端点解析不出来就不建（宁可无边，不臆造）。
+    #   端点落在标准库（`first start` / `then done` 的 start/done 是 Actions 库元素，
+    #   导出器按「目标不在本资源内」丢弃）⇒ 补虚拟「开始 / 结束」节点。
     _CTL_TYPES = ("SuccessionAsUsage", "ControlFlow", "Succession")
-    _named = {nd["name"] for nd in nodes}          # 语义节点名集合（O(1) 名字回查）
-    nodes_name_set = set(_named)
     _ctl_virtual = set()                           # 虚拟控制节点（开始/结束，去重）
+    nodes_name_set = {nd["name"] for nd in nodes}
 
-    def _ctl_named(t):
-        """端点引用 → 语义节点名（直接名或一层 featureTarget/member 名命中）；否则 None。"""
-        nd = nmap.get(t) or {}
-        cand = [nd.get("name")]
-        seen = {t}
-        stack = [t]
-        while stack and not any(c and c in _named for c in cand):
-            cur = stack.pop()
-            for r, tt in out.get(cur, ()):
-                if tt in seen:
+    _LEAF_REFS = ("owned", "memberElement", "ownedMemberElement",
+                  "target", "subsettedFeature", "referencedFeature", "featureTarget")
+
+    def _leaf_of(start):
+        """语法骨架（Membership / ReferenceUsage …）→ **语义节点 id**；不唯一则不猜。"""
+        cur, seen = start, {start}
+        for _ in range(8):
+            nd = nmap.get(cur) or {}
+            if cur != start and NODE_KINDS.get(nd.get("type")) and nd.get("name"):
+                return cur
+            nxt = None
+            for r, t in out.get(cur, ()):
+                if t in seen or r not in _LEAF_REFS:
                     continue
-                seen.add(tt)
-                tn = (nmap.get(tt) or {}).get("name")
-                if tn:
-                    cand.append(tn)
-                if r in _TRAVERSE_REFS:
-                    stack.append(tt)
-        for c in cand:
-            if c and c in _named:
-                return c
+                tn = nmap.get(t) or {}
+                if NODE_KINDS.get(tn.get("type")) and tn.get("name"):
+                    return t
+                if nxt is None:
+                    nxt = t
+            if nxt is None:
+                return None
+            seen.add(cur)
+            cur = nxt
         return None
 
-    _ctl_has_start = False
+    def _slot_leaf(mid):
+        """EndFeatureMembership → (槽位 earlier/later, 语义节点 id)。
+
+        槽位取自成员特征的规范名：`first a then b` 会生成 `earlierOccurrence`
+        与 `laterOccurrence` 两个端点特征。顺序不能靠边序猜——EMF 引用遍历顺序
+        不保证源码序，只有这两个**语义名**是稳定的判据。
+        """
+        feat = None
+        for r, t in out.get(mid, ()):
+            if r == "owned":
+                feat = t
+                break
+        fname = (nmap.get(feat) or {}).get("name") or ""
+        slot = "earlier" if fname == "earlierOccurrence" else (
+            "later" if fname == "laterOccurrence" else "")
+        return slot, _leaf_of(mid)
+
+    # 迁移里嵌的 SuccessionAsUsage **不是**活动控制流（它只承载迁移目标端，
+    # 源端在 TransitionUsage 的 Membership 上）⇒ 先排掉，否则会多出「开始→状态」的假边。
+    # 注意嵌套路径是 TransitionUsage --owned--> OwningMembership --owned--> SuccessionAsUsage，
+    # 只查一层会漏，必须按 owned 边做一次下行。
+    _kids = {}
+    for e in ast["edges"]:
+        if e["ref"] == "owned":
+            _kids.setdefault(e["source"], []).append(e["target"])
+    _nested_ctl = set()
+    _stack = [n["id"] for n in ast["nodes"] if n["type"] == "TransitionUsage"]
+    while _stack:
+        cur = _stack.pop()
+        for c in _kids.get(cur, ()):
+            cn = nmap.get(c) or {}
+            if cn.get("type") in _CTL_TYPES:
+                _nested_ctl.add(c)
+            _stack.append(c)
+
     for n in ast["nodes"]:
-        if n["type"] not in _CTL_TYPES:
-            continue
-        named_src = named_tgt = None
-        has_anon = False
-        unresolved_target = False   # 2026-12-02 OCR：具名端点但解析失败 ≠ 匿名 done
-        seen_end = set()
-        for r, t in out.get(n["id"], ()):
-            if t in seen_end:
+        if n["type"] in _CTL_TYPES:
+            if n["id"] in _nested_ctl:
                 continue
-            # 只看端点语义的引用名；earlier/laterOccurrence 是匿名承接端
-            if r in ("source", "target", "connectorEnd", "endFeature", "featureTarget"):
-                seen_end.add(t)
-                tgt = nmap.get(t) or {}
-                nmv = (tgt.get("name") or "")
-                if nmv in ("earlierOccurrence", "laterOccurrence", ""):
-                    has_anon = True          # 匿名端：隐式 start / done
+            src = tgt = None
+            miss_src = miss_tgt = False
+            for r, c in out.get(n["id"], ()):
+                if r != "owned":
                     continue
-                resolved = _ctl_named(t)
-                if not resolved:
-                    # 2026-12-02 OCR：具名端点经 connectorEnd/endFeature/featureTarget
-                    # 进来解析失败时也不能当匿名 done —— 只要不是显式 source 端，
-                    # 一律记「终点未解析」，宁可无边不臆造。
-                    if r != "source":
-                        unresolved_target = True
+                cn = nmap.get(c) or {}
+                if cn.get("type") not in ("EndFeatureMembership", "Membership",
+                                          "ParameterMembership", "OwningMembership"):
                     continue
-                if r == "source":
-                    named_src = resolved
-                elif r == "target":
-                    named_tgt = resolved
-        if named_src and named_tgt:
-            add(named_src, named_tgt, _REL_CONTROL, {"sysml": n["type"]})
-        elif named_src and not unresolved_target:
-            # `then done;`：源动作 → 虚拟结束（只在终点**确实匿名**时成立）
-            if "结束" not in nodes_name_set:
+                slot, leaf = _slot_leaf(c)
+                if slot == "earlier":
+                    if leaf and src is None:
+                        src = nm(leaf)
+                    elif not leaf:
+                        miss_src = True
+                elif slot == "later":
+                    if leaf and tgt is None:
+                        tgt = nm(leaf)
+                    elif not leaf:
+                        miss_tgt = True
+            if miss_src and tgt:
+                src = "开始"
+                _ctl_virtual.add("开始")
+            if miss_tgt and src:
+                tgt = "结束"
                 _ctl_virtual.add("结束")
-            add(named_src, "结束", _REL_CONTROL, {"sysml": n["type"]})
-        # 具名端点解析失败（悬空/异名）⇒ 宁可无边，不臆造结束边
-        elif has_anon and not named_src and not unresolved_target:
-            # `first start;`：显式开始存在（匿名 earlierOccurrence）
-            _ctl_has_start = True
-
-    if _ctl_has_start:
-        _ctl_virtual.add("开始")
-
-    # ── 2c) 状态机迁移（2026-12-01，同一导出层缺口）─────────────────────────
-    #   AST 探针实证：`transition a -> b;` 在 OMG AST 里**没有 Transition 元类**，
-    #   只留 2 条 ReferenceUsage（名字=a、b，按出现序）。保守恢复：只取名字命中
-    #   语义 state 节点、且未被其它语义关系消费的引用，按出现序两两配对。
-    _state_names = {nd["name"] for nd in nodes
-                    if (nd.get("properties") or {}).get("kind") == "state"}
-    if _state_names:
-        _consumed = {(e["source_name"], e["target_name"]) for e in edges}
-        cand = []
-        for n in ast["nodes"]:
-            if n["type"] != "ReferenceUsage" or n.get("name") not in _state_names:
-                continue
-            cand.append(n["name"])
-        # 成对恢复（奇数个丢弃最后一个，避免臆造迁移）
-        for i in range(0, len(cand) - 1, 2):
-            s, t = cand[i], cand[i + 1]
-            if s == t or (s, t) in _consumed:
-                continue
-            add(s, t, _REL_TRANSITION, {"sysml": "transition"})
+            if src and tgt and src != tgt:
+                add(src, tgt, _REL_CONTROL, {"sysml": n["type"]})
+        elif n["type"] == "TransitionUsage":
+            # 源状态挂在 Membership.memberElement 上；目标状态在嵌套 SuccessionAsUsage
+            # 的 laterOccurrence 里（源侧在同一条 succession 上通常缺省）。
+            cand = []
+            for r, c in out.get(n["id"], ()):
+                if r != "owned":
+                    continue
+                cn = nmap.get(c) or {}
+                if cn.get("type") in _CTL_TYPES:
+                    for r2, c2 in out.get(c, ()):
+                        if r2 != "owned":
+                            continue
+                        slot2, leaf2 = _slot_leaf(c2)
+                        if leaf2 and slot2 != "earlier":
+                            cand.append(nm(leaf2))
+                elif cn.get("type") in ("Membership", "OwningMembership", "ParameterMembership"):
+                    leaf = _leaf_of(c)
+                    if leaf:
+                        cand.append(nm(leaf))
+            uniq = []
+            for x in cand:
+                if x and x not in uniq:
+                    uniq.append(x)
+            if len(uniq) >= 2:
+                add(uniq[0], uniq[1], _REL_TRANSITION, {"sysml": "TransitionUsage"})
 
     # ── 3) 虚拟控制节点并入节点集（与语义节点同名时不重复建）─────────────────────
     for vn in sorted(_ctl_virtual):
@@ -450,4 +497,11 @@ def parse_text_ast(code_text: str, timeout: int = 180):
         k = (e["source_name"], e["target_name"], e["relation_type"])
         if k not in seen_e:
             seen_e[k] = e
-    return {"nodes": nodes, "edges": list(seen_e.values())}
+    # ★ 2026-12-02：把官方校验器的**逐条诊断**透传出去。
+    #   此前只导出 issues 的**个数**且无人消费 ⇒ 语法错被静默吞掉，残缺 AST 被当成
+    #   正常模型，视图缺边只能靠猜。现在上层（视图/建模联动）能直接告诉用户
+    #   「第 6 行：mismatched input ';' expecting 'then'」。
+    return {"nodes": nodes, "edges": list(seen_e.values()),
+            "issue_count": ast.get("issues") if isinstance(ast.get("issues"), int) else -1,
+            "parse_issues": ast.get("issueDetails") or [],
+            "unresolved": ast.get("unresolved") or {}}

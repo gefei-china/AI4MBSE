@@ -31,11 +31,14 @@ import org.omg.sysml.interactive.SysMLInteractive;
 public class SysMLAstExport {
 
     static final int MAX_NODES = 20000;
+    static final int MAX_ISSUES = 60;
 
     static IdentityHashMap<EObject, String> IDS = new IdentityHashMap<>();
     static int seq = 0;
     static Resource INPUT = null;
     static boolean truncated = false;
+    /** 未解析引用统计：refName → [次数, 首个样本]。仅统计**目标仍在代理态**的引用。 */
+    static java.util.LinkedHashMap<String, Object[]> UNRESOLVED = new java.util.LinkedHashMap<>();
     /** 第一遍收集到的全部元素（按包含序），供第二遍统一处理引用 —— 避免引用早于目标被访问。 */
     static List<EObject> ALL = new ArrayList<>();
 
@@ -119,14 +122,29 @@ public class SysMLAstExport {
             }
 
             int issues = -1;
+            String issuesJson = "[]";
             try {
-                issues = si.validate().size();
+                java.util.List<org.eclipse.xtext.validation.Issue> iss = si.validate();
+                issues = iss.size();
+                StringBuilder ib = new StringBuilder("[");
+                int n = 0;
+                for (org.eclipse.xtext.validation.Issue it : iss) {
+                    if (n >= MAX_ISSUES) break;
+                    if (n++ > 0) ib.append(",");
+                    ib.append("{\"line\":").append(it.getLineNumber())
+                      .append(",\"message\":\"").append(esc(it.getMessage())).append("\"}");
+                }
+                if (issues > n) ib.append(",{\"line\":0,\"message\":\"... 其余 ")
+                        .append(issues - n).append(" 条省略\"}");
+                issuesJson = ib.append("]").toString();
             } catch (Throwable t) {
                 issues = -1;
             }
 
             System.out.println("{\"ok\":true,\"roots\":" + roots.size()
                     + ",\"issues\":" + issues
+                    + ",\"issueDetails\":" + issuesJson
+                    + ",\"unresolved\":" + unresolvedJson()
                     + ",\"truncated\":" + truncated
                     + ",\"nodes\":[" + nodes + "],\"edges\":[" + edges + "]}");
         } catch (Throwable t) {
@@ -163,14 +181,23 @@ public class SysMLAstExport {
 
     /** 非包含引用 = 语义关系（satisfy / connect / dependency / 子类化 ...）。 */
     static void refs(EObject o, StringBuilder edges) {
-        // resolve=false：不解析代理，避免把整个标准库拖进输出。
         for (EReference ref : o.eClass().getEAllReferences()) {
             if (ref.isContainment() || ref.isContainer()) continue;
             Object v;
+            // ★ 2026-12-02：必须 resolve=true。
+            //   实测（AstRefProbe / IssueProbe 探针）：`satisfy r by s;` 的
+            //   satisfiedRequirement / `transition first a then b;` 的 target 都是
+            //   **派生引用**，resolve=false 时派生链只拿到未解析代理（eProxyURI
+            //   形如 `1.sysml#|1`）⇒ 端点全部消失，视图看起来「没有这条关系」。
+            //   解析后目标若仍在库外（标准库元素）由 addRef 丢弃，输出体积不变。
             try {
-                v = o.eGet(ref, false);
+                v = o.eGet(ref, true);
             } catch (Throwable t) {
-                continue;
+                try {
+                    v = o.eGet(ref, false);
+                } catch (Throwable t2) {
+                    continue;
+                }
             }
             if (v == null) continue;
             if (v instanceof List) {
@@ -184,12 +211,46 @@ public class SysMLAstExport {
     }
 
     static void addRef(StringBuilder edges, EObject s, EObject t, String refName) {
-        if (t.eIsProxy()) return;                       // 未解析的库引用，丢弃
+        if (t.eIsProxy()) {
+            // 解析后仍是代理 ⇒ **源码里的这条引用本身非法**（不是导出层丢数据）。
+            //   实测判据：`satisfy R by s;`（R 是 requirement def）会报
+            //   "Couldn't resolve reference to Feature 'R'. Must reference a requirement."
+            //   必须如实上报，不能静默丢弃 —— 否则上层只能看到「视图缺边」，
+            //   永远查不到「源码不合法」这个真因。
+            noteUnresolved(s, t, refName);
+            return;
+        }
         if (!IDS.containsKey(t)) return;                // 目标未在第一遍收进包含树 → 不产出悬空边
         if (edges.length() > 0) edges.append(",");
         edges.append("{\"source\":\"").append(id(s))
              .append("\",\"target\":\"").append(id(t))
              .append("\",\"ref\":\"").append(esc(refName))
              .append("\",\"kind\":\"reference\"}");
+    }
+
+    static void noteUnresolved(EObject s, EObject t, String refName) {
+        Object[] slot = UNRESOLVED.get(refName);
+        if (slot == null) {
+            String proxyUri = "";
+            try {
+                proxyUri = String.valueOf(((org.eclipse.emf.ecore.InternalEObject) t).eProxyURI());
+            } catch (Throwable ignore) { }
+            slot = new Object[] { 0, s.eClass().getName() + ":" + attr(s, "name") + " -> " + proxyUri };
+            UNRESOLVED.put(refName, slot);
+        }
+        slot[0] = ((Integer) slot[0]) + 1;
+    }
+
+    static String unresolvedJson() {
+        if (UNRESOLVED.isEmpty()) return "{}";
+        StringBuilder b = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, Object[]> e : UNRESOLVED.entrySet()) {
+            if (!first) b.append(",");
+            first = false;
+            b.append("\"").append(esc(e.getKey())).append("\":{\"count\":").append(e.getValue()[0])
+             .append(",\"sample\":\"").append(esc(String.valueOf(e.getValue()[1]))).append("\"}");
+        }
+        return b.append("}").toString();
     }
 }

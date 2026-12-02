@@ -456,13 +456,39 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     if types is None:
         types = list(VIEW_TYPES)
 
+    # ★ 2026-12-02：源码合法性必须**透传到视图告警**。
+    #   此前导出器只把 issues 的个数当统计值、无人消费 ⇒ 语法错静默 → 残缺 AST →
+    #   视图「少了边」，只能被误读成投影缺陷（上一轮就是这样误判去补启发式的）。
+    #   现在先告诉用户真因：第几行、什么错；视图缺边是**结果**不是病因。
+    _issues = parsed.get("parse_issues") or []
+    _icount = parsed.get("issue_count")
+    _unres = parsed.get("unresolved") or {}
+    src_warn = ""
+    if _issues:
+        _f = _issues[0] or {}
+        src_warn = ("源码存在 %s 处语法/语义错误（首条：第 %s 行 %s）——"
+                    "出错的写法会让相关关系在 AST 里消失，视图缺失的边请先修源码"
+                    % (_icount if isinstance(_icount, int) and _icount >= 0 else len(_issues),
+                       _f.get("line") or "?", str(_f.get("message") or "")[:100]))
+    elif _unres:
+        src_warn = ("源码有 %d 处引用无法解析（%s）——常见原因是 satisfy/perform/"
+                    "allocate 引用了 definition 而非 usage"
+                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values()),
+                       ", ".join(sorted(_unres)[:4])))
+
     views = {}
     for vt in types:
         if vt not in VIEW_TYPES:
             continue
-        nodes, edges, warnings = _project(vt, entities, rels, None)
+        nodes, edges, warnings = _project(vt, entities, rels, None,
+                                          allow_chain=not bool(_issues))
+        if src_warn:
+            warnings = [src_warn] + list(warnings or [])
         views[vt] = _finalize(vt, nodes, edges, warnings)
-    return {"parsed": {"nodes": len(entities), "edges": len(rels)}, "views": views, "intent": intent}
+    return {"parsed": {"nodes": len(entities), "edges": len(rels)}, "views": views,
+            "intent": intent,
+            "issue_count": _icount if isinstance(_icount, int) else len(_issues),
+            "issues": _issues, "unresolved": _unres}
 
 
 # 意图识别 → 视图类型映射（AI 建模按意图只输出匹配视图，避免全量 10 图噪音）
@@ -606,8 +632,14 @@ def _finalize(view_type: str, nodes: list, edges: list, warnings: list) -> dict:
     }
 
 
-def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
-    """各视图类型投影：返回 (nodes, edges, warnings)。"""
+def _project(view_type: str, entities: list, rels: list, conn,
+             allow_chain: bool = True) -> tuple:
+    """各视图类型投影：返回 (nodes, edges, warnings)。
+
+    :param allow_chain: ACT 在「没有显式控制流边」时是否允许按文档序补
+        开始→动作→结束 主链。**源码本身有语法错时传 False** —— 那种情况下补出来的
+        链是「把解析失败画成流程」，会掩盖真因（2026-12-02）。
+    """
     warnings = []
     emap = {e["id"]: e for e in entities}
     # 关系仅保留两端都在实体集内的
@@ -714,8 +746,9 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
             sel.append(ctl)
             return cid
 
-        actions = [e for e in sel if _elem_kind(e) == "action"]
-        if actions:
+        actions = [e for e in sel if _elem_kind(e) == "action"
+                   and not (e.get("properties") or {}).get("is_definition")]
+        if actions and allow_chain:
             aid = {e["id"] for e in actions}
             # 显式边构成的局部顺序：按出度分层（Kahn 拓扑），确定性同层按原序。
             explicit = [(e["source"], e["target"]) for e in edges
