@@ -191,6 +191,7 @@ REL_KIND_MAP = {
     "flow": "flow",
     "FLOW": "flow",
     "流向": "flow",
+    "控制流": "flow",       # parser 恢复的活动控制流（SuccessionAsUsage）
     "顺序": "flow",
     "验证": "verify",
     "verify": "verify",
@@ -336,7 +337,7 @@ def _elem_kind(entity: dict) -> str:
     pk = props.get("kind") or props.get("entity_type") or ""
     _prop_map = {"lifeline": "lifeline", "use_case": "usecase", "actor": "actor",
                  "state": "state", "constraint": "constraint", "package": "package",
-                 "action": "action", "port": "port", "part": "part",
+                 "action": "action", "control": "control", "port": "port", "part": "part",
                  "requirement": "requirement", "block": "block", "attribute": "attribute",
                  "parameter": "parameter", "item": "item", "interface": "interface",
                  "occurrence": "occurrence", "event": "event", "data": "data",
@@ -681,12 +682,48 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
         return [_view_node(e) for e in sel], edges, warnings
 
     if view_type == "ACT":
-        sel = [e for e in entities if _elem_kind(e) == "action"]
+        sel = [e for e in entities if _elem_kind(e) in ("action", "control")]
         edges = []
         for r in valid_rels:
             k = _edge_kind(r["type"])
-            if k in ("flow", "dependency"):
+            if k in ("flow", "controlflow", "succession", "dependency"):
                 edges.append(_edge(emap[r["source"]], emap[r["target"]], k, r))
+        # 2026-12-01（视图规范：活动图必须是正式流程，不是孤立动作方块）：
+        # OMG AST 导出层会丢掉 `flow a -> b` 的端点（FlowUsage 无 containment 子），
+        # 因此即便源码写了控制流也可能解析出 0 条边 ⇒ 投影层按**文档序**补全
+        # 「开始 → 动作1 → … → 动作N → 结束」主链，已有显式边（如 then done）
+        # 保留并跳过重复，孤立节点不再出现。异常分支由 decide/分支边单独表达。
+        sel_ids = {e["id"] for e in sel}
+        linked = {(e.get("source"), e.get("target")) for e in edges}
+
+        def _ensure_ctl_node(name):
+            for e in sel:
+                if e["name"] == name:
+                    return e["id"]
+            ctl = {"id": name, "name": name, "entity_type": "控制节点",
+                   "properties": {"kind": "control"}}
+            sel.append(ctl)
+            sel_ids.add(name)
+            emap[name] = ctl
+            return name
+
+        actions = [e for e in sel if _elem_kind(e) == "action"]
+        if actions:
+            seq = [e["id"] for e in actions]
+            if "开始" in sel_ids:
+                seq.insert(0, "开始")
+            else:
+                seq.insert(0, _ensure_ctl_node("开始"))
+            if "结束" not in sel_ids:
+                _ensure_ctl_node("结束")
+            seq.append("结束")
+            # 已有显式边（如 then done）保留；文档序链只补缺失段，重复由 linked 跳过。
+            for a, b in zip(seq, seq[1:]):
+                if (a, b) in linked:
+                    continue
+                edges.append({"source": a, "target": b, "kind": "flow",
+                              "type": "控制流", "label": ""})
+                linked.add((a, b))
         return [_view_node(e) for e in sel], edges, warnings
 
     if view_type == "SEQ":

@@ -65,6 +65,7 @@ _REL_CONNECT = "连接"
 _REL_SATISFY = "满足"
 _REL_GENERAL = "泛化"
 _REL_TYPE = "类型"
+_REL_CONTROL = "控制流"    # 活动图控制流（FlowUsage/SuccessionAsUsage，2026-12-01）
 
 
 def available() -> bool:
@@ -287,6 +288,85 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                     who = _resolve_leaf(ast, t, out)
                     break
             add(nm(who), nm(req), _REL_SATISFY, {"sysml": "satisfy"})
+
+    # ── 2b) 活动控制流（2026-12-01，视图规范：活动图必须是「正式的流程」）──────────
+    #   AST 实证（FlowProbe 探针）：
+    #   · `then done;` / `then X;` = **SuccessionAsUsage**：named `source` 端点可解析
+    #     （按名回查语义节点）；匿名 connectorEnd（earlier/laterOccurrence）= 隐式 done/承接。
+    #   · `first start;` = 只有匿名 earlierOccurrence 的 SuccessionAsUsage ⇒ 存在显式开始。
+    #   · `flow a -> b;` = **FlowUsage：端点在本导出中完全丢失**（无 containment 子、
+    #     resolve 引用全空）——无法恢复方向，留待升级导出器；顺序语义由投影层
+    #     （view_generator.ACT 的文档序链）兜底成 开始→动作→…→结束。
+    _CTL_TYPES = ("SuccessionAsUsage", "ControlFlow", "Succession")
+    _named = {nd["name"] for nd in nodes}          # 语义节点名集合（O(1) 名字回查）
+    nodes_name_set = set(_named)
+    _ctl_virtual = set()                           # 虚拟控制节点（开始/结束，去重）
+
+    def _ctl_named(t):
+        """端点引用 → 语义节点名（直接名或一层 featureTarget/member 名命中）；否则 None。"""
+        nd = nmap.get(t) or {}
+        cand = [nd.get("name")]
+        seen = {t}
+        stack = [t]
+        while stack and not any(c and c in _named for c in cand):
+            cur = stack.pop()
+            for r, tt in out.get(cur, ()):
+                if tt in seen:
+                    continue
+                seen.add(tt)
+                tn = (nmap.get(tt) or {}).get("name")
+                if tn:
+                    cand.append(tn)
+                if r in _TRAVERSE_REFS:
+                    stack.append(tt)
+        for c in cand:
+            if c and c in _named:
+                return c
+        return None
+
+    _ctl_has_start = False
+    for n in ast["nodes"]:
+        if n["type"] not in _CTL_TYPES:
+            continue
+        named_src = named_tgt = None
+        has_anon = False
+        seen_end = set()
+        for r, t in out.get(n["id"], ()):
+            if t in seen_end:
+                continue
+            # 只看端点语义的引用名；earlier/laterOccurrence 是匿名承接端
+            if r in ("source", "target", "connectorEnd", "endFeature", "featureTarget"):
+                seen_end.add(t)
+                tgt = nmap.get(t) or {}
+                nmv = (tgt.get("name") or "")
+                if nmv in ("earlierOccurrence", "laterOccurrence", ""):
+                    has_anon = True          # 匿名端：隐式 start / done
+                    continue
+                resolved = _ctl_named(t)
+                if r == "source":
+                    named_src = resolved or named_src
+                elif r == "target":
+                    named_tgt = resolved or named_tgt
+        if named_src and named_tgt:
+            add(named_src, named_tgt, _REL_CONTROL, {"sysml": n["type"]})
+        elif named_src:
+            # `then done;`：源动作 → 虚拟结束
+            if "结束" not in nodes_name_set:
+                _ctl_virtual.add("结束")
+            add(named_src, "结束", _REL_CONTROL, {"sysml": n["type"]})
+        elif has_anon and not named_src:
+            # `first start;`：显式开始存在（匿名 earlierOccurrence）
+            _ctl_has_start = True
+
+    if _ctl_has_start:
+        _ctl_virtual.add("开始")
+
+    # ── 3) 虚拟控制节点并入节点集（与语义节点同名时不重复建）─────────────────────
+    for vn in sorted(_ctl_virtual):
+        if vn not in nodes_name_set:
+            nodes.append({"name": vn, "entity_type": "控制节点",
+                          "properties": {"kind": "control"}, "def_id": vn})
+
 
     # 同一对 (source, target, relation) 只留一条：EMF 的 `feature` / `ownedMember` / `owned`
     # 会指向同一个成员（Membership 中间对象导致），不去重会让每个组合重复 2~3 次。
