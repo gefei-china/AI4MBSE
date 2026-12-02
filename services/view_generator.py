@@ -779,11 +779,17 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
         return [_view_node(e) for e in sel], edges, warnings
 
     if view_type == "PAR":
-        sel = [e for e in entities if _elem_kind(e) in ("constraint", "parameter")]
+        # 2026-12-02：参数图 = 约束 + 参数（attribute 即参数位）。此前只选
+        # constraint/parameter ⇒ `bind s.x = c.y` 的 x/y 两端（attribute）被排除
+        # ⇒ 即便解析器恢复了 bind 边，投影层也因端点不在 sel 而全部丢弃。
+        sel = [e for e in entities
+               if _elem_kind(e) in ("constraint", "parameter", "attribute")]
+        sel_ids = {e["id"] for e in sel}
         edges = []
         for r in valid_rels:
             k = _edge_kind(r["type"])
-            if k in ("bind", "dependency", "flow"):
+            if k in ("bind", "dependency", "flow") \
+                    and r["source"] in sel_ids and r["target"] in sel_ids:
                 edges.append(_edge(emap[r["source"]], emap[r["target"]], k, r))
         return [_view_node(e) for e in sel], edges, warnings
 

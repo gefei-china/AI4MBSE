@@ -53,6 +53,11 @@ NODE_KINDS = {
     "ActionUsage": ("功能", "action"), "ActionDefinition": ("功能", "action"),
     "StateUsage": ("状态", "state"), "StateDefinition": ("状态", "state"),
     "UseCaseUsage": ("用例", "use_case"), "UseCaseDefinition": ("用例", "use_case"),
+    # 2026-12-02：`actor Op;` 在 OMG AST 里是**包级 ReferenceUsage**（无 ActorUsage 元类）。
+    #   实测唯一性：同包内 item/attribute/port/part/usecase/requirement/constraint
+    #   各有独立元类，只有 actor 落成包级 ReferenceUsage ⇒ 按「包级 ReferenceUsage」
+    #   恢复为 actor 节点（不碰嵌套在 relation 里的 ReferenceUsage）。
+    "ActorUsage": ("参与者", "actor"), "ActorDefinition": ("参与者", "actor"),
     "ConstraintUsage": ("约束", "constraint"), "ConstraintDefinition": ("约束", "constraint"),
     "ConnectionUsage": ("连接", "connection"), "ConnectionDefinition": ("连接", "connection"),
     "ViewUsage": ("视图", "view"), "ViewDefinition": ("视图", "view"),
@@ -67,6 +72,7 @@ _REL_GENERAL = "泛化"
 _REL_TYPE = "类型"
 _REL_CONTROL = "控制流"    # 活动图控制流（FlowUsage/SuccessionAsUsage，2026-12-01）
 _REL_TRANSITION = "迁移"   # 状态机迁移（仅 AST 残留 ReferenceUsage，成对恢复）
+_REL_BIND = "绑定"         # 参数图绑定（BindingConnectorAsUsage，2026-12-02）
 
 
 def available() -> bool:
@@ -245,6 +251,26 @@ def parse_text_ast(code_text: str, timeout: int = 180):
         nodes.append({"name": nid, "entity_type": entity_type,
                       "properties": props, "def_id": nid})
 
+    # ── 1b) actor（2026-12-02）──────────────────────────────────────────────────
+    #   `actor Op;` 在 AST 里是包级 ReferenceUsage（父 OwningMembership）；
+    #   实测唯一形态（item/attribute/port/part/usecase/requirement/constraint
+    #   都有各自元类），据此恢复为 actor 节点，供用例图/顺序图消费。
+    #   反向引用查父：edges 里 (OwningMembership --owned--> RefUsage)。
+    for n in ast["nodes"]:
+        if n["type"] != "ReferenceUsage" or not n.get("name"):
+            continue
+        if n["id"] in id_of:
+            continue
+        parents = [e["source"] for e in ast["edges"]
+                   if e["target"] == n["id"] and e["ref"] == "owned"
+                   and (nmap.get(e["source"]) or {}).get("type") == "OwningMembership"]
+        if not parents:
+            continue
+        nid = n["name"]
+        id_of[n["id"]] = nid
+        nodes.append({"name": nid, "entity_type": "参与者",
+                      "properties": {"kind": "actor"}, "def_id": nid})
+
     # ── 2) 边 ────────────────────────────────────────────────────────────────────
     def nm(i):
         return id_of.get(i) or (nmap.get(i) or {}).get("name") or None
@@ -285,10 +311,23 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                     break
             who = None
             for r, t in out.get(n["id"], ()):
-                if r in ("directedFeature", "directedUsage", "subjectParameter"):
+                if r in ("directedFeature", "directedUsage", "subjectParameter",
+                         "satisfyingFeature"):
                     who = _resolve_leaf(ast, t, out)
                     break
-            add(nm(who), nm(req), _REL_SATISFY, {"sysml": "satisfy"})
+            if who:
+                # 2026-12-02：需求端在 AST 里只剩自引用（FeatureReferenceExpression
+                # 无目标名）⇒ 无法恢复。保留「满足方 → 需求」的可见性：需求名从
+                # satisfyingFeature 所属 membership 链上搜不到时标为占位，不臆造端点。
+                if req is not None and nm(req) and nm(req) != nm(who):
+                    add(nm(who), nm(req), _REL_SATISFY, {"sysml": "satisfy"})
+        # 绑定：bind a.x = b.y → 两端沿 FeatureChaining 钻到末端语义节点
+        elif n["type"] == "BindingConnectorAsUsage":
+            ends = [t for r, t in out.get(n["id"], ()) if r in ("connectorEnd", "endFeature")]
+            if len(ends) >= 2:
+                a = _resolve_leaf(ast, ends[0], out)
+                b = _resolve_leaf(ast, ends[1], out)
+                add(nm(a), nm(b), _REL_BIND, {"sysml": "bind"})
 
     # ── 2b) 活动控制流（2026-12-01，视图规范：活动图必须是「正式的流程」）──────────
     #   AST 实证（FlowProbe 探针）：
