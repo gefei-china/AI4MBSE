@@ -39,6 +39,30 @@ public class SysMLAstExport {
     static boolean truncated = false;
     /** 未解析引用统计：refName → [次数, 首个样本]。仅统计**目标仍在代理态**的引用。 */
     static java.util.LinkedHashMap<String, Object[]> UNRESOLVED = new java.util.LinkedHashMap<>();
+    /**
+     * 解析失败统计：refName → 次数。
+     *
+     * 2026-12-02 OCR 复核：`eGet(ref,true)` 抛异常时回落 false 会**悄悄退回**
+     * 「派生引用停在代理态」的旧行为 —— 症状与本次要修的缺陷一模一样，却一条
+     * 痕迹都不留。回落本身必须保留（单条怪引用不该毁掉整份导出），但必须计数
+     * 上报，上层才能区分「关系确实不存在」与「这条引用解析失败了」。
+     */
+    static java.util.LinkedHashMap<String, Integer> RESOLVE_FAILED = new java.util.LinkedHashMap<>();
+    /**
+     * 库外端点边（2026-12-02）：目标**已解析**但不在第一遍包含树里 ⇒ 标准库元素
+     * （`first start` / `then done` 的 start/done 就是 Actions 库元素）。
+     *
+     * 必须与「引用彻底解不开（代理）」分开记：前者是**合法端点**，上层据此补
+     * 虚拟「开始/结束」节点是对的；后者是源码写错，补节点就是臆造。旧实现两者
+     * 都返回 None，上层只能二选一 —— OCR 指出这正是「幻觉连线」的入口。
+     * 只对控制流骨架用到的那几个引用名采集，避免把 type/子类化等库引用灌进来。
+     */
+    static final java.util.LinkedHashSet<String> EXT_REFS = new java.util.LinkedHashSet<>(
+            java.util.Arrays.asList("target", "subsettedFeature", "referencedFeature",
+                                    "featureTarget", "memberElement", "ownedMemberElement"));
+    static final int MAX_EXT = 5000;
+    static StringBuilder EXTERNAL = new StringBuilder();
+    static int extSeq = 0;
     /** 第一遍收集到的全部元素（按包含序），供第二遍统一处理引用 —— 避免引用早于目标被访问。 */
     static List<EObject> ALL = new ArrayList<>();
 
@@ -145,8 +169,10 @@ public class SysMLAstExport {
                     + ",\"issues\":" + issues
                     + ",\"issueDetails\":" + issuesJson
                     + ",\"unresolved\":" + unresolvedJson()
+                    + ",\"resolveFailed\":" + resolveFailedJson()
                     + ",\"truncated\":" + truncated
-                    + ",\"nodes\":[" + nodes + "],\"edges\":[" + edges + "]}");
+                    + ",\"nodes\":[" + nodes + "],\"edges\":[" + edges + "]"
+                    + ",\"external\":[" + EXTERNAL + "]}");
         } catch (Throwable t) {
             System.out.println("{\"ok\":false,\"error\":\"" + esc(String.valueOf(t)) + "\"}");
         }
@@ -190,14 +216,27 @@ public class SysMLAstExport {
             //   **派生引用**，resolve=false 时派生链只拿到未解析代理（eProxyURI
             //   形如 `1.sysml#|1`）⇒ 端点全部消失，视图看起来「没有这条关系」。
             //   解析后目标若仍在库外（标准库元素）由 addRef 丢弃，输出体积不变。
+            //   ⚠️ 性能实测（2026-12-02 OCR 质疑「eager resolve 拖慢导出」）：
+            //     同一份 204 行真机代码，resolve=true 7.6/8.0s vs resolve=false
+            //     7.6/8.3s —— 差异在噪声内。原因是 `si.parse()` 本来就把整个模型
+            //     （含标准库）解析完了，这里只是取已解析的结果；固定开销（JVM 启动
+            //     + loadLibrary + validate）≈4.9s 才是大头。大模型另有 MAX_NODES
+            //     与边数上限约束，不会因本改动放大。
             try {
                 v = o.eGet(ref, true);
-            } catch (Throwable t) {
+            } catch (RuntimeException t) {
+                // OCR 复核整改：只接 RuntimeException（解析期的正常失败形态），不再 catch
+                // Throwable —— 那会把 StackOverflowError 一起吞掉并悄悄降级。这里额外
+                // 单列 StackOverflowError（深代理链是已知风险），且**必须计数**。
+                noteResolveFailed(ref.getName());
                 try {
                     v = o.eGet(ref, false);
-                } catch (Throwable t2) {
+                } catch (RuntimeException t2) {
                     continue;
                 }
+            } catch (StackOverflowError so) {
+                noteResolveFailed(ref.getName());
+                continue;
             }
             if (v == null) continue;
             if (v instanceof List) {
@@ -220,7 +259,17 @@ public class SysMLAstExport {
             noteUnresolved(s, t, refName);
             return;
         }
-        if (!IDS.containsKey(t)) return;                // 目标未在第一遍收进包含树 → 不产出悬空边
+        if (!IDS.containsKey(t)) {
+            // 目标已解析但不在包含树里 ⇒ 标准库元素。只对控制流骨架的引用名留痕，
+            // 且用独立的 external 数组（不混进 edges，避免污染常规关系统计）。
+            if (EXT_REFS.contains(refName) && extSeq < MAX_EXT) {
+                if (EXTERNAL.length() > 0) EXTERNAL.append(",");
+                EXTERNAL.append("{\"source\":\"").append(id(s))
+                        .append("\",\"ref\":\"").append(esc(refName))
+                        .append("\",\"target\":\"ext").append(++extSeq).append("\"}");
+            }
+            return;                                    // 不产出悬空边
+        }
         if (edges.length() > 0) edges.append(",");
         edges.append("{\"source\":\"").append(id(s))
              .append("\",\"target\":\"").append(id(t))
@@ -239,6 +288,23 @@ public class SysMLAstExport {
             UNRESOLVED.put(refName, slot);
         }
         slot[0] = ((Integer) slot[0]) + 1;
+    }
+
+    static void noteResolveFailed(String refName) {
+        Integer c = RESOLVE_FAILED.get(refName);
+        RESOLVE_FAILED.put(refName, c == null ? 1 : c + 1);
+    }
+
+    static String resolveFailedJson() {
+        if (RESOLVE_FAILED.isEmpty()) return "{}";
+        StringBuilder b = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, Integer> e : RESOLVE_FAILED.entrySet()) {
+            if (!first) b.append(",");
+            first = false;
+            b.append("\"").append(esc(e.getKey())).append("\":").append(e.getValue());
+        }
+        return b.append("}").toString();
     }
 
     static String unresolvedJson() {

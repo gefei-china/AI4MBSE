@@ -463,6 +463,14 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
     _issues = parsed.get("parse_issues") or []
     _icount = parsed.get("issue_count")
     _unres = parsed.get("unresolved") or {}
+    _rfail = parsed.get("resolve_failed") or {}
+    # ★ 2026-12-02 OCR 复核：判定「源码可信吗」不能只看 issueDetails 非空。
+    #   导出器在校验器抛异常时给 issue_count = -1（**未知**），此时 details 必为空；
+    #   旧写法把「未知」当成「干净」⇒ 既不告警、又照旧补链，等于把这次要消灭的
+    #   「解析问题被补链掩盖」原样放回来了。未知与脏一律按**不可信**处理
+    #   （宁可无边不臆造）；只有明确 issue_count == 0 才允许补链。
+    _known_clean = (isinstance(_icount, int) and _icount == 0)
+    _src_dirty = bool(_issues) or not _known_clean
     src_warn = ""
     if _issues:
         _f = _issues[0] or {}
@@ -470,25 +478,29 @@ def generate_views_from_sysml(code_text: str, view_types: list | None = None, in
                     "出错的写法会让相关关系在 AST 里消失，视图缺失的边请先修源码"
                     % (_icount if isinstance(_icount, int) and _icount >= 0 else len(_issues),
                        _f.get("line") or "?", str(_f.get("message") or "")[:100]))
-    elif _unres:
+    elif not _known_clean:
+        src_warn = ("源码未通过校验且拿不到错误明细（校验器不可用或超时，issue_count=%s）——"
+                    "无法确认模型合法，视图已按「不做补链」处理" % (_icount,))
+    elif _unres or _rfail:
         src_warn = ("源码有 %d 处引用无法解析（%s）——常见原因是 satisfy/perform/"
                     "allocate 引用了 definition 而非 usage"
-                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values()),
-                       ", ".join(sorted(_unres)[:4])))
+                    % (sum(int((v or {}).get("count") or 0) for v in _unres.values())
+                       + sum(int(v or 0) for v in _rfail.values()),
+                       ", ".join(sorted(set(list(_unres) + list(_rfail)))[:4])))
 
     views = {}
     for vt in types:
         if vt not in VIEW_TYPES:
             continue
         nodes, edges, warnings = _project(vt, entities, rels, None,
-                                          allow_chain=not bool(_issues))
+                                          allow_chain=not _src_dirty)
         if src_warn:
             warnings = [src_warn] + list(warnings or [])
         views[vt] = _finalize(vt, nodes, edges, warnings)
     return {"parsed": {"nodes": len(entities), "edges": len(rels)}, "views": views,
             "intent": intent,
             "issue_count": _icount if isinstance(_icount, int) else len(_issues),
-            "issues": _issues, "unresolved": _unres}
+            "issues": _issues, "unresolved": _unres, "resolve_failed": _rfail}
 
 
 # 意图识别 → 视图类型映射（AI 建模按意图只输出匹配视图，避免全量 10 图噪音）
@@ -716,6 +728,14 @@ def _project(view_type: str, entities: list, rels: list, conn,
 
     if view_type == "ACT":
         sel = [e for e in entities if _elem_kind(e) in ("action", "control")]
+        # ★ 2026-12-02 OCR：`action def F { … }` 这类**定义**不是流程步骤。
+        #   上一版只在补链时把它排除，节点仍留在 sel 里 ⇒ 视图里多出一个零边的
+        #   孤立方块「F」，正是这次要消除的症状（实测 `action def transmitFlow`
+        #   被画成游离框）。定义在这里**整体剔除**：它既不是步骤，也不该占画面。
+        #   动作/状态的历史使用关系仍由 BDD/IBD 表达（定义在那里是正主）。
+        sel = [e for e in sel
+               if _elem_kind(e) != "action"
+               or not (e.get("properties") or {}).get("is_definition")]
         edges = []
         for r in valid_rels:
             k = _edge_kind(r["type"])

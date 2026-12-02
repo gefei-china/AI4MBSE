@@ -217,6 +217,16 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     out = {}
     for e in ast["edges"]:
         out.setdefault(e["source"], []).append((e["ref"], e["target"]))
+    # 库外端点（导出器 2026-12-02 起单独给出）：source → [ref, ...]。目标 id 形如
+    # "ext1"，**不在本资源节点表里**。用它把两种「端点解析不出来」分开：
+    #   有 external 记录 ⇒ 端点是标准库元素（start/done），补虚拟节点是对的；
+    #   没有       ⇒ 引用根本解不开（源码错），绝不能补 —— 否则就是"幻觉连线"。
+    _EXT_BY_SRC = {}
+    for _x in (ast.get("external") or []):
+        try:
+            _EXT_BY_SRC.setdefault(_x["source"], []).append(_x["ref"])
+        except (KeyError, TypeError):
+            continue
 
     # ── 1) 节点：只收语义元素，且必须有名字（匿名元素只是语法骨架）─────────────────
     #    端口**不独立成节点**（规范 7.12：端口是部件边界特征），只挂到所属部件
@@ -367,27 +377,59 @@ def parse_text_ast(code_text: str, timeout: int = 180):
 
     _LEAF_REFS = ("owned", "memberElement", "ownedMemberElement",
                   "target", "subsettedFeature", "referencedFeature", "featureTarget")
+    # 库外端点哨兵：与「解不开(None)」严格区分，见 _leaf_of 文档。
+    _EXT = "\x00EXT"
 
     def _leaf_of(start):
-        """语法骨架（Membership / ReferenceUsage …）→ **语义节点 id**；不唯一则不猜。"""
-        cur, seen = start, {start}
+        """语法骨架（Membership / ReferenceUsage …）→ 语义节点 id。
+
+        返回三种值，**必须区分**（2026-12-02 OCR 复核整改）：
+          · 语义节点 id   —— 唯一候选，认；
+          · `_EXT` 哨兵   —— 链尾落在**库外**（导出器记录了 external）⇒ 合法端点，
+                            上层可补虚拟「开始/结束」；
+          · `None`        —— 解不开 / 有多个候选（歧义）⇒ 不猜、不补。
+
+        旧实现有两个真缺陷（同一段代码各一处）：
+          ① 取 `out` 里**第一个**命中就返回 —— `out` 是 EMF 引用遍历序，不保证
+             源码序，于是端点靠遍历顺序决定（与 `_slot_leaf` 文档里"不能靠边序"
+             自相矛盾）；`ReferenceSubsetting` 同时暴露 target/subsettedFeature 时
+             会随机二选一。
+          ② 一条链走不通就返回 None，不再试兄弟分支 ⇒ 明明可解得开的端点被报成
+             缺失，随后又被补成 开始/结束 幻影节点。
+        改法：BFS 收**全部**可达语义候选，去重后只有一个才返回；顺带记下途中是否
+        走到库外。
+        """
+        seen, frontier = {start}, [start]
+        cands, saw_ext = [], False
         for _ in range(8):
-            nd = nmap.get(cur) or {}
-            if cur != start and NODE_KINDS.get(nd.get("type")) and nd.get("name"):
-                return cur
-            nxt = None
-            for r, t in out.get(cur, ()):
-                if t in seen or r not in _LEAF_REFS:
-                    continue
-                tn = nmap.get(t) or {}
-                if NODE_KINDS.get(tn.get("type")) and tn.get("name"):
-                    return t
-                if nxt is None:
-                    nxt = t
-            if nxt is None:
-                return None
-            seen.add(cur)
-            cur = nxt
+            if not frontier:
+                break
+            nxt = []
+            for cur in frontier:
+                nd = nmap.get(cur) or {}
+                if cur != start and NODE_KINDS.get(nd.get("type")) and nd.get("name"):
+                    cands.append(cur)
+                    continue                      # 语义节点是终点，不再往下穿
+                if _EXT_BY_SRC.get(cur):
+                    saw_ext = True
+                for r, t in out.get(cur, ()):
+                    if t in seen or r not in _LEAF_REFS:
+                        continue
+                    seen.add(t)
+                    tn = nmap.get(t) or {}
+                    if NODE_KINDS.get(tn.get("type")) and tn.get("name"):
+                        cands.append(t)           # 直接命中，同样不再往下
+                    else:
+                        nxt.append(t)
+            frontier = nxt
+        uniq = []
+        for c in cands:
+            if c not in uniq:
+                uniq.append(c)
+        if len(uniq) == 1:
+            return uniq[0]
+        if not uniq and saw_ext:
+            return _EXT
         return None
 
     def _slot_leaf(mid):
@@ -411,6 +453,12 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     # 源端在 TransitionUsage 的 Membership 上）⇒ 先排掉，否则会多出「开始→状态」的假边。
     # 注意嵌套路径是 TransitionUsage --owned--> OwningMembership --owned--> SuccessionAsUsage，
     # 只查一层会漏，必须按 owned 边做一次下行。
+    # ★ 下行的**边界**必须限定在语法骨架内（OCR 复核整改）：旧实现把 owned 子树**全部**
+    #   压栈，于是迁移的 guard/effect 里若带 `first … then …`，那些**合法**的活动控制流
+    #   也会被当成"迁移内嵌"而整条丢掉 —— 静默漏边比假边更难发现。
+    _SKELETON = ("Membership", "OwningMembership", "EndFeatureMembership",
+                 "ParameterMembership", "FeatureMembership", "SuccessionAsUsage",
+                 "Succession", "ControlFlow")
     _kids = {}
     for e in ast["edges"]:
         if e["ref"] == "owned":
@@ -421,16 +469,18 @@ def parse_text_ast(code_text: str, timeout: int = 180):
         cur = _stack.pop()
         for c in _kids.get(cur, ()):
             cn = nmap.get(c) or {}
-            if cn.get("type") in _CTL_TYPES:
+            ct = cn.get("type")
+            if ct in _CTL_TYPES:
                 _nested_ctl.add(c)
-            _stack.append(c)
+            if ct in _SKELETON:          # 只沿语法骨架下行，不穿进语义元素子树
+                _stack.append(c)
 
     for n in ast["nodes"]:
         if n["type"] in _CTL_TYPES:
             if n["id"] in _nested_ctl:
                 continue
             src = tgt = None
-            miss_src = miss_tgt = False
+            ext_src = ext_tgt = False
             for r, c in out.get(n["id"], ()):
                 if r != "owned":
                     continue
@@ -440,19 +490,21 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                     continue
                 slot, leaf = _slot_leaf(c)
                 if slot == "earlier":
-                    if leaf and src is None:
+                    if leaf == _EXT:
+                        ext_src = True          # 库外端点（`first start`）⇒ 补「开始」是对的
+                    elif leaf and src is None:
                         src = nm(leaf)
-                    elif not leaf:
-                        miss_src = True
                 elif slot == "later":
-                    if leaf and tgt is None:
+                    if leaf == _EXT:
+                        ext_tgt = True
+                    elif leaf and tgt is None:
                         tgt = nm(leaf)
-                    elif not leaf:
-                        miss_tgt = True
-            if miss_src and tgt:
+            # ★ 只有**确认**是库外端点才补虚拟节点。`leaf is None`（解不开 / 歧义）
+            #   一律不补 —— 那是源码有错，补出来就是 OCR 指出的"幻觉连线"。
+            if ext_src and tgt:
                 src = "开始"
                 _ctl_virtual.add("开始")
-            if miss_tgt and src:
+            if ext_tgt and src:
                 tgt = "结束"
                 _ctl_virtual.add("结束")
             if src and tgt and src != tgt:
@@ -460,28 +512,66 @@ def parse_text_ast(code_text: str, timeout: int = 180):
         elif n["type"] == "TransitionUsage":
             # 源状态挂在 Membership.memberElement 上；目标状态在嵌套 SuccessionAsUsage
             # 的 laterOccurrence 里（源侧在同一条 succession 上通常缺省）。
-            cand = []
-            for r, c in out.get(n["id"], ()):
-                if r != "owned":
-                    continue
-                cn = nmap.get(c) or {}
-                if cn.get("type") in _CTL_TYPES:
-                    for r2, c2 in out.get(c, ()):
-                        if r2 != "owned":
-                            continue
-                        slot2, leaf2 = _slot_leaf(c2)
-                        if leaf2 and slot2 != "earlier":
-                            cand.append(nm(leaf2))
-                elif cn.get("type") in ("Membership", "OwningMembership", "ParameterMembership"):
+            # ★ OCR 复核整改：旧实现把两端塞进一个 `cand` 列表，再按 `uniq[0]→uniq[1]`
+            #   定方向 —— 而 `cand` 的填充顺序就是 EMF 引用遍历序（正是 `_slot_leaf`
+            #   文档里说「不保证源码序」的那个序）。一旦嵌套 Succession 被先遍历到，
+            #   迁移边就会**反向**发出，状态机静默错向。
+            #
+            #   实测骨架（探针 2026-12-02，`transition first idle then transmitting`）：
+            #     TransitionUsage --owned--> Membership(空)
+            #                    --owned--> ParameterMembership→ReferenceUsage(linkSource)
+            #                    --owned--> OwningMembership --owned--> SuccessionAsUsage
+            #                                 --owned--> EndFeatureMembership(earlierOccurrence)
+            #                                 --owned--> EndFeatureMembership(laterOccurrence)
+            #   ⇒ 两个槽位**都在**，方向直接读槽位名即可，不必靠成员类型或遍历序。
+            #     （也说明「谁是 Membership 谁是源」是错的判据：目标链包在
+            #     OwningMembership 里，按类型分会把目标当源。）
+            src_l = tgt_l = None
+
+            def _succs_of(tu_id):
+                """TU 子树里的 SuccessionAsUsage（直接挂 或 包一层 OwningMembership）。"""
+                found = []
+                for r, c in out.get(tu_id, ()):
+                    if r != "owned":
+                        continue
+                    if (nmap.get(c) or {}).get("type") in _CTL_TYPES:
+                        found.append(c)
+                    else:
+                        for r2, c2 in out.get(c, ()):
+                            if r2 == "owned" and (nmap.get(c2) or {}).get("type") in _CTL_TYPES:
+                                found.append(c2)
+                return found
+
+            for succ in _succs_of(n["id"]):
+                for r2, c2 in out.get(succ, ()):
+                    if r2 != "owned":
+                        continue
+                    slot2, leaf2 = _slot_leaf(c2)
+                    if not leaf2 or leaf2 == _EXT:
+                        continue                      # 库外/解不开：不猜端点
+                    if slot2 == "earlier" and src_l is None:
+                        src_l = nm(leaf2)
+                    elif slot2 == "later" and tgt_l is None:
+                        tgt_l = nm(leaf2)
+            # 槽位拿不到源端（某些写法把源挂在 Membership.memberElement 上）时回落，
+            # 但要排掉「这一支其实是 succession 链」的情况。
+            if src_l is None:
+                for r, c in out.get(n["id"], ()):
+                    if r != "owned":
+                        continue
+                    cn = nmap.get(c) or {}
+                    if cn.get("type") not in ("Membership", "OwningMembership",
+                                              "ParameterMembership", "FeatureMembership"):
+                        continue
+                    if any(r2 == "owned" and (nmap.get(c2) or {}).get("type") in _CTL_TYPES
+                           for r2, c2 in out.get(c, ())):
+                        continue
                     leaf = _leaf_of(c)
-                    if leaf:
-                        cand.append(nm(leaf))
-            uniq = []
-            for x in cand:
-                if x and x not in uniq:
-                    uniq.append(x)
-            if len(uniq) >= 2:
-                add(uniq[0], uniq[1], _REL_TRANSITION, {"sysml": "TransitionUsage"})
+                    if leaf and leaf != _EXT:
+                        src_l = nm(leaf)
+                        break
+            if src_l and tgt_l and src_l != tgt_l:
+                add(src_l, tgt_l, _REL_TRANSITION, {"sysml": "TransitionUsage"})
 
     # ── 3) 虚拟控制节点并入节点集（与语义节点同名时不重复建）─────────────────────
     for vn in sorted(_ctl_virtual):
@@ -504,4 +594,6 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     return {"nodes": nodes, "edges": list(seen_e.values()),
             "issue_count": ast.get("issues") if isinstance(ast.get("issues"), int) else -1,
             "parse_issues": ast.get("issueDetails") or [],
-            "unresolved": ast.get("unresolved") or {}}
+            "unresolved": ast.get("unresolved") or {},
+            "resolve_failed": ast.get("resolveFailed") or {},
+            "external": ast.get("external") or []}
