@@ -256,15 +256,25 @@ def parse_text_ast(code_text: str, timeout: int = 180):
     #   实测唯一形态（item/attribute/port/part/usecase/requirement/constraint
     #   都有各自元类），据此恢复为 actor 节点，供用例图/顺序图消费。
     #   反向引用查父：edges 里 (OwningMembership --owned--> RefUsage)。
+    _package_ids = {n["id"] for n in ast["nodes"] if n["type"] == "Package"}
     for n in ast["nodes"]:
         if n["type"] != "ReferenceUsage" or not n.get("name"):
             continue
-        if n["id"] in id_of:
-            continue
+        # 2026-12-02 OCR：仅 OwningMembership 不够（Namespace/UseCase 也有该形态）——
+        # 必须确认该 membership 本身归属 Package（Package → OwningMembership → RefUsage）。
         parents = [e["source"] for e in ast["edges"]
                    if e["target"] == n["id"] and e["ref"] == "owned"
                    and (nmap.get(e["source"]) or {}).get("type") == "OwningMembership"]
-        if not parents:
+        # 2026-12-02 OCR：仅 OwningMembership 不够（NestedAction 内也有该形态）。
+        #   exporter 实测：actor 的 membership 挂在顶层 Namespace 下，且该
+        #   Namespace --ownedElement--> ReferenceUsage；嵌套引用挂的是 UseCaseUsage
+        #   等语义节点的 Namespace（无对应 Package）。据此排除非包级引用。
+        package_level = any(
+            any(e["target"] == n["id"] and e["ref"] == "ownedElement"
+                and (nmap.get(e["source"]) or {}).get("type") == "Namespace"
+                for e in ast["edges"])
+            for _ in parents)
+        if not package_level:
             continue
         nid = n["name"]
         id_of[n["id"]] = nid
@@ -370,6 +380,7 @@ def parse_text_ast(code_text: str, timeout: int = 180):
             continue
         named_src = named_tgt = None
         has_anon = False
+        unresolved_target = False   # 2026-12-02 OCR：具名端点但解析失败 ≠ 匿名 done
         seen_end = set()
         for r, t in out.get(n["id"], ()):
             if t in seen_end:
@@ -383,18 +394,23 @@ def parse_text_ast(code_text: str, timeout: int = 180):
                     has_anon = True          # 匿名端：隐式 start / done
                     continue
                 resolved = _ctl_named(t)
+                if not resolved:
+                    if r == "target":
+                        unresolved_target = True
+                    continue
                 if r == "source":
-                    named_src = resolved or named_src
+                    named_src = resolved
                 elif r == "target":
-                    named_tgt = resolved or named_tgt
+                    named_tgt = resolved
         if named_src and named_tgt:
             add(named_src, named_tgt, _REL_CONTROL, {"sysml": n["type"]})
-        elif named_src:
-            # `then done;`：源动作 → 虚拟结束
+        elif named_src and not unresolved_target:
+            # `then done;`：源动作 → 虚拟结束（只在终点**确实匿名**时成立）
             if "结束" not in nodes_name_set:
                 _ctl_virtual.add("结束")
             add(named_src, "结束", _REL_CONTROL, {"sysml": n["type"]})
-        elif has_anon and not named_src:
+        # 具名端点解析失败（悬空/异名）⇒ 宁可无边，不臆造结束边
+        elif has_anon and not named_src and not unresolved_target:
             # `first start;`：显式开始存在（匿名 earlierOccurrence）
             _ctl_has_start = True
 

@@ -191,7 +191,8 @@ REL_KIND_MAP = {
     "flow": "flow",
     "FLOW": "flow",
     "流向": "flow",
-    "控制流": "flow",       # parser 恢复的活动控制流（SuccessionAsUsage）
+    "控制流": "controlflow",  # parser 恢复的活动控制流——独立 kind，避免 SEQ 的 flow 兜底误收
+    "CONTROLFLOW": "controlflow",
     "顺序": "flow",
     "验证": "verify",
     "verify": "verify",
@@ -695,7 +696,10 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
         # 保留并跳过重复，孤立节点不再出现。异常分支由 decide/分支边单独表达。
         sel_ids = {e["id"] for e in sel}
         linked = {(e.get("source"), e.get("target")) for e in edges}
-
+        # 文档序：生成源码路径的 entities 按 AST 出现序（parse_text_ast）；DB 路径
+        # `_load_graph` 的 ORDER BY entity_type, name 是字母序，**不是文档序**。
+        # 2026-12-02 OCR：DB 路径必须按 relation 里的显式先后重建顺序 ——
+        # 有显式控制流边时以其拓扑序为准；无显式边才退回 entities 原序。
         def _ensure_ctl_node(name):
             for e in sel:
                 if e["name"] == name:
@@ -704,26 +708,55 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
                    "properties": {"kind": "control"}}
             sel.append(ctl)
             sel_ids.add(name)
-            emap[name] = ctl
             return name
 
         actions = [e for e in sel if _elem_kind(e) == "action"]
         if actions:
-            seq = [e["id"] for e in actions]
-            if "开始" in sel_ids:
-                seq.insert(0, "开始")
-            else:
-                seq.insert(0, _ensure_ctl_node("开始"))
-            if "结束" not in sel_ids:
-                _ensure_ctl_node("结束")
-            seq.append("结束")
-            # 已有显式边（如 then done）保留；文档序链只补缺失段，重复由 linked 跳过。
+            aid = {e["id"] for e in actions}
+            # 显式边构成的局部顺序：按出度分层（Kahn 拓扑），确定性同层按原序。
+            explicit = [(e["source"], e["target"]) for e in edges
+                        if e.get("source") in aid and e.get("target") in aid]
+            order = None
+            if explicit:
+                indeg = {i: 0 for i in aid}
+                adj = {i: [] for i in aid}
+                for s, t in explicit:
+                    if t not in adj[s]:
+                        adj[s].append(t)
+                        indeg[t] += 1
+                queue = [e["id"] for e in actions if indeg[e["id"]] == 0]
+                topo = []
+                while queue:
+                    cur = queue.pop(0)
+                    topo.append(cur)
+                    for nx in adj[cur]:
+                        indeg[nx] -= 1
+                        if indeg[nx] == 0:
+                            queue.append(nx)
+                if len(topo) == len(aid):
+                    order = topo
+            seq = list(order) if order else [e["id"] for e in actions]
+            _start = _ensure_ctl_node("开始")
+            _end = _ensure_ctl_node("结束")   # 2026-12-02 OCR：用返回的 id，不再写死字面量
+            seq.insert(0, _start)
+            seq.append(_end)
+            # 已有显式边保留；补链只连「无入边」/「无出边」的端点，绝不
+            # 在已有后继的动作上再串一条（否则分支 a→b / a→c 会被臆造 b→c，
+            # 甚至与回边成环）——2026-12-02 OCR medium。
+            outs, ins = {}, {}
+            for s, t in linked:
+                outs.setdefault(s, set()).add(t)
+                ins.setdefault(t, set()).add(s)
             for a, b in zip(seq, seq[1:]):
                 if (a, b) in linked:
                     continue
-                edges.append({"source": a, "target": b, "kind": "flow",
+                if outs.get(a) or ins.get(b):
+                    continue
+                edges.append({"source": a, "target": b, "kind": "controlflow",
                               "type": "控制流", "label": ""})
                 linked.add((a, b))
+                outs.setdefault(a, set()).add(b)
+                ins.setdefault(b, set()).add(a)
         return [_view_node(e) for e in sel], edges, warnings
 
     if view_type == "SEQ":
@@ -782,8 +815,17 @@ def _project(view_type: str, entities: list, rels: list, conn) -> tuple:
         # 2026-12-02：参数图 = 约束 + 参数（attribute 即参数位）。此前只选
         # constraint/parameter ⇒ `bind s.x = c.y` 的 x/y 两端（attribute）被排除
         # ⇒ 即便解析器恢复了 bind 边，投影层也因端点不在 sel 而全部丢弃。
+        # 2026-12-02 OCR：不是所有 attribute 都是参数位（部件属性/状态属性满地都是）。
+        # 只收「出现在 bind 边两端」的 attribute，约束本身无条件保留。
+        _bind_attrs = set()
+        for r in valid_rels:
+            if _edge_kind(r["type"]) == "bind":
+                for nid in (r["source"], r["target"]):
+                    if _elem_kind(emap[nid]) == "attribute":
+                        _bind_attrs.add(nid)
         sel = [e for e in entities
-               if _elem_kind(e) in ("constraint", "parameter", "attribute")]
+               if _elem_kind(e) in ("constraint", "parameter")
+               or e["id"] in _bind_attrs]
         sel_ids = {e["id"] for e in sel}
         edges = []
         for r in valid_rels:

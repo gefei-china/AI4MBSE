@@ -38,10 +38,6 @@ def check(name, cond, detail=""):
         print("[FAIL] %s  %s" % (name, detail))
 
 
-def _src(rel):
-    return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
-
-
 def load_mod(rel, name, mutate=None):
     path = os.path.join(ROOT, rel)
     src = io.open(path, encoding="utf-8").read()
@@ -77,8 +73,12 @@ _p = parse_text_ast(UC_CODE)
 _actors = [n for n in _p["nodes"] if (n.get("properties") or {}).get("kind") == "actor"]
 check("A1 包级 ReferenceUsage 恢复为 actor 节点",
       [n["name"] for n in _actors] == ["Op"], _actors)
-check("A2 无假 actor（非包级 ReferenceUsage 不误收）",
-      all(n["name"] in ("Op",) for n in _actors), _actors)
+# A2 判别性 fixture：嵌套在 satisfy 里的 ReferenceUsage('subj') 绝不能被当 actor
+_NESTED = 'package T { requirement def R; part def S; part s:S; satisfy R by s; actor Op; }'
+_pn = parse_text_ast(_NESTED)
+_an = [n["name"] for n in _pn["nodes"] if (n.get("properties") or {}).get("kind") == "actor"]
+check("A2 只收包级 actor，嵌套 ReferenceUsage 不误收",
+      _an == ["Op"], _an)
 
 _uc = generate_views_from_sysml(UC_CODE, view_types=["UC"])["views"]["UC"]
 check("A3 UC 视图有 actor + 关联边（最小输入集告警消失）",
@@ -103,10 +103,19 @@ _bedges = [e for e in _par["edges"] if e["kind"] == "bind"]
 check("B2 PAR 视图含 attribute 参数节点 + bind 边",
       {"x", "y"} <= {n["id"] for n in _par["nodes"]} and len(_bedges) >= 1,
       ([n["id"] for n in _par["nodes"]], _par["edges"]))
-check("B3 投影边端点都在 sel 内（无悬空边）",
-      all(e["source"] in {n["id"] for n in _par["nodes"]}
-          and e["target"] in {n["id"] for n in _par["nodes"]}
-          for e in _par["edges"]), _par["edges"])
+# B3 必须绕过 _finalize（它会替投影层丢悬空边，令断言恒真）——直接调 _project
+import services.view_generator as _VG
+_ents = [{"id": e["name"], "name": e["name"], "entity_type": e["entity_type"],
+          "properties": e.get("properties") or {}} for e in _p2["nodes"]]
+_rels = [{"id": "r%d" % i, "source": e["source_name"], "target": e["target_name"],
+          "type": e["relation_type"], "properties": {}}
+         for i, e in enumerate(_p2["edges"])]
+_pnodes, _pedges, _ = _VG._project("PAR", _ents, _rels, None)
+_pids = {n["id"] for n in _pnodes}
+check("B3 _project 自身的边端点都在 sel 内（无悬空边）",
+      all(e["source"] in _pids and e["target"] in _pids for e in _pedges)
+      and any(e["kind"] == "bind" for e in _pedges),
+      (_pids, _pedges))
 
 # ═══════ C. satisfy 不可恢复纪律 ═══════
 print("=== C. satisfy 不可恢复纪律 ===")
@@ -120,14 +129,10 @@ print("=== 变异自证 ===")
 
 
 def _m_no_actor(s):
-    a = '''    # ── 1b) actor（2026-12-02）──────────────────────────────────────────────────'''
-    assert a in s, "MA1 锚点失效"
-    return s.replace(a, '''    # 变异：不恢复包级 ReferenceUsage→actor
-    for _skip in ():
-        pass
-    # ── 1b) actor（2026-12-02）──────────────────────────────────────────────────''', 1) \
-             .replace('        if n["type"] != "ReferenceUsage" or not n.get("name"):\n            continue\n        if n["id"] in id_of:',
-                      '        if True:\n            continue\n        if n["id"] in id_of:', 1)
+    # 短唯一锚点：让 actor 恢复循环零次执行（完整复刻「不恢复」旧实现）
+    a = '    for n in ast["nodes"]:\n        if n["type"] != "ReferenceUsage" or not n.get("name"):'
+    assert s.count(a) == 1, "MA1 锚点失效"
+    return s.replace(a, '    for n in ():\n        if n["type"] != "ReferenceUsage" or not n.get("name"):', 1)
 
 
 def _m_no_bind(s):
@@ -137,11 +142,16 @@ def _m_no_bind(s):
 
 
 def _m_no_attr(s):
-    a = '''        sel = [e for e in entities
-               if _elem_kind(e) in ("constraint", "parameter", "attribute")]'''
-    assert a in s, "MA3 锚点失效"
-    return s.replace(a, '''        sel = [e for e in entities
-               if _elem_kind(e) in ("constraint", "parameter")]''', 1)
+    # 短唯一锚点：清空 bind 参数位集合，完整复刻「attribute 不参与 PAR」的旧实现
+    a = '        _bind_attrs = set()'
+    assert s.count(a) == 1, "MA3 锚点失效"
+    # 让循环不填任何 attribute（保留空集合），等价于旧实现只选 constraint/parameter
+    anchor = ('            if _edge_kind(r["type"]) == "bind":\n'
+              '                for nid in (r["source"], r["target"]):')
+    assert s.count(anchor) == 1, "MA3b 锚点失效"
+    return s.replace(anchor,
+                     '            if False and _edge_kind(r["type"]) == "bind":\n'
+                     '                for nid in (r["source"], r["target"]):', 1)
 
 
 # MA1 删 actor 恢复

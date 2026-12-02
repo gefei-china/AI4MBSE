@@ -38,10 +38,6 @@ def check(name, cond, detail=""):
         print("[FAIL] %s  %s" % (name, detail))
 
 
-def _src(rel):
-    return io.open(os.path.join(ROOT, rel), encoding="utf-8").read()
-
-
 def load_mod(rel, name, mutate=None):
     path = os.path.join(ROOT, rel)
     src = io.open(path, encoding="utf-8").read()
@@ -121,8 +117,10 @@ check("C1 无 flow/then 源码也补成正式流程",
       len(_e2) == 6 and _e2[0][0] == "开始" and _e2[-1][1] == "结束", _e2)
 
 # ═══════ D. 不重复 ═══════
+_raw_edges = [e for e in _act["edges"]]           # 原始列表（非 set），重复会留两条
+_pairs = [(e["source"], e["target"]) for e in _raw_edges]
 check("D1 显式 then done 边与补链不重复",
-      len(_e) == len([(s, t) for s, t in _e]))   # set 化后条数不减少
+      len(_pairs) == len(set(_pairs)), _pairs)     # 有重复则 len(set) < len(list)
 
 # ═══════ E. 其他视图不受污染 ═══════
 print("=== E. 其他视图 ===")
@@ -159,15 +157,10 @@ print("=== 变异自证 ===")
 
 
 def _m_no_chain(s):
-    a = '''            # 已有显式边（如 then done）保留；文档序链只补缺失段，重复由 linked 跳过。
-            for a, b in zip(seq, seq[1:]):
-                if (a, b) in linked:
-                    continue
-                edges.append({"source": a, "target": b, "kind": "flow",
-                              "type": "控制流", "label": ""})
-                linked.add((a, b))'''
-    assert a in s, "MA1 锚点失效"
-    return s.replace(a, "            pass  # 变异：不补文档序流程链", 1)
+    # 短唯一锚点：让补链循环一步都不走（保留显式边），完整复刻「不补链」旧实现
+    a = "            for a, b in zip(seq, seq[1:]):"
+    assert s.count(a) == 1, "MA1 锚点失效"
+    return s.replace(a, "            for a, b in ():  # 变异：不补文档序流程链", 1)
 
 
 def _m_no_parse(s):

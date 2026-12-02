@@ -466,6 +466,7 @@ function svmRenderCytoscape(container, vm) {
       {selector:'.e-satisfy', style:{'line-color':k.primary,'line-style':'dashed','target-arrow-shape':'triangle','target-arrow-color':k.primary}},
       {selector:'.e-connect', style:{'line-color':k.primary,'line-style':'solid','target-arrow-shape':'none'}},
       {selector:'.e-flow', style:{'line-color':k.primary,'line-style':'solid','target-arrow-shape':'triangle','target-arrow-color':k.primary}},
+      {selector:'.e-controlflow', style:{'line-color':k.primary,'line-style':'solid','target-arrow-shape':'triangle','target-arrow-color':k.primary}},
       {selector:'.e-derive', style:{'line-color':k.amber,'line-style':'dashed','target-arrow-shape':'triangle','target-arrow-color':k.amber}},
       {selector:'.e-conflict', style:{'line-color':k.red,'line-style':'dashed','target-arrow-shape':'triangle','target-arrow-color':k.red}},
       {selector:'.e-include', style:{'line-color':k.purple,'line-style':'dashed','target-arrow-shape':'triangle','target-arrow-color':k.purple}},
