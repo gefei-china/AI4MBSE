@@ -289,27 +289,30 @@ def _parse_or_die(code, tag):
     """
     p = parse_text_ast(code)
     if p is None:
-        # ★ 2026-12-02 OCR 第三轮复核（#12）：`available()` 与 `_ensure_class()` 的 False
-        #   **含义相反**，原来用 `or` 合在一起 ⇒ 两种情况都记 SKIP，于是
-        #   「SysMLAstExport.java 编译失败」（导出器真坏了）被伪装成「环境缺资产、未验证」，
-        #   门禁永远绿。拆分：缺运行时/资产 ⇒ SKIP(77)；资产在而类造不出来 ⇒ FAIL(1)。
+        # ★ 2026-12-02 OCR 第五轮（#1/#2/#3）+ 第三轮（#12）复核：`None` 有四种来源，
+        #   混一种就会把「真缺陷」说成「环境缺失」，或者反过来：
+        #     · available() False                      ⇒ 缺 java/jar/源码/库 → 环境 → SKIP
+        #     · 类造不出来 **且** 缺 javac             ⇒ 环境缺工具链        → 环境 → SKIP
+        #     · 类造不出来 **且** javac 在             ⇒ 导出器编译失败      → 缺陷 → FAIL(1)
+        #     · 类可用    但解析仍 None                ⇒ JVM 崩溃/超时/产物坏 → 缺陷 → FAIL(1)
+        #   〔关键一〕`_ensure_class()` 在 CLASS 存在且不比 SRC 旧时**直接返回 True、根本
+        #   不看 javac**。所以「缺 javac」只有在**类不可用**时才算环境问题；若类可用而
+        #   javac 恰好缺失，None 只能来自 JVM 崩溃 —— 那是真缺陷，SKIP 会把它变成绿。
+        #   〔关键二〕**任何 SKIP 分支都必须 `1 if _FAIL else 77`**。P 段（G7/H1/H2/H3/H4）
+        #   特意跑在探针之前，就是为了让契约回归在缺资产的环境里**照样判红**；这里若一律
+        #   退 77，P 段的意义当场作废（这不是假设 —— 上一版就是这么写的，被复核抓了两次）。
         if not _SA.available():
             print("SKIP %s —— 解析运行时/资产不可用（可用=False）" % tag)
-            sys.exit(77)
-        # ★ 2026-12-02 OCR 第四轮复核（#3）：`available()` 只查 JAVA/JAR/SRC/LIB，**不查
-        #   JAVAC**；而 `_ensure_class()` 在 javac 缺失时也 return False。若不先分开，
-        #   「机器上没装 javac」会被报成「导出器自身缺陷」—— 正是本次要消除的误诊，
-        #   还会在没有 javac 的环境上造出假红。故：缺 javac = 环境缺失 ⇒ SKIP(77)。
-        if not os.path.isfile(_SA.JAVAC):
-            print("SKIP %s —— 缺少 javac（运行时资产不全，无法编译胶水类）" % tag)
-            sys.exit(77)
+            sys.exit(1 if _FAIL else 77)
         if not _SA._ensure_class():
+            if not os.path.isfile(_SA.JAVAC):
+                print("SKIP %s —— 类产物不可用且缺少 javac（环境缺工具链，非导出器缺陷）" % tag)
+                sys.exit(1 if _FAIL else 77)
             print("[FAIL] %s —— javac 在，但 SysMLAstExport.java 编译失败/类产物不可用" % tag)
             print("     这是**导出器自身缺陷**（不是环境缺失、不是判据问题）："
                   "先跑 `javac` 看编译错误，AST 导出链路整体不可信。")
             sys.exit(1)
-        print("[FAIL] %s —— 资产齐全但解析返回 None（JVM 崩溃 / 编译产物损坏 / 超时）"
-              % tag)
+        print("[FAIL] %s —— 类可用但解析返回 None（JVM 崩溃 / 超时 / 通信失败）" % tag)
         print("     这不是判据失败，也不是源码问题；先跑 "
               "`python -c \"import core.domain.sysml_ast as s; print(s.parse_ast('package T{}'))\"` 定位。")
         sys.exit(1)
