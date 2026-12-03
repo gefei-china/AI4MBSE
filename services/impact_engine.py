@@ -264,9 +264,16 @@ def build_baseline(conn, change_source_name: str, depth: int = 3,
     entities = [dict(e) for e in conn.execute(
         f"SELECT id, name, entity_type, status FROM entities "
         f"WHERE status!='deprecated' AND branch IN ({in_sql})", kb_branches).fetchall()]
+    # ★ 2026-12-04 重复边修复：entities 的主键是 **(id, branch)**（同一 id 在
+    #   dev/personal/release 各有一行）。旧 JOIN 只按 id 连端点，不对齐 branch ⇒
+    #   每个端点匹配 3 个分支版本 ⇒ 每条关系被放大 3×3=9 倍。真库实测：
+    #   build_baseline 返回 747 条边，唯一边 id 只有 83 条（最多重复 9 次）。
+    #   后果：影响边数/传播权重/CPM 风险概率（1−∏(1−p)）系统性虚高。
+    #   修法：JOIN 同时对齐 r.branch，让一条关系恰好连到同分支的两个端点。
     relations = [dict(r) for r in conn.execute(
         f"SELECT r.*, e1.name as src_name, e2.name as tgt_name FROM relations r "
-        f"JOIN entities e1 ON r.source_id=e1.id JOIN entities e2 ON r.target_id=e2.id "
+        f"JOIN entities e1 ON r.source_id=e1.id AND e1.branch=r.branch "
+        f"JOIN entities e2 ON r.target_id=e2.id AND e2.branch=r.branch "
         f"WHERE r.status!='deprecated' AND r.branch IN ({in_sql})", kb_branches).fetchall()]
     if not entities:
         return {"ok": False, "code": "NO_CHANGE_SOURCE",

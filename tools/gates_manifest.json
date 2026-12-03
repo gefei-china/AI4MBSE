@@ -3682,6 +3682,12 @@
          "tier": "pr",
          "timeout": 120,
          "reason": "2026-12-03 补登记（原由提交 8dc65aa 新增却漏登记，致 G5a/G5b 恒红）：编排验收闭环 + 孤儿归因分离门禁。确定性、零 LLM、不读真库，本机实跑 22 PASS / 0 FAIL（秒级）；含 M1–M4 四组变异自证。tier=pr：纯判据、无外部依赖，适合 CI 守护。"
+      },
+      {
+         "script": "verify_impact_baseline_dedup.py",
+         "tier": "pr",
+         "timeout": 120,
+         "reason": "2026-12-04 重复边修复门禁：entities 为 (id,branch) 复合主键，build_baseline 旧 JOIN 不对齐 branch ⇒ 每条关系放大 3×3=9 倍（真库 747 边/唯一 83），CPM 风险概率虚高。内存夹具断言 1 条关系只返回 1 边；M0 锚点唯一 + M1e1/M1e2 单边变异放大到 3 + M2 双边变异回到 9。纯判据、秒级、不写真库。"
       }
    ]
 }
