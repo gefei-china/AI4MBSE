@@ -1592,6 +1592,19 @@ DEFAULT_CONFIG = {
         "harness_enabled": True,     # 旧开关（harness_mode 优先；True=enforce 推导兼容）
         "harness_max_blocks": 8,     # 连续阻断上限（0=不阻断）
         "harness_max_stall": 2,      # 无进展提前放行阈值
+        # ★ 2026-12-03：补齐 7 个「SCHEMA 有 default、这里缺键」的项（config.py:1288 纪律：
+        #   只登记 SCHEMA 不够 —— config.get() 读由 DEFAULT_CONFIG 构建的 _CONFIG，
+        #   缺键时无 fallback 调用方拿到 None）。值与 CONFIG_SCHEMA 逐键一致。
+        #   运行时无行为变化：此前调用方 fallback 全部与 schema 默认相同；
+        #   唯一变化是 tools/verify/e2e_real_session.py 这类无 fallback 读法
+        #   从 None 变为显式默认（更正确）。
+        "todo_enabled": False,             # SCHEMA agent.todo_enabled=False；生产 override=True
+        "todo_require_verify": True,       # SCHEMA 同值；config_audit 白名单登记无业务消费
+        "team_member_inherit_mcp": True,   # SCHEMA 同值；agent/pipeline_parts/tools.py fallback=True
+        "budget_degrade_ratio": 0.7,       # SCHEMA 同值；execute.py / stream.py fallback=0.7
+        "budget_hard_stop_ratio": 0.95,    # SCHEMA 同值；execute.py / stream.py fallback=0.95
+        "cache_hit_weight": 0.1,           # SCHEMA 同值；loop_guard 无设置时走模块常量 CACHE_HIT_WEIGHT=0.1
+        "obstacle_recovery_enabled": False, # SCHEMA 同值；tools.py:3148 fallback=False
     },
     "orchestration": {
         "resume_stale_s": 1800,          # 心跳超过该秒数才算"失活"（编排单任务实测上限 1155 s，取 1.5 倍）
