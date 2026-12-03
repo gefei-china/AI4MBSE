@@ -3670,6 +3670,12 @@
          "tier": "local",
          "timeout": 120,
          "reason": "2026-12-03 方案一新增：chunk↔实体回填零假阳性防线（13 判据 + 1 变异）。三轮真库试跑证伪三类假阳性（Flow 关键字撞名 / 开始 结束 图元名 / 接收机制 中文跨词），防线=DF 背景词剔除 + 泛词黑名单 + jieba 复合词判定；M1 变异去掉 DF 剔除逻辑必红。当前词表与语料真重叠 0，linked_entity_ids 保持 0 为诚实值。tier=local（A1 读真库，CI 无真库不可跑）；**必须用 .venv/Scripts/python.exe 跑**（A3 依赖 jieba，缺 jieba 时 A3a 会红并给出解释，同时 A3d 会断言 defense_degraded 非空以暴露防线降级）"
+      },
+      {
+         "script": "verify_engineering_verify.py",
+         "tier": "local",
+         "timeout": 300,
+         "reason": "2026-12-03 B3 新增：工程优化验证集门禁包装器，调用 tools/eval/run_engineering_verify.py --mode baseline。27 条用例（16 门禁 / 8 数据判据 / 3 噪声观测），零 LLM、零生产写库；runner 自带 --self-test 负对照（反转期望必须判红），本门禁只锁现状基线。tier=local：读真库计数且包含 16 道其他门禁，CI 无真库不可跑。"
       }
    ]
 }
