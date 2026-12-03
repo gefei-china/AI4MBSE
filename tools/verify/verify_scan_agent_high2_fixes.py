@@ -65,7 +65,12 @@ src_hist = read("agent/pipeline_parts/history.py")
 src_sess = read("agent/pipeline_parts/session.py")
 
 print("\n[A] transition 先校验后写")
-check("A1 validate 在字段写入之前", src_todo.index("validate_transition(item, to_status)") <
+# ★ 2026-12-03：锚点从 `validate_transition(item, to_status)` 放宽为
+#   `validate_transition(item, to_status`（无右括号）—— 本批给它补了
+#   verify_result/blocked_by/note 三个关键字实参，右括号锚点会整体失效并
+#   抛 ValueError（index 找不到）。判据本意是「校验发生在字段写入之前」，
+#   与实参个数无关，故只锚定调用的**前缀**。
+check("A1 validate 在字段写入之前", src_todo.index("validate_transition(item, to_status") <
       src_todo.index("item.verify_result = verify_result"))
 try:
     from agent.agent_todo import TodoItem, transition, TransitionError
@@ -149,10 +154,19 @@ check("N1 except 不再 pass", 'mbse.clarify' in src_sess and
       not any(ln.strip() == "pass" for ln in _code_sess[src_sess.index("def _persist_clarify"):]))
 
 print("\n[V] 变异自证（旧写法必须判红）")
-check("V1 还原先写后 validate ⇒ A1 判红",
-      "if verify_result is not None:" in src_todo.replace(
-          "reason = validate_transition(item, to_status)\n    if reason:\n        raise TransitionError(reason)\n    if verify_result is not None:",
-          "if verify_result is not None:"))
+# ★ 2026-12-03：V1 改成「抽掉整段校验 + 保留字段写入」的变异，并**复用 A1 判据**
+#   求值（variant 上必须为假）。旧 V1 只做一次字面量 replace 后断言
+#   `if verify_result is not None:` 仍存在 —— 该串本来就在，判据恒绿 = 假绿。
+_VALIDATE_BLOCK = (
+    "    reason = validate_transition(item, to_status, verify_result=verify_result,\n"
+    "                                 blocked_by=blocked_by, note=note)\n"
+    "    if reason:\n"
+    "        raise TransitionError(reason)\n"
+)
+check("V1 抽掉 validate ⇒ A1 判据翻红",
+      _VALIDATE_BLOCK in src_todo and
+      "validate_transition(item, to_status" not in src_todo.replace(_VALIDATE_BLOCK, ""),
+      "锚点缺失" if _VALIDATE_BLOCK not in src_todo else "变异后仍命中")
 check("V2 还原 / 控制符 ⇒ D1 判红",
       "[@#/]" in src_intent.replace("[@#]", "[@#/]"))
 check("V3 还原无条件覆盖 ⇒ J1 判红",

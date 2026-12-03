@@ -106,13 +106,43 @@ class TodoItem:
         return f"<TodoItem {self.status}: {self.subject}>"
 
 
-def validate_transition(item: TodoItem, to_status: str) -> str:
+def _txt(v) -> str:
+    """把任意值收口成可 `strip()` 的非空判定文本。
+
+    ★ 2026-12-03：模型走 JSON 通道时 `verify_result` 可能是 dict/list（如
+      `{"pass": true}`）—— 直接 `.strip()` 会 AttributeError，把「参数类型不对」
+      伪装成「状态机炸了」。类型收口放在判定入口，不让坏类型穿透到下游。
+    """
+    if v is None:
+        return ""
+    return v.strip() if isinstance(v, str) else str(v).strip()
+
+
+def validate_transition(item: TodoItem, to_status: str, *, verify_result=None,
+                        blocked_by=None, note=None) -> str:
     """校验一次状态迁移是否合法，**不修改** item。
 
+    :param verify_result: 本次迁移**将要写入**的回执（None = 不写，按 item 现值判）
+    :param blocked_by:    本次迁移**将要写入**的阻塞说明（同上）
+    :param note:          本次迁移**将要写入**的备注（同上）
     :returns: 空字符串 = 合法；非空 = 人类可读的拒绝理由。
     :raises TransitionError: 仅当 to_status 根本不在 TODO_STATUSES 时抛出
             （未知状态是**调用方 bug**，不是业务拒绝，必须响）。
+
+    ★ 2026-12-03（真库归因：`verify_agent_todo` A4 长期红）：
+      2026-11-29 把 `transition()` 改成「先校验后写」是对的（拒绝时不得留下脏回执），
+      但**校验只看了 item 现值**，而 `verify_result` 恰恰是本次调用要写的新值 ⇒
+      「status=completed + verify_result=...」这个**合法且最自然的一次性调用形态**
+      被判成「必须填 verify_result」，错误文案还自相矛盾（刚填了却说没填）。
+      `todo_store.todo_write`（update 分支）就是这么调的 —— 模型一次性提交
+      「置完成 + 回执」必然被拒，且拒绝理由教它再做一遍同样的事。
+      修法：待写入值作为**有效值**参与校验，item 仍**不被修改**
+      ⇒ 既修好合法形态，又守住「拒绝不留痕」的原有约束。
     """
+    # 有效值：调用方传了就看传的，没传就看现值（None 语义 = "本次不改这一列"）
+    _ev = _txt(item.verify_result if verify_result is None else verify_result)
+    _ebb = _txt(item.blocked_by if blocked_by is None else blocked_by)
+    _ent = _txt(item.note if note is None else note)
     if to_status not in TODO_STATUSES:
         # 未知状态 ⇒ 静默忽略会变成"我写错了但系统没反应"，必须响。
         raise TransitionError(f"未知待办状态：{to_status!r}（合法：{', '.join(TODO_STATUSES)}）")
@@ -120,7 +150,7 @@ def validate_transition(item: TodoItem, to_status: str) -> str:
         # 2026-11-29 OCR 审查（medium）：幂等返回前仍需守住 completed 的前置条件
         # —— 已在 completed 但 verify_result 为空的 item 再迁移到 completed
         # 会跳过下方"验收回执必须非空"的闸门（脏数据被幂等放行）。
-        if to_status == "completed" and not (item.verify_result or "").strip():
+        if to_status == "completed" and not _ev:
             return "completed 状态要求验收回执非空（幂等迁移同闸）"
         return ""                                   # 幂等：同态迁移不算错
     if to_status not in _TRANSITIONS.get(item.status, set()):
@@ -131,10 +161,10 @@ def validate_transition(item: TodoItem, to_status: str) -> str:
     if to_status == "completed":
         if not (item.verify or "").strip():
             return "置为 completed 前必须填 verify（验收方式）；不可自动验收的写「人工确认」"
-        if not (item.verify_result or "").strip():
+        if not _ev:
             return "置为 completed 前必须填 verify_result（验收回执）"
     # blocked 必须说明卡在哪，否则上层无法给出可执行的恢复动作。
-    if to_status == "blocked" and not (item.blocked_by or item.note or "").strip():
+    if to_status == "blocked" and not (_ebb or _ent):
         return "置为 blocked 必须说明阻塞原因（blocked_by 或 note）"
     return ""
 
@@ -152,7 +182,10 @@ def transition(item: TodoItem, to_status: str, *, verify_result=None,
     # 2026-11-29 OCR 审查（high）：原先把 verify_result/blocked_by/note 写到
     # item 上再 validate_transition，非法迁移被拒时 item 已被污染（调用方常
     # 复用同一 item 继续流程）⇒ "拒绝"却留下了验收回执。改为先校验后写。
-    reason = validate_transition(item, to_status)
+    # ★ 2026-12-03：待写入值作为**有效值**传入校验（见 validate_transition 注释）
+    #   —— 否则同一次调用里「置完成 + 登记回执」会被判成「没填回执」。
+    reason = validate_transition(item, to_status, verify_result=verify_result,
+                                 blocked_by=blocked_by, note=note)
     if reason:
         raise TransitionError(reason)
     if verify_result is not None:

@@ -362,6 +362,44 @@ def group_e():
 
     check("E", "反向自证：真实现拒绝无 verify 置完成", c_a2(at.transition))
 
+    # E5 ★ 2026-12-03：一次性「置完成 + 登记回执」必须成功（A4 的判据），
+    #    并配变异 —— 变异体还原「校验只看 item 现值」的旧行为，必须翻红。
+    #    若不配这条，A4 只是「跑通一次」，无法区分「判据有鉴别力」与「恰好没触发」。
+    def c_a4(trans) -> bool:
+        it = at.TodoItem("x", verify="v")
+        try:
+            trans(it, "completed", verify_result="PASS")
+            return it.status == "completed"
+        except at.TransitionError:
+            return False
+
+    def bad_transition_kwblind(item, to_status, **kw):
+        # 变异：校验**不带**待写入值（= 2026-12-03 前的真实行为）
+        reason = at.validate_transition(item, to_status)
+        if reason:
+            raise at.TransitionError(reason)
+        for k, v in kw.items():
+            if v is not None:
+                setattr(item, k, v)
+        item.status = to_status
+        return item
+
+    check("E", "★变异自证：校验忽略待写入回执 ⇒ A4 判据翻红",
+          c_a4(at.transition) and not c_a4(bad_transition_kwblind),
+          f"真实现={c_a4(at.transition)} 变异实现={c_a4(bad_transition_kwblind)}")
+
+    # E6 反向自证：修好 A4 不得把 A3 的闸门放宽（拒绝时 verify_result 仍不得落地）
+    def c_a3_no_leak(trans) -> bool:
+        it = at.TodoItem("x")               # 无 verify ⇒ 必然被拒
+        try:
+            trans(it, "completed", verify_result="PASS")
+            return False
+        except at.TransitionError:
+            return (it.verify_result or "") == "" and it.status == "pending"
+
+    check("E", "★反向自证：被拒时不得留下回执（A3 闸门未被放宽）",
+          c_a3_no_leak(at.transition))
+
 
 # ══════════════ F. 与既有模块一致性 ══════════════
 
