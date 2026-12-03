@@ -28,22 +28,48 @@ def main():
     sp = io.open(os.path.join(REPO, "routers", "sparql.py"), encoding="utf-8").read()
     print("\nS1-S2 SPARQL 路由权限覆盖")
 
+    # ★ 2026-12-03 open-code-review 修复（#11/#18）：路由识别补 ast.AsyncFunctionDef
+    #   （FastAPI 处理器常为 async def，此前被静默跳过 = 权限洞假绿）；
+    #   动词集合补 put/patch/delete/api_route（新增动词的路由此前不在 sigs 里，
+    #   无权限门也不会判红）。
+    _VERBS = ("get", "post", "put", "patch", "delete", "api_route")
+
+    def _is_route(node):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return False
+        for d in node.decorator_list:
+            f = getattr(d, "func", None)
+            if (isinstance(d, ast.Call) and isinstance(f, ast.Attribute)
+                    and getattr(f.value, "id", "") == "router"
+                    and f.attr in _VERBS):
+                return True
+        return False
+
     def _route_sigs(src: str):
-        """抽所有 @router.get/post 函数的参数签名文本（AST，不靠行数/字面量计数）。"""
-        out = []
+        """抽所有 @router.<verb> 处理器的参数签名文本（AST，不靠行数/字面量计数）。"""
+        return [ast.unparse(node.args) for node in ast.parse(src).body if _is_route(node)]
+
+    def _route_perm_levels(src: str):
+        """逐路由收集 require_permission 的权限级别（AST，不靠引号字面量计数）。
+
+        ★ 修复（#5）：此前 S1b/S1c/S1d 用双引号子串计数，而 protected 来自
+        ast.unparse（单引号），一次无害的重排（如换引号风格）就会让计数归零误判红。
+        """
+        levels = []
         for node in ast.parse(src).body:
-            if not isinstance(node, ast.FunctionDef):
+            if not _is_route(node):
                 continue
-            hit = False
-            for d in node.decorator_list:
-                f = getattr(d, "func", None)
-                if (isinstance(d, ast.Call) and isinstance(f, ast.Attribute)
-                        and getattr(f.value, "id", "") == "router"
-                        and f.attr in ("get", "post")):
-                    hit = True
-            if hit:
-                out.append(ast.unparse(node.args))
-        return out
+            for sub in ast.walk(node):
+                f = getattr(sub, "func", None)
+                if not (isinstance(sub, ast.Call)
+                        and (isinstance(f, ast.Name) and f.id == "require_permission"
+                             or isinstance(f, ast.Attribute) and f.attr == "require_permission")):
+                    continue
+                args = [a.value for a in sub.args if isinstance(a, ast.Constant)]
+                if "kb_ontology" not in args:
+                    continue
+                levels.append(args[1] if len(args) > 1 else "view")
+        return levels
 
     def _protected(sigs):
         return [s for s in sigs
@@ -51,8 +77,9 @@ def main():
 
     sigs = _route_sigs(sp)
     protected = _protected(sigs)
-    view_n = sp.count('require_permission("kb_ontology", "view")')
-    edit_n = sp.count('require_permission("kb_ontology", "edit")')
+    levels = _route_perm_levels(sp)
+    view_n = levels.count("view")
+    edit_n = levels.count("edit")
     check("S1a 全部 SPARQL 路由均挂 kb_ontology 权限门",
           len(sigs) >= 5 and len(protected) == len(sigs),
           "routes=%d protected=%d" % (len(sigs), len(protected)))

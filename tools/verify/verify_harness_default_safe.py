@@ -76,9 +76,17 @@ def main():
     check("M1 若 DEFAULT 改回空串 ⇒ H1b 判红",
           cfg.DEFAULT_CONFIG["agent"].get("harness_mode") == "enforce"
           and "enforce" != "")
-    check("M3 若 schema default 回退 False ⇒ H1e 判红（有牙齿）",
-          cfg.CONFIG_SCHEMA["agent"]["harness_enabled"].get("default") is True
-          and False is not True)
+    # ★ 2026-12-03 open-code-review 修复（#3）：原 M3 用 `False is not True`
+    #   这个恒真式当“变异”，对 H1e 判据零覆盖——若有人把 schema default 改回
+    #   False，M3 依然通过。真正的变异自证：用探针 schema 把 default 置 False，
+    #   断言 H1e 的同款谓词在探针上必须为 False（判红），证明谓词有分辨力。
+    _probe_default = {"type": "bool", "default": False}
+    _h1e_predicate = lambda meta, default_cfg: (
+        meta.get("default") == default_cfg["agent"].get("harness_enabled"))
+    check("M3 schema default 变异为 False ⇒ H1e 谓词在探针上判红（有牙齿）",
+          _h1e_predicate(_probe_default, {"agent": {"harness_enabled": True}}) is False
+          and _h1e_predicate(cfg.CONFIG_SCHEMA["agent"]["harness_enabled"],
+                             cfg.DEFAULT_CONFIG) is True)
     check("M2 若 manual 返回块回退旧措辞 ⇒ H2a 判红（有牙齿）",
           _blocks_ok
           and all("'deferred'" or '"deferred": True' in "\n".join(_code_lines[max(0, i2 - 3): i2 + 4])

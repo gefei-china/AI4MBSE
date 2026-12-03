@@ -37,7 +37,11 @@ def collect():
         "eval_reports": q("SELECT COUNT(*) FROM eval_reports"),
         "entity_aliases": q("SELECT COUNT(*) FROM entity_aliases"),
         "ontology_drafts": q("SELECT COUNT(*) FROM ontology_drafts"),
-        "tables": q("SELECT COUNT(*) FROM sqlite_master WHERE type='table'"),
+        # ★ 2026-12-03 open-code-review 修复（#7）：排除 sqlite 内部命名空间
+        #   （sqlite_sequence / sqlite_stat1 等），否则 ANALYZE 等维护操作会让
+        #   “数据库表数”漂移，交付物数字不可复现。
+        "tables": q("SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+                    " AND name NOT LIKE 'sqlite_%'"),
     }
     data["by_project"] = [tuple(r) for r in con.execute(
         "SELECT project_id,COUNT(*) FROM entities GROUP BY 1 ORDER BY 2 DESC")]
@@ -48,9 +52,19 @@ def collect():
         len(re.findall(r"@router\.(?:get|post|put|delete|patch)\(",
                        p.read_text(encoding="utf-8", errors="replace")))
         for p in (REPO / "routers").rglob("*.py"))
-    tracked = subprocess.run(["git", "-C", str(REPO), "ls-files"],
-                             capture_output=True, text=True, encoding="utf-8")
-    data["tracked_files"] = len([ln for ln in tracked.stdout.splitlines() if ln])
+    # ★ 2026-12-03 open-code-review 修复（#6）：检查子进程返回码与错误输出。
+    #   git 缺失时抛 FileNotFoundError；非工作树时 stdout 为空 ⇒
+    #   tracked_files=0 会被当“实测事实”写进交付物。
+    try:
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files"],
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 timeout=30)
+        if tracked.returncode != 0:
+            raise RuntimeError("git ls-files rc=%d: %s"
+                               % (tracked.returncode, (tracked.stderr or "").strip()[:120]))
+        data["tracked_files"] = len([ln for ln in tracked.stdout.splitlines() if ln])
+    except Exception as exc:
+        data["tracked_files"] = "N/A（git 不可用：%s）" % type(exc).__name__
     return data
 
 
@@ -94,6 +108,20 @@ def tail(d, fp):
         "- 门禁复跑：`.venv/Scripts/python.exe -X utf8 tools/eval/run_engineering_verify.py --mode baseline`。\n"
         % (STAMP, fp, d["by_project"])
     )
+
+
+def _verify_summary(d):
+    """★ 2026-12-03 评审修复（#15）：验收数字从验证集报告读取，不再硬编码 prose
+    （回归后旧文档仍会宣称全绿；且“16 道”与派生的门禁清单条数口径不一致）。"""
+    p = REPO / "outputs" / "engineering_verify_report_baseline.json"
+    try:
+        rep = json.loads(p.read_text(encoding="utf-8"))
+        s = rep.get("summary") or {}
+        return ("- 验证集 baseline（outputs/engineering_verify_report_baseline.json，"
+                "head=%s）：%s PASS / %s FAIL / %s OBSERVE。"
+                % (rep.get("head", "?"), s.get("pass"), s.get("fail"), s.get("observe")))
+    except Exception:
+        return "- 验证集 baseline：见 `必跑命令` 实测（当前无缓存报告）。"
 
 
 def docs(d, fp):
@@ -173,7 +201,8 @@ PRD API 对拍 83 条中 78 条精确命中（94%，2026-09-21 口径）。
         "06-软件测试细则.md": h("软件测试细则") + """
 ## 必跑命令
 ```bash
-R="C:/Users/gefei/WorkBuddy/2026-08-04-19-05-52/mbse_system"
+# ★ 2026-12-03 评审修复（#14）：不写开发者本机绝对路径；REPO 由克隆位置决定。
+R="$(pwd)"   # 仓库根目录（mbse_system）
 PY="$R/.venv/Scripts/python.exe"
 "$PY" -X utf8 -m pytest -q --junitxml=report.xml
 "$PY" -X utf8 "$R/tools/eval/run_engineering_verify.py" --self-test
@@ -190,15 +219,15 @@ PY="$R/.venv/Scripts/python.exe"
 """ + tail(d, fp),
         "07-软件测试报告.md": h("软件测试报告") + """
 ## 本批实测
-- pytest：188 用例，errors=0 / failures=0 / skipped=0（JUnit XML 口径）。
-- 关键门禁：16 道全部 rc=0（B0 修复后）。
-- 验证集：`--self-test` 两组负对照判红；`--mode baseline` 用于锁定现状。
+- pytest：以「必跑命令」的 JUnit XML 实测为准（不在此硬编码快照数字）。
+- 关键门禁：以 `tools/verify/` 逐道复跑实测为准；门禁清单全量 %d 条。
+%s
 - 服务：8000 双栈监听，`/api/dashboard` 与首页 HTTP 200（2026-12-03 11:35 启动）。
 
 ## 结论
 本批改动未引入回归；红门禁全部归因到门禁/夹具层并修复，未改生产业务行为。
 未覆盖：信创/HA、真实 LLM 长链路（噪声项只观测）。
-""" + tail(d, fp),
+""" % (d["gate_manifest"], _verify_summary(d)) + tail(d, fp),
         "08-试运行报告（包括模型和对应文档）.md": h("试运行报告（包括模型和对应文档）") + """
 ## 试运行环境
 Windows + Python 3.13 venv；FastAPI + SQLite；Fuseki 可选（3030）；SysML v2 校验器资产齐备。

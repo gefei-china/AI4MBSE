@@ -3674,8 +3674,8 @@
       {
          "script": "verify_engineering_verify.py",
          "tier": "local",
-         "timeout": 300,
-         "reason": "2026-12-03 B3 新增：工程优化验证集门禁包装器，调用 tools/eval/run_engineering_verify.py --mode baseline。27 条用例（16 门禁 / 8 数据判据 / 3 噪声观测），零 LLM、零生产写库；runner 自带 --self-test 负对照（反转期望必须判红），本门禁只锁现状基线。tier=local：读真库计数且包含 16 道其他门禁，CI 无真库不可跑。"
+         "timeout": 900,
+         "reason": "2026-12-03 B3 新增：工程优化验证集门禁包装器，调用 tools/eval/run_engineering_verify.py --mode baseline。27 条用例（16 门禁 / 8 数据判据 / 3 噪声观测），零 LLM、零生产写库；runner 自带 --self-test 负对照（反转期望必须判红），2026-12-03 评审修复：wrapper 先跑 runner --self-test 负对照再锁基线；timeout 300→900（wrapper 串行含负对照+16 道子门禁，各子门禁自身预算 60-120s，300s 会把慢而合法的整轮误判 TIMEOUT）。tier=local：读真库计数且包含 16 道其他门禁，CI 无真库不可跑。"
       }
    ]
 }

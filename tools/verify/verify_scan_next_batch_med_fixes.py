@@ -61,7 +61,15 @@ print("\n[B/C] install 计数与状态")
 check("B1 soft_delete 重算 install_count",
       "DELETE FROM plugin_installs WHERE plugin_id=?" in src_installs and
       src_installs.count("_sync_install_count(conn, plugin_id)") >= 2)
-_install_pre, _install_post = src_installs.split("def set_install_enabled", 1)
+# ★ 2026-12-03 open-code-review 修复（#4）：此前裸解包在模块顶层执行，
+#   `def set_install_enabled` 被改名/删除时 split 返回单元素列表 ⇒
+#   ValueError 直接崩掉整道门禁，后续 E–I/V 检查全部跳过。
+#   改为守护式切分：marker 缺失时降级为一条干净的 FAIL，不中断。
+_install_pre, _install_post = "", ""
+if src_installs.count("def set_install_enabled") == 1:
+    _install_pre, _install_post = src_installs.split("def set_install_enabled", 1)
+elif "def set_install_enabled" not in src_installs:
+    check("B/C 切分锚点 def set_install_enabled 存在", False, "marker 缺失，C1/C1b 无法评估")
 check("C1 安装路径用 UPSERT 而非 IGNORE",
       "ON CONFLICT(user_id, plugin_id) DO UPDATE" in _install_pre and
       "INSERT OR IGNORE INTO plugin_installs" not in _install_pre)
