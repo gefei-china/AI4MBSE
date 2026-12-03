@@ -37,6 +37,14 @@ HYDE_MIN_RECALL_AT_5 = 0.10
 #: 旧常量保留给 CI step 注释引用位（不再作为总体守卫）
 SNAPSHOT_MIN_RECALL_AT_5 = 0.30
 
+#: hyde 守卫层样本量下界（2026-12-03 变异实测后补）。
+#: 为什么需要它：原实现 `ok=True` 且只有遍历到 `src=="hyde"` 的行才 `ok &=`，
+#: 把 qrels 里 192 条 hyde 全部删掉后 `by_src` 里没有 hyde ⇒ 循环不执行 ⇒
+#: 仍打印 PASS / exit 0，且照样打印「守卫层=hyde」误导读者。
+#: 实测基线：hyde 192 条；取 150（约 −22%）作下界，只防「删薄守卫样本」，
+#: 不干涉正常分层波动。样本量不足必须红，与 recall 守卫是两道独立防线。
+HYDE_MIN_SAMPLES = 150
+
 
 def export_snapshot() -> int:
     conn = sqlite3.connect("file:%s?mode=ro" % DB, uri=True)
@@ -94,7 +102,14 @@ def main() -> int:
         return "%s:%s" % (did, idx) if did is not None and idx is not None else ""
 
     by_src = {}
+    unscored = 0
     for q in qrels:
+        # 无 gold 的行（note="相关集待人工补"）不是"答错的样本"，而是**不可评分**的样本。
+        # 原来它会被算进分母、结构性 miss，把 section 层的 0.000 再压低一截，
+        # 看起来像检索更差 —— 与"假阳性写进库"同族的口径污染。
+        if not q.get("relevant_keys") and not q.get("relevant"):
+            unscored += 1
+            continue
         hits = search_chunks(conn, q["query"], top_k=20)  # 无真向量 → 自动 bigram
         keys = [_key(h) for h in hits]
         rel = set(q.get("relevant_keys") or
@@ -105,8 +120,16 @@ def main() -> int:
         if any(k in rel for k in keys[:5]):
             m["hit5"] += 1
 
-    print("快照语料:", n, "块 | qrels:", len(qrels), "条")
+    print("快照语料:", n, "块 | qrels:", len(qrels),
+          "条（其中无 gold 不评分 %d 条）" % unscored)
     ok = True
+    # 守卫层样本量：与 recall 守卫独立。缺 hyde 行时不能"没守卫=绿"。
+    hyde_n = by_src.get("hyde", {}).get("n", 0)
+    sample_ok = hyde_n >= HYDE_MIN_SAMPLES
+    print("  hyde 守卫层样本量 %d ≥ %d %s"
+          % (hyde_n, HYDE_MIN_SAMPLES, "PASS" if sample_ok else
+             "FAIL（守卫样本被删薄/分层标记丢失，缺守卫不得判绿）"))
+    ok &= sample_ok
     for src, m in sorted(by_src.items()):
         rate = m["hit5"] / max(m["n"], 1)
         guarded = (src == "hyde")

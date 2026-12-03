@@ -35,7 +35,9 @@ REASON = "SYSM批次存量清理（2026-12-03）：AI建模中间产物无文档
 def main() -> int:
     apply_mode = "--apply" in sys.argv
     import sqlite3
-    conn = sqlite3.connect(DB)
+    # 真库 591MB 且服务进程常驻：默认 5s 超时会撞 database is locked（2026-12-03 实测），
+    # 用 30s + BEGIN IMMEDIATE 抢写锁，避免"备份写了、UPDATE 没写成"的半截状态。
+    conn = sqlite3.connect(DB, timeout=30)
     conn.row_factory = sqlite3.Row
 
     rows = conn.execute(
@@ -53,12 +55,22 @@ def main() -> int:
     print(("== APPLY ==" if apply_mode else "== DRY-RUN =="),
           f"待清理 {len(rows)} 条，跨 {len(batches)} 个批次；"
           f"非 SYSM 的 pending {other_pending} 条（不动）")
-    for bid in sorted(batches, key=lambda b: -len(batches[b]))[:10]:
+    top = sorted(batches, key=lambda b: -len(batches[b]))[:10]
+    for bid in top:
         print(f"   {bid}: {len(batches[bid])} 条，样例 {batches[bid][0]['entity_name']!r}")
     if len(batches) > 10:
-        print(f"   ...其余 {len(batches) - 10} 个批次各 {min(len(v) for k, v in batches.items() if k not in dict(list(batches.items())[:10]))}~ 条")
+        # 修正：原先"前 10"按大小排序、"其余"却按 dict 插入序过滤，两批不是同一组，
+        # 打印的条数范围与上面列出的批次对不上。统一用同一个 top 集合。
+        rest_sizes = [len(v) for k, v in batches.items() if k not in set(top)]
+        print(f"   ...其余 {len(rest_sizes)} 个批次各 {min(rest_sizes)}~{max(rest_sizes)} 条")
     if not apply_mode:
         print("dry-run 结束，加 --apply 执行（执行前自动导出 JSON 备份）")
+        conn.close()
+        return 0
+    if not rows:
+        # 幂等重跑：没有待清理行时不写空备份、不改库，直接判 PASS。
+        # 原实现会写一个 0 行备份并因 marked(历史累计)≠rowcount(0) 假红。
+        print("无待清理 SYSM pending（已幂等），跳过备份与 UPDATE → PASS")
         conn.close()
         return 0
 
@@ -73,18 +85,30 @@ def main() -> int:
     print(f"备份: {bak}（{len(all_rows)} 行完整字段）")
 
     # 2) 执行（语义与 v2g/reject 端点一致：置 rejected + reject_reason 留痕）
+    # 先记录同 REASON 的历史留痕数：重跑时 marked 累计不归零，直接拿它和本次
+    # rowcount 比会假红（本次 0 条、历史 368 条 ⇒ 判 FAIL）。用增量判据才幂等。
+    marked_before = conn.execute(
+        "SELECT COUNT(*) FROM v2g_candidates WHERE reject_reason=?", (REASON,)).fetchone()[0]
+    conn.execute("BEGIN IMMEDIATE")
     cur = conn.execute(
         "UPDATE v2g_candidates SET status='rejected', reject_reason=? "
         "WHERE status='pending' AND batch_id LIKE 'SYSM-%'", (REASON,))
     conn.commit()
     print(f"已更新 {cur.rowcount} 条")
 
-    # 3) 自证
-    left = conn.execute("SELECT COUNT(*) FROM v2g_candidates WHERE status='pending'").fetchone()[0]
-    marked = conn.execute(
+    # 3) 自证（幂等版）
+    #   ① 范围 pending 归零——只圈 SYSM，不动非 SYSM 的正常业务候选；
+    #   ② 本次新增留痕 == UPDATE 行数——抓"UPDATE 静默少写/没写"。
+    left_sysm = conn.execute(
+        "SELECT COUNT(*) FROM v2g_candidates WHERE status='pending' "
+        "AND batch_id LIKE 'SYSM-%'").fetchone()[0]
+    marked_after = conn.execute(
         "SELECT COUNT(*) FROM v2g_candidates WHERE reject_reason=?", (REASON,)).fetchone()[0]
-    print(f"自证: pending 余量={left}（期望 0）| 本次留痕={marked}（期望 {cur.rowcount}）")
-    ok = left == 0 and marked == cur.rowcount
+    new_marked = marked_after - marked_before
+    print(f"自证: SYSM pending 余量={left_sysm}（期望 0）| "
+          f"本次新增留痕={new_marked}（期望 {cur.rowcount}）| "
+          f"非 SYSM pending={other_pending}（不动）")
+    ok = left_sysm == 0 and new_marked == cur.rowcount
     conn.close()
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
