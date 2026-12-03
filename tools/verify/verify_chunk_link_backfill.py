@@ -86,10 +86,21 @@ def main() -> int:
         "AND linked_entity_ids NOT IN ('','[]')").fetchone()[0]
     check("A2c 背景词块零链接", bg_linked == 0, str(bg_linked))
 
-    # A3 中文复合词拒绝
-    check("A3a 复合词不命中", _match_in_text("接收机", "触发的接收机制。") is False)
-    check("A3b 独立词命中", _match_in_text("接收机", "地面接收机开机。") is True)
-    check("A3c 句尾命中", _match_in_text("接收机", "接收机。") is True)
+    # A3 中文复合词拒绝（依赖 jieba：缺它时这道防线**整体失效**，不是"更严格"）
+    try:
+        import jieba  # noqa: F401
+        _has_jieba = True
+    except Exception:
+        _has_jieba = False
+    _why = "" if _has_jieba else \
+        "（jieba 未安装 ⇒ 无法验证；请用 .venv/Scripts/python.exe 跑：当前=%s）" % sys.executable
+    check("A3a 复合词不命中", _match_in_text("接收机", "触发的接收机制。") is False, _why)
+    check("A3b 独立词命中", _match_in_text("接收机", "地面接收机开机。") is True, _why)
+    check("A3c 句尾命中", _match_in_text("接收机", "接收机。") is True, _why)
+    # A3d：防线降级本身必须**可见**（结果里带原因），不允许静默失效。
+    #   判据成对：有 jieba ⇒ defense_degraded 必须为空；无 jieba ⇒ 必须非空。
+    check("A3d 防线降级可见", bool(r.get("defense_degraded")) == (not _has_jieba),
+          "defense_degraded=%r" % (r.get("defense_degraded"),))
 
     # A4 幂等（合成库连跑两遍）
     r2 = backfill_chunks(conn, backup=False)

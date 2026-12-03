@@ -70,6 +70,15 @@ def build_vocab(conn, branch_pref=("release", "dev", "personal")) -> dict:
     return vocab
 
 
+def _jieba_ready() -> bool:
+    """中文复合词防线是否可用。缺 jieba 时该防线**整体失效**（不是"更严格"）。"""
+    try:
+        import jieba  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def _forms_longer_word(name: str, nxt2: str) -> bool:
     """中文复合词判定（jieba 可用时）：命中词尾 + 后续字符若被切分为
     跨边界的一个更长词，则该命中是复合词的一部分而非独立提及。
@@ -177,6 +186,11 @@ def backfill_chunks(conn, doc_id=None, dry_run=False, backup=True) -> dict:
         "filled": len(changed),
         "links": sum(len(json.loads(n)) - len(json.loads(o)) for _, o, n in changed),
         "sample": [],
+        # 防线完整性：缺 jieba ⇒ 中文复合词防线失效，**必须在结果里显式可见**。
+        # 为什么不用"返回 0 就当没事"：那正是本仓反复踩的静默降级形态 ——
+        # 防线悄悄不生效，回填照样写出"接收机制⇒接收机"这类假阳性。
+        "defense_degraded": "" if _jieba_ready() else
+                            "jieba 未安装：中文复合词防线失效（中文语料可能写入假阳性，勿据此入库）",
     }
     if dry_run:
         return result

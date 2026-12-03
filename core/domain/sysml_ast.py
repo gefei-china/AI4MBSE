@@ -28,6 +28,7 @@ import locale
 import os
 import subprocess
 import tempfile
+import threading
 
 from core.fs_guard import bounded_unlink
 
@@ -116,9 +117,46 @@ def _decode_stdout(raw: bytes) -> str:
     return raw.decode("utf-8", "replace")
 
 
+#: 最近一次解析失败的**具体原因**（供 parse_strict 组装可行动的错误信息）。
+#: 为什么要它：`parse_ast` 返回 None 的四种成因（资产缺失 / 胶水类编译失败 /
+#: 子进程异常 / 模型语法错）在旧实现里被压成同一句"解析器不可用"，
+#: 实测排查时完全无法区分 —— 2026-12-03 真机验证时 500 的根因是**模型语法错**，
+#: 但报错把方向指向"缺 java-runtime"，白查了两轮。
+_FAIL = threading.local()
+
+
+def _fail_set(msg: str) -> None:
+    """记录本次解析失败原因（threading.local：并发请求之间不互相覆盖）。"""
+    _FAIL.reason = msg
+
+
+def _fail_get() -> str:
+    return getattr(_FAIL, "reason", "") or ""
+
+
+def _asset_gaps():
+    """返回缺失的解析器资产清单（空列表 = 齐全）。"""
+    gaps = []
+    for label, path, is_dir in (("java", JAVA, False), ("checker.jar", JAR, False),
+                                ("胶水源码", SRC, False), ("sysml.library", LIB, True)):
+        exists = os.path.isdir(path) if is_dir else os.path.isfile(path)
+        if not exists:
+            gaps.append("%s=%s" % (label, path))
+    return gaps
+
+
 def parse_ast(code_text: str, timeout: int = 180):
-    """用 OMG 解析器解析代码 → 语法树 JSON。失败返回 None。"""
-    if not (code_text or "").strip() or not available() or not _ensure_class():
+    """用 OMG 解析器解析代码 → 语法树 JSON。失败返回 None（原因见 `_fail_get()`）。"""
+    _fail_set("")
+    if not (code_text or "").strip():
+        _fail_set("输入为空")
+        return None
+    gaps = _asset_gaps()
+    if gaps:
+        _fail_set("资产缺失：" + "; ".join(gaps))
+        return None
+    if not _ensure_class():
+        _fail_set("胶水类编译失败（javac 非零退出或无产物）：%s" % CLASS)
         return None
     fd, path = tempfile.mkstemp(suffix=".sysml")
     try:
@@ -128,7 +166,8 @@ def parse_ast(code_text: str, timeout: int = 180):
         p = subprocess.run([JAVA, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
                             "-cp", "%s;%s" % (JAR, OUTDIR), "SysMLAstExport", path, LIB],
                            cwd=ROOT, capture_output=True, timeout=timeout)
-    except Exception:
+    except Exception as e:
+        _fail_set("子进程异常 %s: %s" % (type(e).__name__, str(e)[:200]))
         return None
     finally:
         # ⚠️ 不能 `os.remove(path)`：WorkBuddy 沙箱 tsbx.dll 挂钩 DeleteFileW → 回收站
@@ -146,6 +185,12 @@ def parse_ast(code_text: str, timeout: int = 180):
                 continue
             if j.get("ok"):
                 return j
+            _fail_set("解析器返回 ok=false（多半是模型语法错）：%s" % (
+                json.dumps({k: v for k, v in j.items() if k != "ast"}, ensure_ascii=False)[:400]))
+    if not _fail_get():
+        _fail_set("无 JSON 输出（java 退出码=%s）：%s" % (
+            getattr(p, "returncode", "?"),
+            _decode_stdout((p.stderr or b"")[:400])))
     return None
 
 
@@ -202,8 +247,10 @@ def parse_strict(code_text: str, timeout: int = 180) -> dict:
     r = parse_text_ast(code_text, timeout=timeout)
     if r is None:
         raise RuntimeError(
-            "OMG SysML v2 解析器不可用（缺少 java-runtime / checker.jar / sysml.library，或解析超时）。"
-            "本工程已改用 OMG 官方参考实现做代码→图谱抽取，不再提供自造解析器兜底。")
+            "OMG SysML v2 解析失败：%s。"
+            "（资产：java-runtime / checker.jar / sysml.library；"
+            "本工程已改用 OMG 官方参考实现做代码→图谱抽取，不再提供自造解析器兜底）"
+            % (_fail_get() or "原因未知"))
     return r
 
 
