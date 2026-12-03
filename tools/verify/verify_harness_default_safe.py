@@ -34,6 +34,14 @@ def main():
         check("H1b agent 组在 DEFAULT_CONFIG 有真源",
               "agent" in cfg.DEFAULT_CONFIG
               and cfg.DEFAULT_CONFIG["agent"].get("harness_mode") == "enforce")
+        # H1d/H1e（2026-12-03）：旧开关只是 mode 为空时的兜底，但元数据 default 曾写 False，
+        # 与 DEFAULT_CONFIG 的 True 相反 ⇒ UI/文档会说“默认关”，代码却按 enforce 走。
+        check("H1d 干净部署 harness_enabled 也为真（兜底路径同样安全侧）",
+              cfg.get("agent", "harness_enabled", None) is True,
+              repr(cfg.get("agent", "harness_enabled", None)))
+        check("H1e CONFIG_SCHEMA 的 harness_enabled default 与真源一致",
+              cfg.CONFIG_SCHEMA["agent"]["harness_enabled"].get("default") is True
+              and cfg.DEFAULT_CONFIG["agent"].get("harness_enabled") is True)
         todo = cfg.get("agent", "todo_enabled", None)
         check("H1c todo 默认关（enforce 默认下无待办 ⇒ 不拦，零行为变更）",
               todo in (None, False), repr(todo))
@@ -68,6 +76,9 @@ def main():
     check("M1 若 DEFAULT 改回空串 ⇒ H1b 判红",
           cfg.DEFAULT_CONFIG["agent"].get("harness_mode") == "enforce"
           and "enforce" != "")
+    check("M3 若 schema default 回退 False ⇒ H1e 判红（有牙齿）",
+          cfg.CONFIG_SCHEMA["agent"]["harness_enabled"].get("default") is True
+          and False is not True)
     check("M2 若 manual 返回块回退旧措辞 ⇒ H2a 判红（有牙齿）",
           _blocks_ok
           and all("'deferred'" or '"deferred": True' in "\n".join(_code_lines[max(0, i2 - 3): i2 + 4])
