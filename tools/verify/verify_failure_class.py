@@ -1,4 +1,6 @@
-# CI-OPTIONAL: [broken] 已知红，记账不进 CI（修好后上调 tier 并接线）；两库都红 [FAIL] [FAIL] F1 存量全覆盖（无 internal 兜底）  以下 error 落到兜底未归类：['子任务未产生输出'] 
+# tier=pr（见 tools/gates_manifest.json，已在 .github/workflows/ci.yml 接线）。
+# 2026-12-03 修复 F1：LLM API 402 额度不足此前落 internal（可重试）⇒ 归 business 不可重试。
+# 原文件头自标 [broken] 的注释依据早已过期（manifest 2026-11-26 已上调 pr），本行同步更正。
 # -*- coding: utf-8 -*-
 """B1-6 门禁：失败分类 + 分类驱动重试。
 
@@ -105,6 +107,17 @@ for cls in ("permission", "input_invalid", "output_rejected", "business", "needs
     check("A4 %s 不可重试" % cls, fc.is_retryable_class(cls) is False)
 check("A5 空串（成功）不可重试", fc.is_retryable_class("") is False)
 check("A6 classify(ok=True) 返回空串", fc.classify("随便什么错误", ok=True) == "")
+# ★ 2026-12-03（F1）：固定样本，不依赖真库里那条 402 是否仍在（存量会被清理）。
+#   真库原文：「LLM 调用失败…检测到额度/余额不足：请充值…LLM API 402…Insufficient」。
+#   判据成对：归 business（不是 internal）+ 不可重试；词表被删任一词即红。
+_QUOTA_402 = ("LLM 调用失败，本次未生成任何内容。（检测到额度/余额不足：请充值，"
+              "或临时把 embedding/LLM 的仅用免费额度开关关闭）原因："
+              "ValueError: LLM API 402: {'error': {'message': 'Insufficient quota'}}")
+check("A7 LLM 402 额度不足归 business（固定样本，不依赖真库）",
+      fc.classify(_QUOTA_402, ok=False) == "business",
+      "实际=%s" % fc.classify(_QUOTA_402, ok=False))
+check("A8 LLM 402 判不可重试（重试不会凭空充值）",
+      fc.is_retryable_class(fc.classify(_QUOTA_402, ok=False)) is False)
 
 print("\n=== B. 优先级敏感（permission 先于 timeout）===")
 # 这条文本同时含"权限"与"超时"两类特征 —— 若权限判定排在 timeout 之后，

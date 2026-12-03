@@ -328,20 +328,39 @@ def t_mutation():
     ts = diamond()
 
     # M1：关掉"done 复用"⇒ U1i 必须红。
-    #   变异点是 `build_redraw_plan` 里**剔除 done 的本地兜底**那段（源码级替换：
-    #   把 `== "done"` 改成永假 ⇒ 兜底失效）。不能靠"多传个 done key"来变异 ——
+    #   变异点是 `build_redraw_plan` 里**剔除终态的本地兜底**那段（源码级替换：
+    #   把 `_no_redraw(...)` 判定改成永假 ⇒ 兜底失效）。不能靠"多传个 done key"来变异 ——
     #   那恰恰证明兜底在工作（M1b 就是在钉这一点）。
+    #   ★ 2026-12-03 修锚点漂移：原锚点 `== "done"` 早已被 `_no_redraw()` 取代
+    #   （同时认 cancelled/canceled 双拼写），旧脚本拿一个源码里不存在的串做 replace，
+    #   `_mut == _src` ⇒ M1b 永远走"源码变异锚点未命中"的 FAIL，判的是门禁自己不是产品。
     import re as _re
     _src = _read(REDRAW_SRC)
-    _mut = _src.replace('if _t is not None and str(_t.get("status") or "") == "done":',
-                        'if False:')
-    ok &= _rec("M1a 变异锚点命中：源码里存在 done 剔除兜底",
-               _src.count('== "done":\n            continue') >= 1
-               and "不变量 1 的**本地兜底**" in _src)
+    # ⚠️ 单行 `if _t is not None and _no_redraw(...)` 在源码里出现 **3 次**
+    #   （216/446/586），直接全局 replace 会把另外两处一起改掉 —— 那样 M1b 翻红
+    #   无法归因到"本地兜底"这一处（变异打偏）。用带注释的多行锚点锁定 216 行，
+    #   `replace(..., 1)` 只动目标处。
+    _m1_anchor = ('        if _t is not None and _no_redraw(_t.get("status")):\n'
+                  '            continue            # 不可重画态 ⇒ 绝不重画（幂等铁律）')
+    _mut = _src.replace(_m1_anchor,
+                        '        if False:\n'
+                        '            continue            # MUTATED', 1)
+    ok &= _rec("M1a 变异锚点唯一命中：终态剔除兜底（段内定位，不误伤另两处）",
+               _src.count(_m1_anchor) == 1
+               and "不变量 1 的**本地兜底**" in _src
+               and _mut.count("if False:") == _src.count("if False:") + 1,
+               "锚点命中=%d 只改一处=%s" % (
+                   _src.count(_m1_anchor),
+                   _mut.count("if False:") == _src.count("if False:") + 1))
     if _mut != _src:
         _mut_ns = {"__name__": "rr_mutant"}
         exec(compile(_mut, "replan_redraw_mutant", "exec"), _mut_ns)
-        _d = _mut_ns["plan_redraw"](ts, ["t2", "t1"], enabled=True, light=True)
+        # ★ 必须直接调 `build_redraw_plan`：走 `plan_redraw` 时其**入口层**
+        #   (446 行的终态过滤) 会先把 t1 从 failed 里剔掉，被变异的本地兜底
+        #   根本没机会执行 —— 那样 M1b 的绿其实来自"全局替换误伤入口层"，
+        #   判的是另一道防线。实证：只变异 216 后
+        #   build_redraw_plan ⇒ updates=[t1,t2]；plan_redraw ⇒ updates=[t2]。
+        _d = _mut_ns["build_redraw_plan"](ts, ["t2", "t1"], light=True)
         ok &= _rec("M1b ★ 关掉 done 兜底 ⇒ done 的 t1 进入重派清单（后果真实）",
                    "t1" in [u["key"] for u in _d["updates"]],
                    "变异未生效：%s" % [u["key"] for u in _d["updates"]])
@@ -350,8 +369,8 @@ def t_mutation():
                    False, "源码变异锚点未命中")
     ok &= _rec("M1c ★ 不变量 1 有本地兜底：上游误传 done key 也不会重画它",
                "t1" not in [u["key"] for u in
-                            RR.plan_redraw(ts, ["t2", "t1"], enabled=True,
-                                           light=True)["updates"]])
+                            RR.build_redraw_plan(ts, ["t2", "t1"],
+                                                 light=True)["updates"]])
 
     # M2：关掉无进展检测 ⇒ U3a 必须红
     def _mutant_no_noprog(tasks, failed, **kw):

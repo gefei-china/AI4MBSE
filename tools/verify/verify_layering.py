@@ -126,7 +126,21 @@ _IN_MUT = [False]
 #     这 3 处与那 9 处一样，都是**功能性新增**而非"绕过仓储层"：搬迁须各带自己的
 #     过滤/容错语义，属独立重构。收敛方向仍是抽到 repositories/ontology_*，
 #     但必须单独一批做（塞进"修 CI 红"会把风险面放大且难以回滚）。
-BASELINE_DIRECT_SQL = 365   # 由 scan_direct_sql() 实测（2026-11-25；归因见上）
+#   ★ 2026-12-03 口径修复 + 基线重测（365 → 342）：
+#     旧实现只判 SQL 字符串里有没有 FROM ⇒ `DELETE FROM t WHERE ...` 被当成"直连读"，
+#     真库实测误计 **27 条**（auth/glossary/ontology/pipeline/…）。这与本文件头
+#     "INSERT/UPDATE/DELETE 不算读取绕过"的声明直接矛盾，L1b/L1c 的红有一部分是口径自伤。
+#     排除 DML 后重新逐提交实测（同一套 scan_direct_sql，只换口径）：
+#       2bbf54f 362 → 335；8abeb7b 365 → 338（旧基线的正确值）；HEAD 369 → 342。
+#     338 → 342（+4）逐项归因，全部是功能性/安全修复，不是"绕过仓储层"：
+#       ① 0193ac4 memory_admin.py +1 —— 记忆分型的 `SELECT id, mem_type FROM agent_memory`；
+#       ② bfff781 conversations.py +1 —— 消息反馈接口的 `SELECT conversation_id FROM messages`，
+#          用于确认消息归属（鉴权修复）；
+#       ③ bfff781 graph_query.py +1 —— 实体合并后回读 relations 的 SELECT（同批安全修复；
+#          该提交里另有 `DELETE FROM relations`，已按新口径排除）；
+#       ④ 8ab3941 artifacts.py +1 —— `SELECT user_id FROM conversations` 堵越权读（IDOR）。
+#     收敛方向不变：仍应抽到 repositories/，但须单独一批做，不塞进"修 CI 红"这笔。
+BASELINE_DIRECT_SQL = 342   # 由修复口径后的 scan_direct_sql() 实测（2026-12-03；归因见上）
 BASELINE_FILE = "tools/verify/verify_layering.py"
 ALLOW_FILE = "tools/verify/layering_exemptions.txt"
 
@@ -134,6 +148,11 @@ ALLOW_FILE = "tools/verify/layering_exemptions.txt"
 # （INSERT/UPDATE/DELETE 属仓储层天然职责，不算"读取绕过"）。
 SQL_RE = re.compile(r'conn\.execute\(\s*f?["\']([^"\']*)', re.I)
 FROM_RE = re.compile(r"\bFROM\s+(\w+)", re.I)
+# ★ 2026-12-03 口径修复：文件头写明"INSERT/UPDATE/DELETE 不算读取绕过"，
+#   但旧实现只判"字符串里有没有 FROM" ⇒ `DELETE FROM t WHERE ...` 因为含 FROM
+#   被算成"直连读 SQL"，真库实测误计 **27 条**（auth/glossary/ontology/…）。
+#   基线 365 / 误计后的 369 都掺了这 27 条噪声，L1b/L1c 的红有一部分是口径自伤。
+DML_RE = re.compile(r"^\s*(?:DELETE|UPDATE|INSERT|REPLACE)\b", re.I)
 
 
 def _rec(name, ok, detail=""):
@@ -152,6 +171,8 @@ def scan_direct_sql(root=ROOT):
         n = 0
         for m in SQL_RE.finditer(src):
             sql = m.group(1)
+            if DML_RE.match(sql):
+                continue        # DML 属仓储层天然职责（`DELETE FROM` 也含 FROM，须显式排除）
             if not FROM_RE.search(sql):
                 continue        # 只统计"读"
             n += 1

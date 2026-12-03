@@ -70,6 +70,14 @@ _BUSINESS_KW = (
     # ★ 2026-10-30（P0-2）：工具已注册但**没有执行器**（配置缺失）。
     #   真库 10 行。重试不会凭空长出一个执行器 ⇒ 永久失败。
     "未配置执行器",
+    # ★ 2026-12-03（F1 存量覆盖）：LLM API 402 Payment Required —— 额度/余额不足。
+    #   真库 118 条 failed 中唯一落 internal 兜底的一条就是它：
+    #   「检测到额度/余额不足：请充值…LLM API 402 … Insufficient」。
+    #   `internal` 属可重试 ⇒ 每次重试都撞同一堵墙、再烧一次完整 LLM 调用。
+    #   归 business（NON_RETRYABLE）后不再重试：充值或改配置前重试没有意义。
+    #   与既有 400/401/403 词表风格一致，这里的 "402" 也是 HTTP 状态码原文。
+    "402", "额度不足", "余额不足", "请充值",
+    "insufficient quota", "insufficient credit",
 )
 _TIMEOUT_KW = (
     "timeout", "无产出", "硬上限", "停滞", "无任何进展", "stalled", "deadline",
