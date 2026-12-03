@@ -1605,6 +1605,14 @@ DEFAULT_CONFIG = {
         "budget_hard_stop_ratio": 0.95,    # SCHEMA 同值；execute.py / stream.py fallback=0.95
         "cache_hit_weight": 0.1,           # SCHEMA 同值；loop_guard 无设置时走模块常量 CACHE_HIT_WEIGHT=0.1
         "obstacle_recovery_enabled": False, # SCHEMA 同值；tools.py:3148 fallback=False
+        # ★ 2026-12-03：编排收口的**任务级验收兜底**（默认开）。
+        #   为什么默认开：真库 harness_decisions 718 条里 79% 的 reason 是
+        #   「无待办 ⇒ 无验收条件」/「无会话归属 ⇒ 闸不适用」⇒ 闸在空转。
+        #   关掉即逐字节回旧行为（只认 todo_store 的待办）。
+        "harness_orch_task_verify": True,
+        # ★ 2026-12-03：编排并行上限（默认 3，**与历史写死值一致**，不擅自放量）。
+        #   放量前置条件见 stream.py 同名处注释：SQLite 单写者，需先做串行落库。
+        "orch_max_workers": 3,
     },
     "orchestration": {
         "resume_stale_s": 1800,          # 心跳超过该秒数才算"失活"（编排单任务实测上限 1155 s，取 1.5 倍）
@@ -2354,6 +2362,8 @@ CONFIG_SCHEMA = {
         "budget_hard_stop_ratio": {"type": "float", "default": 0.95, "desc": "★ 预算**硬停线**（默认 0.95，2026-10-28 新增）：用到此比例即停止新开续跑轮，写待续清单并如实告知未完成。与上面『收紧续跑』配对：0.7~0.95 之间是收紧而非停止，避免「还有额度却提前收工」"},
         "cache_hit_weight": {"type": "float", "default": 0.1, "desc": "★ 预算记账的**缓存命中权重**（默认 0.1，对齐 DeepSeek 命中价≈1/10，2026-10-28 新增）：预算按『计费等效 token = miss + 完成 + hit×权重』累计。为什么必须这样记：实测 conv 9730 的 270,433 prompt 里 **249,344（92%）是缓存命中**，旧口径按全价累计 ⇒ 判『已用 86%』而真实新增只有 3.2 万 ⇒ 任务在离终点两轮处被判超预算。置 1.0 = 退回旧口径（按原始 token 计）"},
         "obstacle_recovery_enabled": {"type": "bool", "default": False, "desc": "★ 障碍恢复矩阵总开关（默认关）：工具失败时按错误特征分类（auth/not_found/precondition/capability/transient），其中前四类**自动换路径重试而非问人**；关闭则沿用现有行为（失败即问人）"},
+        "harness_orch_task_verify": {"type": "bool", "default": True, "desc": "★ 编排收口**任务级验收兜底**（默认开，2026-12-03）：收口时除读模型自建的待办外，还把本批次 done 任务各自 `config.verify_tool` 接上执行只读验收。为什么需要：真库 harness_decisions 718 条里 416 条（58%）『无待办 ⇒ 无验收条件，不拦』、149 条（21%）『无会话归属 ⇒ 闸不适用』⇒ **79% 的收口没有可判条件，强制闸在空转**；而 planner 拆解时已为每个任务定了 verify 规格、随 agent_tasks.config 落库却无人读取。关闭 = 逐字节回旧行为（只认 todo_store 待办）"},
+        "orch_max_workers": {"type": "int", "default": 3, "desc": "★ 编排每批并行执行上限（默认 3，2026-12-03 由写死改为可配；取值 1~12）。⚠️ **不要仅因『想更快』就调大**：执行线程会写 agent_tasks（状态/结果/心跳），而 SQLite 是单写者 —— orch_timeout.py 的 _CANCEL_LOCK_WAIT_S=2.0 就是被这件事逼出来的。实测每 run 平均 3.67 任务（181 run/665 任务），当前规模下 3 已接近串行，调大只会让多线程抢同一把写锁。放量前必须先做『并行执行 + 串行落库』"},
         # ── 编排 partial 补齐（2026-10-22 米爸「是否重跑需要一个健全的机制」）──
         # 对齐标杆：Claude Code「stop_reason 七值 → 五种处置」（先分类病因再决定动作）
         # + Stop hook 否决权 + LangGraph pending writes（已完成一律复用）。

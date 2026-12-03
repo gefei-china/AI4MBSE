@@ -192,8 +192,12 @@ try:
             "SELECT status, error_class FROM agent_tasks WHERE run_id=811 ORDER BY seq")]
         check("C1 孤儿回收把 checkpoint 标成 interrupted（不是停留在 executing）",
               ph == "interrupted", "phase=%s reaped=%s" % (ph, r.get("reaped")))
-        check("C2 任务同时被显式失败化且带 error_class=interrupted",
-              all(s == ("failed", "interrupted") for s in sts), "sts=%s" % (sts,))
+        # ★ 2026-12-03：期望从 interrupted 改为 **orphan** —— 回收器写的就是
+        #   系统判定失活，此前压成 interrupted 与"用户主动取消"混类（失败率失真）。
+        #   C4~C7 仍须绿：`SAFE_REQUEUE_CLASSES` 同批加了 orphan，否则"可自愈"
+        #   恰好对它唯一针对的场景失效（这条门禁本身就是那个回归的探针）。
+        check("C2 任务同时被显式失败化且带 error_class=orphan（与人为取消分离）",
+              all(s == ("failed", "orphan") for s in sts), "sts=%s" % (sts,))
         check("C3 checkpoint 标记数量被如实回报", int(r.get("checkpoints_interrupted") or 0) == 1,
               "out=%s" % {k: v for k, v in r.items() if k != "task_ids"})
 

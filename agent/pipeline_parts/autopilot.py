@@ -332,6 +332,85 @@ class AutoPilotMixin:
             else:
                 auto.append(r)
         auto = auto[:_cap]
+        # ★ 2026-12-03：**任务级验收兜底（不依赖模型是否写了 todo）**。
+        #
+        # 为什么必须有：上面整段只读 `todo_store.run_todos`（模型自己建的待办）。
+        # 真实数据证明这条路覆盖率极低 —— `harness_decisions` 718 条里
+        # 416 条（58%）reason 是「无待办 ⇒ 无验收条件，不拦」、149 条（21%）是
+        # 「无会话归属 ⇒ 闸不适用」⇒ **79% 的收口根本没有可判条件**。
+        # 而 planner 现在已在拆解阶段为每个任务定了 `config.verify_tool`（见
+        # `workflows/planner.py` 的提示词与解析），这份规格随 `agent_tasks.config`
+        # 落库 —— **它一直躺在那儿没人读**。这里把它接上：
+        # 收口时对 done 任务直接按自己的 verify 规格执行一次只读验收。
+        #
+        # 与 todo 路径的关系：**追加、不替代**。todo 路径保持原样（模型显式声明的
+        # 验收优先级更高）；本段只补 todo 没覆盖到的 (工具, 参数) 组合，按该组合去重，
+        # 避免同一验收跑两遍（每跑一次都是真实工具调用）。
+        # 开关：`agent.harness_orch_task_verify`（默认 True）；置 False 逐字节回旧行为。
+        _task_auto = []
+        try:
+            import json as _json_tv
+
+            def _canon(_v):
+                """验收参数的**规范化**串（用于 (工具, 参数) 去重）。
+
+                必须 sort_keys：`{"a":1,"b":2}` 与 `{"b":2,"a":1}` 是同一个验收，
+                不排序会被当成两条 ⇒ 同一工具白跑两遍。
+                """
+                try:
+                    if isinstance(_v, (dict, list)):
+                        return _json_tv.dumps(_v, sort_keys=True, ensure_ascii=False)
+                    return str(_v or "")
+                except Exception:
+                    return ""
+
+            _tv_on = True
+            try:
+                _tv_on = bool(_cfg.get("agent", "harness_orch_task_verify", True))
+            except Exception:
+                _tv_on = True
+            if _tv_on:
+                _seen = set()
+                for _r in auto:
+                    _seen.add((str(_r.get("verify_tool") or ""), _canon(_r.get("verify_args"))))
+                with db_conn() as _c_tv:
+                    _trows = _c_tv.execute(
+                        "SELECT task_key, title, config FROM agent_tasks "
+                        "WHERE run_id=? AND status='done' ORDER BY seq, id",
+                        (int(run_id),)).fetchall()
+                for _tr in (_trows or []):
+                    try:
+                        _tc = _tr["config"]
+                    except Exception:
+                        _tc = None
+                    if isinstance(_tc, str):
+                        try:
+                            _tc = _json_tv.loads(_tc) or {}
+                        except Exception:
+                            _tc = {}
+                    if not isinstance(_tc, dict):
+                        continue
+                    _tvt = str(_tc.get("verify_tool") or "").strip()
+                    if not _tvt or not _hg.verify_tool_allowed(_tvt):
+                        continue
+                    _tva = _tc.get("verify_args")
+                    _key = (_tvt, _canon(_tva))
+                    if _key in _seen:
+                        continue
+                    _seen.add(_key)
+                    _task_auto.append({
+                        "subject": "任务 %s：%s" % (_tr["task_key"],
+                                                    str(_tr["title"] or "")[:40]),
+                        "verify": str(_tc.get("expected_output") or "")[:200],
+                        "verify_tool": _tvt,
+                        "verify_args": _tva,
+                    })
+                _task_auto = _task_auto[:max(0, _cap - len(auto))]
+                auto = auto + _task_auto
+        except Exception as e:
+            # 兜底路径故障不得让收口崩：退化为"只有 todo 验收"（改动前的行为）
+            logger.warning("[autopilot] 任务级验收兜底读取失败（仅用 todo）：%r", e)
+            _task_auto = []
         failures = []
         for r in auto:
             try:
@@ -416,8 +495,15 @@ class AutoPilotMixin:
                      _tid_b1,
                      ))
                 conn.commit()
-        except Exception:
-            pass
+        except Exception as _e:
+            # ★ 2026-12-03（静默兜底留痕）：「观测故障不得上升为业务故障」保留 ——
+            #   不 raise、不影响本次交付。但**必须留痕**：此前这里是裸 `pass`，
+            #   于是测试夹具 DDL 漏 `trace_id` 列时 INSERT 一直失败、台账恒空，
+            #   两条门禁（verify_harness_real_effect / verify_orch_todo_notice）
+            #   各自红了很久才被归因到「夹具过期」。静默吞错的代价是
+            #   **问题只能靠人肉考古**，比一条 warning 贵得多。
+            logger.warning("[autopilot] harness 台账落库失败（不阻断交付，但台账将缺行）："
+                           "mode=%s err=%r", mode, _e)
 
     def _run_verify(self, verify: str, verify_tool=None, verify_args=None) -> dict:
         """执行一条待办的验收。

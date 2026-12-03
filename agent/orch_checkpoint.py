@@ -81,7 +81,14 @@ _MAX_ATTEMPTS = 5           # resume 次数上限：超过即不再自愈（防"
 # ⚠️ 白名单而非黑名单：只有明确知道"重跑安全"的类才放行。
 #   timeout（逻辑停滞）/ internal / 未知 一律仍按 include_failed 处理 ——
 #   它们可能是任务本身的确定性缺陷，重跑只会再烧一次额度。
-SAFE_REQUEUE_CLASSES = ("interrupted",)
+#
+# ★ 2026-12-03（必须同批加 `orphan`，否则是**静默回归**）：
+#   孤儿归因从 `interrupted` 拆出 `orphan` 后，`core/run_registry.reap_orphans`
+#   写的是 `error_class='orphan'`。本白名单若仍只认 `interrupted`，
+#   那么"进程死亡类失败可自愈"这条能力**恰好对它唯一针对的场景失效** ——
+#   回收得越准，越没人能续跑（verify_interrupted_resume C4~C7 就是这么翻红的）。
+#   两者语义完全等价（同一个宿主失活判据），故并列放行。
+SAFE_REQUEUE_CLASSES = ("interrupted", "orphan")
 
 
 def safe_requeue_classes() -> tuple:

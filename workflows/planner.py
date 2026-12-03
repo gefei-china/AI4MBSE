@@ -19,6 +19,25 @@ from core.plan_guard import (
 )
 
 
+def _verify_tool_allow_list() -> list:
+    """验收工具允许清单（供 planner 提示词展示）。
+
+    ★ 2026-12-03：**单一真源**是 `agent/harness_gate.READONLY_VERIFY_TOOLS`，
+    本函数只做一次惰性读取与排序，绝不另写一份清单 —— 两份清单必然漂移，
+    而漂移的后果是"planner 让模型填 A，harness 只认 B"⇒ 验收必然失败。
+
+    惰性导入而非模块级：`agent/__init__` → pipeline → pipeline_parts 存在反向
+    引用 `workflows` 的可能，模块级 import 会引入循环；本函数只在构建提示词时调用一次。
+    """
+    try:
+        from agent.harness_gate import READONLY_VERIFY_TOOLS as _allow
+        return sorted(_allow)
+    except Exception:
+        # harness_gate 不可用 ⇒ 返回空列表，提示词里那一句退化成"无可用工具"，
+        # 规划仍可进行（只是不强制 verify）。**不阻断规划**是本函数的底线。
+        return []
+
+
 def _dep_closure(dep_keys: set, plan: list, _guard: int = 32) -> set:
     """把直接依赖展开成**传递闭包**（含自身）。`_guard` 防环形 deps 死循环。
 
@@ -169,6 +188,21 @@ def build_subtask_context(tk: dict, goal: str, done_items: list = None,
     exp = tk.get("expected_output") or cfg.get("expected_output") or ""
     if exp:
         parts.append(f"- 期望产出：{str(exp)[:200]}")
+    # ★ 2026-12-03：**把验收方式提前告知子任务**。
+    #   为什么必须显式注入：子任务此前只看到"期望产出"这段自然语言，不知道自己
+    #   会被哪个工具验收、用什么参数 ⇒ 交付形式与验收器对不上（例如验收要 SysML 代码
+    #   文本，子任务却写了一段散文结论）。planner 拆解时已定下 verify 规格，
+    #   这里下发给执行方，让"要交什么"与"怎么验"在同一处对账。
+    _vt = str(cfg.get("verify_tool") or "").strip()
+    if _vt:
+        _va = cfg.get("verify_args")
+        try:
+            _va_txt = json.dumps(_va, ensure_ascii=False) if isinstance(_va, (dict, list)) else str(_va or "")
+        except Exception:
+            _va_txt = ""
+        parts.append(f"- 验收方式（收尾会真执行）：调用 `{_vt}`"
+                     + (f"，参数 {_va_txt[:300]}" if _va_txt else "")
+                     + "；交付内容须能让它返回通过")
     deps = tk.get("deps") or []
     if isinstance(deps, str):
         try:
@@ -971,11 +1005,21 @@ class FlowPlannerMixin:
             ' "deps": ["前置任务key列表，无则[]"], "task_type": "agent",'
             ' "context": "子任务必需上下文(精简事实，不复制用户全文，可空)",'
             ' "expected_output": "完成标准/期望输出格式(必填：写清**可核查**的验收判据，如「validate 返回 n_hard=0」或「输出包含 5 个用例视图」)",'
+            ' "verify_tool": "可自动执行验收的只读工具名(见下，无合适的填空串)",'
+            ' "verify_args": {"该工具的JSON参数对象，无则{}}",'
             ' "config": {"required": true},'
             ' "tools": ["允许的工具白名单(可空，空=继承该 Agent 默认绑定)"],'
             ' "skills": ["指定技能(可空)"]}]}\n'
             f"可用 Agent 池：{pool_txt}\n"
             "task_type 可选 agent（走 Agent 完整管线）或 react（多步思考-工具求解）或 llm（纯生成）。\n"
+            # ★ 2026-12-03：**验收规格前移到拆解阶段**。
+            #   为什么必须在这里定，而不是让子任务临场写 todo：
+            #   真库 `harness_decisions` 718 条里 416 条（58%）的 reason 是
+            #   「无待办 ⇒ 无验收条件，不拦」、149 条（21%）是「无会话归属 ⇒ 闸不适用」
+            #   ⇒ **79% 的 harness 决策根本没有验收条件可判，硬拦闸在空转**。
+            #   根因是 verify 规格由子任务模型临场自由书写（`agent_todos` 761 条 verify
+            #   全是自然语言，44% 被旧解析器误当工具名去调），遵循率不可控。
+            #   ⇒ planner 拆解时就把「用什么工具、什么参数验」定下来，子任务只负责达成。
             f"{skill_pool_txt}"
             # 2026-11-29 OCR 审查（high）：原在此处拼 f-string 后对整个串调用
             # `.format(n=max_tasks)`，而 goal/pool_txt/skill_pool_txt 含用户文本和
@@ -984,6 +1028,12 @@ class FlowPlannerMixin:
             f"要求：任务数 1~{max_tasks} 个；每个任务只交付一个明确成果；有依赖关系的用 deps 表达；"
             "context 只写该任务必需的事实与输入引用（上下文隔离，避免膨胀）；"
             "**每个任务都要写 expected_output**（下游据此把完成标准注入子任务，缺失即失去验收依据）；"
+            "**每个任务都要尽量写 verify_tool**（能自动验的必须写；见下方允许清单）。"
+            "verify_tool 只允许以下**只读**工具，写类工具会被拒绝执行："
+            + "、".join(_verify_tool_allow_list()) + "。"
+            "verify_args 必须是能直接执行的 JSON 对象（如 {\"code\": \"package P{...}\"}）；"
+            "无法确定参数时**留空 verify_tool**，不要编造参数（编造会把验收变成必然失败）。"
+            "若本任务只能人工判断（如「方案是否合理」），verify_tool 留空串，harness 会按人工验收处理；"
             "config.required 标注该任务产出是否为达成目标所必需（true=必需，false=可选/增强）；"
             "不要输出其他文字。\n"
             f"目标：{goal}"
@@ -1038,6 +1088,12 @@ class FlowPlannerMixin:
             raw = ((resp.get("choices") or [{}])[0].get("message", {}) or {}).get("content", "")
             data = AgentPipeline._parse_json_block(raw) if raw else None
             # P0：委派协议字段（context/expected_output/tools/skills）收进 config，随任务落库透传
+            # ★ 2026-12-03：`verify_tool` / `verify_args` 一并收进 config ——
+            #   子任务执行时由 `build_subtask_context` 注入提示、由 harness 收口时读取。
+            #   只接受**只读白名单**内的工具名：模型填了写类/不存在的工具 ⇒ 直接丢弃并留空，
+            #   否则 harness 会拿它去执行（本仓已因"把自然语言/写类工具当 verify"出过事：
+            #   `未知工具: JSON` 空转、重复写库、收尾主动弹问）。
+            _allow = set(_verify_tool_allow_list())
             plan = []
             for _task in ((data or {}).get("tasks") or []):
                 if not isinstance(_task, dict) or not _task.get("key"):
@@ -1046,6 +1102,20 @@ class FlowPlannerMixin:
                 for _k in ("context", "expected_output", "tools", "skills"):
                     if _task.get(_k) not in (None, "", [], {}):
                         _cfg[_k] = _task[_k]
+                # 验收规格：白名单校验 + 参数必须是 dict
+                _vt = str(_task.get("verify_tool") or "").strip()
+                _va = _task.get("verify_args")
+                if _vt and _allow and _vt not in _allow:
+                    _cfg["verify_rejected"] = "verify_tool=%s 不在只读白名单内，已丢弃" % _vt[:60]
+                    _vt = ""
+                if _vt:
+                    if isinstance(_va, str):
+                        try:
+                            _va = json.loads(_va)
+                        except Exception:
+                            _va = None
+                    _cfg["verify_tool"] = _vt
+                    _cfg["verify_args"] = _va if isinstance(_va, dict) else {}
                 _task["config"] = _cfg
                 plan.append(_task)
         except Exception:

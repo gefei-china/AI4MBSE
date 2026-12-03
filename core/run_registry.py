@@ -157,9 +157,18 @@ def reap_orphans(conn, ttl_s: int | None = None, dry_run: bool = False, audit=Tr
     #     缺的只是这条 UPDATE 没把结果写进列里 —— 典型的「能力在、没接线」。
     # ⚠️ 不改变任何行为：状态仍是 failed、error 文本不变，只是补一列归因。
     # ⚠️ 分类失败不得阻断回收（归因是旁路）；分类器不可用时留空，**不编造**类别。
+    # ★ 2026-12-03（孤儿归因分离）：本函数是**唯一生产孤儿回收路径**
+    #   （main.py 启动任务 + routers/monitor 端点），它写的是 `status='failed'`。
+    #   此前用 `classify(reason)` 走纯文本词表，`reason` 里含"孤儿运行"字样 ⇒
+    #   必然命中 `_INTERRUPTED_KW` ⇒ 每次回收都被记成 `interrupted`，与**用户主动
+    #   取消**混在同一类里。真库后果：agent_tasks 118 条 failed 中 103 条（87%）
+    #   是 interrupted，其中绝大多数正是本函数写的 ⇒ "编排失败率"把**进程重启次数**
+    #   当成了质量指标。
+    #   ⇒ 改用终态归因单一真源 `classify_terminal(..., origin="orphan")`。
+    #   ⚠️ 归因是旁路：分类器不可用时留空，**绝不编造**类别，也绝不阻断回收。
     try:
-        from core.domain.failure_class import classify as _cls
-        _ek = str(_cls(reason, ok=False) or "")
+        from core.domain.failure_class import classify_terminal as _ct
+        _ek = str(_ct("failed", reason, origin="orphan") or "")
     except Exception:
         _ek = ""
     try:

@@ -157,6 +157,26 @@ def _task_type(task: Dict[str, Any]) -> str:
     return str(task.get("task_type") or "agent").strip().lower() or "agent"
 
 
+def _verify_tool_of(task: Dict[str, Any]) -> str:
+    """取任务声明的验收工具名（顶层优先，config 兜底）。
+
+    ★ 2026-12-03：planner 把 `verify_tool` 收进 `config`；但人工/旧计划也可能写在顶层。
+    两者都认，避免"明明写了却报未声明"的假告警（假告警会让运维直接忽略本规则）。
+    """
+    vt = str(task.get("verify_tool") or "").strip()
+    if vt:
+        return vt
+    cfg = task.get("config")
+    if isinstance(cfg, str):
+        try:
+            cfg = json.loads(cfg)
+        except Exception:
+            cfg = {}
+    if not isinstance(cfg, dict):
+        return ""
+    return str(cfg.get("verify_tool") or "").strip()
+
+
 # ── 主校验入口 ────────────────────────────────────────────────────────
 def validate_pipeline_plan(
     plan: Iterable[Any],
@@ -350,6 +370,30 @@ def validate_pipeline_plan(
              "计划中没有任何 config.required=true 的任务",
              "标注哪些任务是达成目标所必需的；否则提前收敛（early_stop）恒不动作",
              tasks=[str(t.get("key") or "") for t in rows][:10])
+
+    # ── 7) 验收规格（harness 强制闸的前提）──
+    # ★ 2026-12-03：真库 `harness_decisions` 718 条里 416 条（58%）reason 是
+    #   「无待办 ⇒ 无验收条件，不拦」、149 条（21%）是「无会话归属 ⇒ 闸不适用」
+    #   ⇒ **79% 的 harness 决策没有可判条件，硬拦闸在空转**。
+    #   根因：子任务临场写的 verify 多为自然语言，`parse_verify_spec` 只能判成
+    #   manual ⇒ 收口时无客观判据。现在 planner 拆解阶段就产出 `verify_tool`，
+    #   本规则负责"计划里到底有多少任务声明了可执行验收"**可见**。
+    #   刻意只报 warn 不 block：纯文本交付类任务（如写方案）本就没有只读工具可验，
+    #   block 会把这些正常计划判死 —— 与"不臆造"纪律一致。
+    _agent_rows = [t for t in rows if _task_type(t) in ("agent", "react")]
+    if _agent_rows:
+        _no_verify = [str(t.get("key") or "") for t in _agent_rows
+                      if not _verify_tool_of(t)]
+        if len(_no_verify) == len(_agent_rows):
+            _add("plan.no_verify", SEVERITY_WARN,
+                 "计划的 %d 个可执行任务**全部未声明 verify_tool**"
+                 "（收口时 harness 将按人工验收处理，强制闸无法真拦）"
+                 % len(_agent_rows),
+                 "为能以只读工具验证的任务补 verify_tool；确属人工判断的在 expected_output 写明判据",
+                 tasks=_no_verify[:10])
+        elif _no_verify:
+            notes.append("%d/%d 个可执行任务未声明 verify_tool：%s"
+                         % (len(_no_verify), len(_agent_rows), "、".join(_no_verify[:6])))
 
     return _result(md, violations, rows, seq, notes, stage_tasks=stage_tasks)
 

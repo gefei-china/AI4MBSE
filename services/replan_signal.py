@@ -112,11 +112,15 @@ def decide_on_failure(task_key, error_text, error_class, *,
         return {"signals": [sig], "level": T1, "action": ACTION_RETRY,
                 "reason": "S3 可重试失败（%s）⇒ 同 key 补跑一次" % cls,
                 "retry_keys": [str(task_key)]}
-    # 不可重试类（含 interrupted —— 归 resume，不归补跑）
-    if cls == "interrupted":
+    # 不可重试类（含 interrupted / orphan —— 归 resume，不归补跑）
+    # ★ 2026-12-03：`orphan` 必须与 `interrupted` **同分支**。回收器改标 orphan 后，
+    #   若这里不认它，任务会掉到下面的"不可重试失败"分支 ⇒ 结论（不补跑）恰好一样，
+    #   但**理由错**（说成"任务本身确定性失败"），运维据此排查会找错方向。
+    #   决策一处改、口径一处写：本分支只产出**理由文案**，不参与任何放量。
+    if cls in ("interrupted", "orphan"):
         return {"signals": [_sig(S3_RETRYABLE_FAIL, task_key, cls)],
                 "level": T0, "action": ACTION_NONE,
-                "reason": "interrupted 孤儿标记（run 已终止）⇒ 归 resume，不补跑",
+                "reason": "%s 孤儿标记（run 已终止）⇒ 归 resume，不补跑" % cls,
                 "retry_keys": []}
     return {"signals": [_sig(S4_NONRETRYABLE_FAIL, task_key, cls)],
             "level": T0, "action": ACTION_NONE,

@@ -81,7 +81,17 @@ DDL_HDEC = """CREATE TABLE harness_decisions (
     mode TEXT DEFAULT '', would_block INTEGER DEFAULT 0, force_release INTEGER DEFAULT 0,
     reason TEXT DEFAULT '', remaining_n INTEGER DEFAULT 0, pending_n INTEGER DEFAULT 0,
     manual_n INTEGER DEFAULT 0, autoready_n INTEGER DEFAULT 0, guarded_n INTEGER DEFAULT 0,
-    tools_json TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)"""
+    tools_json TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    -- ★ 2026-12-03：`trace_id` 是产品侧 INSERT 的必带列（跨层 trace 改造后加的），
+    --   本测试库 DDL 漏了它 ⇒ 插入抛 `no such column: trace_id`，
+    --   又被 `_harness_observe` 的「观测故障不上升为业务故障」兜底吞掉
+    --   ⇒ B7/B10 长期报「无记录」，而**产品其实一直在正常落库**
+    --   （生产库 harness_decisions 实有 11 行 mode='orch_notice'）。
+    --   ⚠️ 同族门禁 `verify_harness_real_effect.py` 的 DDL 已在 2026-12-03
+    --   先修过同一列（那边红了 B6b/B12b/C5），本门禁当时漏改 ⇒ 同一坑的第二处。
+    --   口径统一为：**测试 schema 必须与产品 INSERT 列集合同步**，
+    --   否则红项指向的是门禁自己（「验证器错 ≠ 功能没写」）。
+    trace_id TEXT DEFAULT '')"""
 
 
 def _conn():

@@ -64,12 +64,25 @@ def _fresh_db(with_error_class=True):
 
 
 print("== A 分类器对孤儿原因的判定（不自己发明类别）==")
-from services.failure_class import classify, ERROR_CLASSES   # noqa: E402
+from services.failure_class import classify, classify_terminal, ERROR_CLASSES   # noqa: E402
 orphan = ("编排中断：超过 30 分钟无任何进展，判定为孤儿运行"
           "（进程重启或执行线程丢失），已保留上下文可重跑")
-check("A1 孤儿原因 → interrupted", classify(orphan, ok=False) == "interrupted",
-      classify(orphan, ok=False))
+# ★ 2026-12-03（语义升级，非放宽）：孤儿**不再**与人为取消同归 interrupted。
+#   A1 保留「纯文本分类器」的既有判定（词表不变，timeout 仍单列），
+#   A1b 新增「终态归因」口径：带 origin="orphan" ⇒ orphan。
+#   两者**故意并存**：`classify()` 只看文本（上层拿不到 origin 时仍用它），
+#   `classify_terminal()` 才是写 error_class 的唯一真源。
+check("A1 孤儿原因文本 → interrupted（纯文本分类器口径不变）",
+      classify(orphan, ok=False) == "interrupted", classify(orphan, ok=False))
+check("A1b ★终态归因(origin=orphan) → orphan（与人为取消分离）",
+      classify_terminal("failed", orphan, origin="orphan") == "orphan",
+      classify_terminal("failed", orphan, origin="orphan"))
+check("A1c 反向：无 origin 时仍判 interrupted（不误伤用户取消）",
+      classify_terminal("cancelled", "用户取消") == "interrupted",
+      classify_terminal("cancelled", "用户取消"))
 check("A2 interrupted 是合法枚举", "interrupted" in ERROR_CLASSES)
+check("A2b orphan 是合法枚举（新增类必须显式进 ERROR_CLASSES）",
+      "orphan" in ERROR_CLASSES)
 check("A3 与 timeout 区分开（不同源）", classify("timeout", ok=False) == "timeout")
 
 print()
@@ -79,9 +92,12 @@ out = RR.reap_orphans(con)
 row = con.execute("SELECT status, error_class, error FROM agent_tasks WHERE run_id=999").fetchone()
 check("B1 任务已被回收", out.get("reaped") == 1, out)
 check("B2 状态为 failed", row[0] == "failed", row[0])
-check("B3 error_class 落为 interrupted", row[1] == "interrupted", row[1])
+# ★ 2026-12-03：原期望是 interrupted —— 那正是被修掉的失真本身
+#   （孤儿回收被记成"人为取消"，把进程重启次数读成编排失败率）。
+check("B3 error_class 落为 orphan（不再与人为取消混类）",
+      row[1] == "orphan", row[1])
 check("B4 error 文本保留（未丢原因）", "孤儿运行" in (row[2] or ""))
-check("B5 返回值里回带类别（可观测）", out.get("error_class") == "interrupted", out.get("error_class"))
+check("B5 返回值里回带类别（可观测）", out.get("error_class") == "orphan", out.get("error_class"))
 con.close()
 
 print()
@@ -99,7 +115,15 @@ print()
 print("== D 源码级：降级路径与接线都在 ==")
 src = open(os.path.join(_ROOT, "core", "run_registry.py"), encoding="utf-8").read()
 code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
-check("D1 调用了 failure_class 分类器", "from services.failure_class import classify" in code)
+check("D1 调用了 failure_class 分类器（方向正确的域层入口）",
+      "from core.domain.failure_class import classify_terminal" in code)
+# ★ 2026-12-03：原锚点写的是 `from services.failure_class import classify` ——
+#   那是 2026-11-25 P1 下沉**之前**的路径。下沉后 core 层正确地从
+#   `core.domain.*` 取，而本门禁仍按旧路径比对 ⇒ 长期假红（"调用了分类器"明明在）。
+#   顺便把**真正该守的不变量**也写上：core 不得反向依赖 services（上层）。
+check("D1b core 层不得反向 import services（方向不变量）",
+      "from services.failure_class" not in code
+      and "import services.failure_class" not in code)
 check("D2 UPDATE 带 error_class 列", "error_class=?" in code)
 check("D3 有降级分支（不带 error_class 的 UPDATE）",
       code.count("UPDATE agent_tasks SET status='failed'") >= 2,

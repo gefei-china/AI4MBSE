@@ -63,6 +63,15 @@ except Exception:      # pragma: no cover - tool_resilience 不可用时的兜�
 ERROR_CLASSES = (
     "timeout", "transient", "permission", "input_invalid",
     "output_rejected", "business", "interrupted", "internal", "needs_user",
+    # ★ 2026-12-03（孤儿归因分离）：`orphan` = **系统判定失活**（reaper 回收 /
+    #   进程重启 / 执行线程丢失），与 `interrupted`（人为或策略性终止：用户点停止、
+    #   提前收敛）语义不同，此前被 `classify_terminal` 按 status 一律压成 interrupted。
+    #   真库后果：`agent_tasks` 118 条 failed 里 103 条（87%）是 interrupted，
+    #   其中绝大多数是 `reap_stuck_runs` 的孤儿标记 ⇒ **失败率指标完全失真**，
+    #   "编排质量差"这个结论其实来自进程重启留下的空记录。
+    #   ⚠️ 归为可重试（不在 NON_RETRYABLE）：与 interrupted 的重试行为**逐字节一致**，
+    #      本类只解决"统计上能否分开读"，不改变任何调度决策。
+    "orphan",
 )
 
 #: 明确**不可重试**的类别（其余均可重试，见模块头"internal 归可重试"的取舍说明）。
@@ -81,35 +90,17 @@ NON_RETRYABLE = frozenset({"permission", "input_invalid", "output_rejected",
 
 
 
-def classify_terminal(status: str, error_text: str) -> str:
-    """终态任务的归因**单一真源**（★ 2026-11-15 P0-6）。
-
-    为什么需要：`classify()` 只看自由文本，对「用户取消 / 目标已达成提前收敛 /
-    验证收尾」这类**人为或策略性终止**一律兜底成 `internal`（未归类内部错误）——
-    语义是错的。真库实测（2026-11-15 全库口径）：`status='cancelled'` 且
-    `error_class` 为空的 30 行，`error` 文本重放 `classify()` **100% 落 internal**。
-    同时 `agent_tasks.error_class` 此前只在 `TaskQueue.fail()` 写，
-    `cancel()` / `cancel_run()` / 用户中断三个出口全不写
-    ⇒ 失败/取消的 129 行里 93 行（72.1%）没有归因。
-
-    语义约定（**不新增枚举**，全部落在 `ERROR_CLASSES` 8 类内）：
-      - `done` / 其它非终态 ⇒ `""`（成功或仍在跑，不归因）
-      - `cancelled`（含旧拼写 `canceled`）⇒ `interrupted`：
-        人为/策略性终止，与 `orch_checkpoint.PHASE_INTERRUPTED` 同义；
-        不是 `internal` 内部错误。此值**只由 status 决定**，与文本无关。
-      - `failed` ⇒ 委托 `classify(error_text, ok=False)`，保留既有词表与优先级。
-
-    ⚠️ 只用于**写终态时**。重试决策仍以 `classify()` 与
-    `T1_RETRYABLE_CLASSES` 为准，本批对重试行为零改动。
-    ⚠️ 存量回填也走这里：基于当时真实写入的 `error` 文本与 `status`
-    **可复现派生**，不是凭空编造；留痕里必须标 `offline_replay`。
-    """
-    st = str(status or "").strip().lower()
-    if st in ("cancelled", "canceled"):
-        return "interrupted"
-    if st == "failed":
-        return classify(error_text, ok=False)
-    return ""
+# ★ 2026-12-03（下沉，与 2026-11-25 `classify` 的 P1 收敛同因）：
+#   `classify_terminal` 原实现在本文件。但**唯一的生产孤儿回收路径**
+#   `core/run_registry.reap_orphans`（main.py 启动任务 + routers/monitor 端点）
+#   属于 core 层，而本仓已判定 `core/ → services/`（上层）是**方向错误**。
+#   ⇒ 判据下沉到 `core/domain/failure_class.classify_terminal`（纯函数、零业务依赖），
+#     本文件改为 re-export：旧 import 路径（`agent/orch_interrupt.py`、
+#     `services/task_queue.py`、`tools/_p0_6_*` 回填脚本）拿到**同一对象**，
+#     全仓仍只有一份实现（不是两份漂移）。
+#   ⚠️ 本轮同时补了 `origin="orphan"` 对 `status='failed'` 也分叉 ——
+#     reap_orphans 写的是 failed 而非 cancelled，此前无论怎么传都只能落 interrupted。
+from core.domain.failure_class import classify_terminal  # noqa: E402,F401  (re-export 单一真源)
 
 
 def is_retryable_class(cls: str) -> bool:
@@ -125,7 +116,8 @@ def describe(cls: str) -> str:
         "": "成功",
         "timeout": "超时/停滞（可重试）",
         "transient": "瞬态外部故障（可重试）",
-        "interrupted": "执行中断/孤儿运行（可重试）",
+        "interrupted": "人为/策略性终止（可重试）",
+        "orphan": "孤儿运行·系统判定失活（可重试；不计为编排失败）",
         "internal": "未归类内部错误（可重试）",
         "permission": "权限被拒（永久，不重试）",
         "input_invalid": "输入/参数不合法（永久，不重试）",

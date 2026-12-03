@@ -145,3 +145,46 @@ def classify(error_text, ok=True):
 
     # 7) 兜底
     return "internal"
+
+
+# ── 终态归因（★ 2026-12-03 从 services/failure_class.py 下沉）────────────────
+# 为什么下沉：`core/run_registry.reap_orphans` 是**唯一生产孤儿回收路径**
+#   （main.py 启动任务 + routers/monitor 端点调用），它属于 core 层。
+#   本仓已定：`core/` 反向依赖 `services/`（上层）是**方向错误**
+#   （见本模块头 2026-11-25 P1 收敛说明）。而"孤儿必须与人为取消分开归因"
+#   这条判据又只能有一份实现，故把判据放在这里（纯函数、零业务依赖），
+#   `services/failure_class.py` 原路径改为 re-export ⇒ 旧 import 拿到同一对象。
+# ⚠️ 本轮只动「怎么写归因」，不动「要不要重试」：`orphan` 与 `interrupted`
+#   的可重试性完全一致（都不在 NON_RETRYABLE），调度决策逐字节不变。
+def classify_terminal(status: str, error_text: str, origin: str = "") -> str:
+    """终态任务的归因**单一真源**。
+
+    :param status:     终态字符串（done / failed / cancelled / blocked / ...）
+    :param error_text: 失败或回收时写入的 error 正文（仅 status='failed' 时用于分类）
+    :param origin:     来源标记，`"orphan"` = **系统判定失活**（reaper 回收 /
+                       进程重启 / 执行线程丢失）；空串或 `"user"` = 人为/策略性终止。
+
+    语义：
+      - `done` 等非终态 ⇒ `""`（成功或在跑，不归因）
+      - `origin="orphan"` 且 status 是失败/取消形态 ⇒ `orphan`
+      - `cancelled` / `canceled` ⇒ `interrupted`
+      - `failed` ⇒ 委托 `classify(error_text, ok=False)`
+      - 其它 ⇒ `""`
+
+    ★ 2026-12-03：`origin="orphan"` 对 `failed` 也生效。此前只有 `cancelled`
+      能分叉，于是 `reap_orphans`（它写的是 `status='failed'`）无论怎么传 origin
+      都只能落到 `classify()` 的 `_INTERRUPTED_KW` 分支 ⇒ 孤儿仍被压成
+      `interrupted`，与人为取消混在一起，"进程重启次数"被读成"编排失败率"。
+    """
+    st = str(status or "").strip().lower()
+    if str(origin or "").strip().lower() == "orphan" and st in (
+            "cancelled", "canceled", "failed", "interrupted"):
+        return "orphan"
+    if st in ("cancelled", "canceled"):
+        return "interrupted"
+    if st == "failed":
+        try:
+            return classify(error_text, ok=False)
+        except Exception:      # pragma: no cover - 分类器异常不得让归因崩
+            return "internal"
+    return ""

@@ -590,7 +590,7 @@ class TaskQueue:
             return False
 
     @staticmethod
-    def cancel(conn, task_id: int, reason: str = "") -> bool:
+    def cancel(conn, task_id: int, reason: str = "", origin: str = "") -> bool:
         """取消单个任务（非终态 → cancelled），返回是否真的改动了。
 
         ⚠️ **幂等**：对已 cancelled 的再调返回 False（不报错、不重复改）。
@@ -599,12 +599,15 @@ class TaskQueue:
         ★ 2026-11-15 P0-6：取消也是**终态**，必须写 error_class，否则
           「失败/取消任务」里有一整类永远没有归因（真库实测 30 行全空）。
           归因取 services.failure_class.classify_terminal（单一真源）。
+        ★ 2026-12-03：新增 `origin`，`"orphan"` = 系统判定失活（reaper 回收）
+          ⇒ error_class 写 `orphan` 而非 `interrupted`，使孤儿记录在统计上可剔除。
+          默认空串 ⇒ 旧调用点行为不变。
         """
         _msg = (reason or "用户取消")[:500]
-        _cls = "interrupted"  # cancelled 的归因只由 status 决定；分类器不可用时的确定兜底
+        _cls = "orphan" if str(origin or "").strip().lower() == "orphan" else "interrupted"
         try:
             from services.failure_class import classify_terminal as _ct
-            _cls = _ct("cancelled", _msg)
+            _cls = _ct("cancelled", _msg, origin=origin)
         except Exception:
             pass
         _ph = ",".join("?" * len(TaskQueue.TERMINAL_STATUSES))
@@ -632,19 +635,24 @@ class TaskQueue:
                 return False
 
     @staticmethod
-    def cancel_run(conn, run_id: int, reason: str = "") -> int:
+    def cancel_run(conn, run_id: int, reason: str = "", origin: str = "") -> int:
         """★ 取消**整批**编排（run 维度），返回被取消的任务数。
 
         为什么需要 run 维度：用户点"停止"时，他看到的是**一个会话在跑**，
         不是"4 个 task_id"。逐任务取消要求前端先知道全部 task_id —— 不现实。
         ⇒ 同时把 checkpoint 标成 `cancelled`，让该 run 不再出现在"可恢复"清单里
           （否则下次进来它又会被人看到并重试）。
+
+        :param origin: `"orphan"` = reaper 回收（系统判定失活）⇒ error_class 写
+            `orphan`；空/`"user"` = 人为取消 ⇒ `interrupted`。
+            ★ 2026-12-03：真库 103 条 `interrupted` 绝大多数是孤儿回收，
+            与用户主动取消混在一列，导致失败率指标失真。
         """
         _msg = (reason or "用户取消整批")[:500]
-        _cls = "interrupted"  # 同上：cancelled 的归因只由 status 决定
+        _cls = "orphan" if str(origin or "").strip().lower() == "orphan" else "interrupted"
         try:
             from services.failure_class import classify_terminal as _ct
-            _cls = _ct("cancelled", _msg)
+            _cls = _ct("cancelled", _msg, origin=origin)
         except Exception:
             pass
         _ph = ",".join("?" * len(TaskQueue.TERMINAL_STATUSES))
@@ -715,7 +723,8 @@ class TaskQueue:
         for r in rows:
             rid = int(r["run_id"])
             n = TaskQueue.cancel_run(conn, rid, reason or ("停滞超过 %d 分钟，自动收敛"
-                                                           % older_than_minutes))
+                                                           % older_than_minutes),
+                                     origin="orphan")
             out.append({"run_id": rid, "cancelled_tasks": n})
         return out
 

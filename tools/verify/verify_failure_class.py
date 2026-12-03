@@ -77,16 +77,28 @@ print("=== A. 分类判据 ===")
 #   ⚠️ 这不是放宽：**枚举必须逐项相等**（多一类少一类都判红），
 #     只是把新增的那类如实纳入契约 —— 这才是门禁该守的东西（集合相等，不是硬编码旧快照）。
 #     以后再加类，这里跟着加；忘了加就红（这是想要的：新类必须显式过一遍"可不可重试"）。
+# ★ 2026-12-03（枚举扩到 10 类）：产品新增 `orphan` —— 孤儿回收/进程重启导致的
+#   失活，与 `interrupted`（人为/策略性终止）分离。真库动机：agent_tasks 118 条
+#   failed 里 103 条是 interrupted，其中绝大多数是 reaper 写的 ⇒ 失败率指标失真。
+#   同一纪律：**集合相等，不多不少**；新类必须同时显式过一遍"可不可重试"。
 _ALL_KINDS = {"timeout", "transient", "permission", "input_invalid",
-              "output_rejected", "business", "interrupted", "internal", "needs_user"}
-check("A1 9 类枚举齐全（含 2026-11-20 新增 needs_user）",
+              "output_rejected", "business", "interrupted", "internal", "needs_user",
+              "orphan"}
+check("A1 10 类枚举齐全（含 needs_user / orphan）",
       set(fc.ERROR_CLASSES) == _ALL_KINDS,
       "实际=%s" % sorted(fc.ERROR_CLASSES))
 # 永久失败 = 重试也没用的：权限/入参/输出被拒/业务规则 + 等用户输入
+# ⚠️ `orphan` **刻意不在**此处：它的可重试性与 `interrupted` 必须逐字节一致
+#   （本批只修"统计上能否分开读"，不改任何调度决策）。
 _NON_RETRY = {"permission", "input_invalid", "output_rejected", "business", "needs_user"}
 check("A2 永久失败五类（含 needs_user：等用户输入，重试无意义）",
       fc.NON_RETRYABLE == _NON_RETRY,
       "实际=%s" % sorted(fc.NON_RETRYABLE))
+check("A2b orphan 必须可重试（与 interrupted 调度行为一致）",
+      fc.is_retryable_class("orphan") == fc.is_retryable_class("interrupted")
+      and fc.is_retryable_class("orphan") is True,
+      "orphan=%s interrupted=%s" % (fc.is_retryable_class("orphan"),
+                                    fc.is_retryable_class("interrupted")))
 for cls in ("timeout", "transient", "interrupted", "internal"):
     check("A3 %s 可重试" % cls, fc.is_retryable_class(cls) is True)
 for cls in ("permission", "input_invalid", "output_rejected", "business", "needs_user"):

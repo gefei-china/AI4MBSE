@@ -54,17 +54,29 @@ SOURCES = {
     "rr": read("core/run_registry.py"),
     "pl": read("workflows/planner.py"),
     "fc": read("services/failure_class.py"),
+    # ★ 2026-12-03：`classify_terminal` 已下沉到域层（core 不得反向依赖 services，
+    #   而唯一生产孤儿回收路径 core/run_registry 也在 core 层）。
+    #   S1 的实现在 `fcd`，`fc` 只应剩 re-export。
+    "fcd": read("core/domain/failure_class.py"),
 }
 
 # ── [S] 静态纯判据：输入源码字典，返回问题清单（空 = 通过） ──────────────────
 def static_problems(s):
     out = []
     # S1 单一真源：classify_terminal 存在，且 cancelled → interrupted / failed → classify
-    if "def classify_terminal(" not in s["fc"]:
+    # ★ 2026-12-03：判据跟随实现下沉（实现看 `fcd`，`fc` 只许 re-export）。
+    #   这不是放宽 —— 反而更严：现在**同时**禁止 services 再长出一份实现，
+    #   「单一真源」才真的被守住（此前只查"存在"，长两份也不会红）。
+    _fcd = s.get("fcd", s["fc"])
+    if "def classify_terminal(" not in _fcd:
         out.append("S1 缺 classify_terminal")
-    if 'st in ("cancelled", "canceled")' not in s["fc"] or 'return "interrupted"' not in s["fc"]:
+    if "def classify_terminal(" in s["fc"]:
+        out.append("S1 services 里出现了第二份实现（应只 re-export）")
+    if "classify_terminal" not in s["fc"]:
+        out.append("S1 services 未 re-export classify_terminal（旧 import 路径会断）")
+    if 'st in ("cancelled", "canceled")' not in _fcd or 'return "interrupted"' not in _fcd:
         out.append("S1 cancelled 未映射 interrupted")
-    if "return classify(error_text, ok=False)" not in s["fc"]:
+    if "return classify(error_text, ok=False)" not in _fcd:
         out.append("S1 failed 未委托 classify()")
     # S2 四个终态写入点（含既有 fail / reap_orphans）都必须写 error_class
     for key, label in (("tq", "TaskQueue"), ("oi", "orch_interrupt"),

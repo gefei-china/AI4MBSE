@@ -1073,7 +1073,22 @@ class StreamMixin:
                 """
                 from core.audit import submit_with_ctx as _swc
                 return _swc(pool, fn, *args)
-            _max_workers = getattr(self, "_ORCH_MAX_WORKERS", 3)        # 全局并发 worker 上限（每批）
+            # ★ 2026-12-03：并行上限改为**可配置**（`agent.orch_max_workers`），
+            #   默认仍是 3 —— **刻意不放宽**。
+            #   为什么不能凭"调大并发就更快"直接调大：
+            #   执行线程里除了 LLM/工具 I/O，还会写 `agent_tasks`（状态/结果/心跳）。
+            #   SQLite 是**单写者**，`orch_timeout.py` 的 `_CANCEL_LOCK_WAIT_S=2.0`
+            #   就是被这件事逼出来的（主线程持写事务时，独立连接拿锁要等到
+            #   busy_timeout 耗尽）。实测每个 run 平均 3.67 个任务（181 run / 665 任务），
+            #   在当前任务规模下 3 已经接近串行，再调大只会让多个线程抢同一把写锁。
+            #   ⇒ 放量前必须先做「并行执行 + 串行落库」（DB 写收敛到单写者），
+            #     否则调大只是把等待从 CPU 挪到锁上。此项留作后续架构改造的前置条件。
+            try:
+                from core import config as _wcfg
+                _max_workers = max(1, min(12, int(
+                    _wcfg.get("agent", "orch_max_workers", 3) or 3)))
+            except Exception:
+                _max_workers = getattr(self, "_ORCH_MAX_WORKERS", 3)
             _timeout = getattr(self, "_ORCH_SUBTASK_TIMEOUT", 120)      # 子任务 wall-clock 超时（秒，旧口径）
             # P0-7：超时判据改为「停滞为主 + 硬上限兜底」，两者均接 config（现场可调，不必改代码）
             try:
