@@ -1,9 +1,9 @@
 {
   "schema": "p0/config-audit@1",
-  "generated_at_utc": "2026-11-27 03:27:31",
+  "generated_at_utc": "2026-12-03 06:29:27",
   "scope": {
-    "business_files": 556,
-    "whole_repo_files": 1592,
+    "business_files": 563,
+    "whole_repo_files": 1710,
     "gen_dirs_excluded": [
       ".git",
       ".venv",
@@ -37,8 +37,8 @@
       ".js",
       ".html"
     ],
-    "schema_keys": 576,
-    "default_keys": 547
+    "schema_keys": 590,
+    "default_keys": 568
   },
   "definition": {
     "schema_only": "CONFIG_SCHEMA 有、DEFAULT_CONFIG 无 ⇒ get() 返回 None；只能由 override 提供",
@@ -47,19 +47,16 @@
     "suspect": "业务层只有键名字面量命中，可能动态消费；只列清单不打标"
   },
   "counts": {
-    "schema_only": 29,
+    "schema_only": 22,
     "no_business_consumer": 43,
     "dead_config_suspect": 6,
-    "suspect": 257
+    "suspect": 261
   },
   "schema_only": [
     "agent.ask_user_enabled",
     "agent.auto_continue_deadline_s",
     "agent.auto_continue_enabled",
     "agent.auto_continue_max",
-    "agent.budget_degrade_ratio",
-    "agent.budget_hard_stop_ratio",
-    "agent.cache_hit_weight",
     "agent.fill_deadline_s",
     "agent.fill_enabled",
     "agent.fill_max_per_task",
@@ -67,7 +64,6 @@
     "agent.loop_token_budget",
     "agent.max_failed_rounds",
     "agent.max_tool_rounds",
-    "agent.obstacle_recovery_enabled",
     "agent.progress_guard_enabled",
     "agent.progress_hard_cap_per_tool",
     "agent.progress_novelty_min",
@@ -75,9 +71,6 @@
     "agent.skill_pool_scope",
     "agent.skill_prompt_max_chars",
     "agent.skill_whitelist_enforce",
-    "agent.team_member_inherit_mcp",
-    "agent.todo_enabled",
-    "agent.todo_require_verify",
     "agent.tool_call_retries",
     "agent.tool_result_keep_rounds",
     "agent.tool_retry_timeout_s",
@@ -194,6 +187,7 @@
     "config_proposal.unattributed_min",
     "context.artifact_digest_enabled",
     "context.artifact_digest_skip_placeholder_only",
+    "context.budget_history_chars",
     "context.budget_retrieval_chars",
     "context.rerank",
     "context.subtask_parent_msgs_enabled",
@@ -204,7 +198,6 @@
     "curriculum.min_badcase_occurrences",
     "curriculum.min_pattern_count",
     "curriculum.unattributed_min",
-    "database.path",
     "delegation.attachments_mode",
     "delegation.max_depth",
     "delegation.max_tasks",
@@ -293,6 +286,9 @@
     "memory.deposit_trigger_enabled",
     "memory.forget_by_activation",
     "memory.forget_enabled",
+    "memory.maintain_dream_hour",
+    "memory.maintain_interval_h",
+    "memory.maintain_scheduler_enabled",
     "memory.recall_skip_intents",
     "memory.recall_trigger_enabled",
     "misevolution.auth_reject_alert",
@@ -393,6 +389,7 @@
     "upload.dup_content_policy",
     "upload.dup_name_policy",
     "vision.enabled",
+    "web_search.deny_private",
     "zhiyuan.token"
   ],
   "disposition": "本批只做显式标注（audit_flags），不改默认值、不删键、不改变 get() 行为",

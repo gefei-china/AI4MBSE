@@ -16,16 +16,13 @@
 
 生成命令：./.venv/Scripts/python.exe -X utf8 tools/_p0_config_audit.py --apply
 """
-GENERATED_AT = '2026-11-27 03:27:31'
+GENERATED_AT = '2026-12-03 06:29:27'
 
 SCHEMA_ONLY_KEYS = (
     'agent.ask_user_enabled',
     'agent.auto_continue_deadline_s',
     'agent.auto_continue_enabled',
     'agent.auto_continue_max',
-    'agent.budget_degrade_ratio',
-    'agent.budget_hard_stop_ratio',
-    'agent.cache_hit_weight',
     'agent.fill_deadline_s',
     'agent.fill_enabled',
     'agent.fill_max_per_task',
@@ -33,7 +30,6 @@ SCHEMA_ONLY_KEYS = (
     'agent.loop_token_budget',
     'agent.max_failed_rounds',
     'agent.max_tool_rounds',
-    'agent.obstacle_recovery_enabled',
     'agent.progress_guard_enabled',
     'agent.progress_hard_cap_per_tool',
     'agent.progress_novelty_min',
@@ -41,9 +37,6 @@ SCHEMA_ONLY_KEYS = (
     'agent.skill_pool_scope',
     'agent.skill_prompt_max_chars',
     'agent.skill_whitelist_enforce',
-    'agent.team_member_inherit_mcp',
-    'agent.todo_enabled',
-    'agent.todo_require_verify',
     'agent.tool_call_retries',
     'agent.tool_result_keep_rounds',
     'agent.tool_retry_timeout_s',
@@ -163,6 +156,7 @@ SUSPECT_KEYS = (
     'config_proposal.unattributed_min',
     'context.artifact_digest_enabled',
     'context.artifact_digest_skip_placeholder_only',
+    'context.budget_history_chars',
     'context.budget_retrieval_chars',
     'context.rerank',
     'context.subtask_parent_msgs_enabled',
@@ -173,7 +167,6 @@ SUSPECT_KEYS = (
     'curriculum.min_badcase_occurrences',
     'curriculum.min_pattern_count',
     'curriculum.unattributed_min',
-    'database.path',
     'delegation.attachments_mode',
     'delegation.max_depth',
     'delegation.max_tasks',
@@ -262,6 +255,9 @@ SUSPECT_KEYS = (
     'memory.deposit_trigger_enabled',
     'memory.forget_by_activation',
     'memory.forget_enabled',
+    'memory.maintain_dream_hour',
+    'memory.maintain_interval_h',
+    'memory.maintain_scheduler_enabled',
     'memory.recall_skip_intents',
     'memory.recall_trigger_enabled',
     'misevolution.auth_reject_alert',
@@ -362,6 +358,7 @@ SUSPECT_KEYS = (
     'upload.dup_content_policy',
     'upload.dup_name_policy',
     'vision.enabled',
+    'web_search.deny_private',
     'zhiyuan.token',
 )
 
