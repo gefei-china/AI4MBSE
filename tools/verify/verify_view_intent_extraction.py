@@ -234,6 +234,7 @@ def group_c():
                 "nodes": [], "edges": [], "warnings": []}
     js = subject + "\n" + thumbs + "\n" + """
 function esc(x){ return String(x==null?'':x); }
+function escA(x){ return esc(x); }
 let _svmVmSeq = 0;
 const _svmVmStore = new Map();
 function requestAnimationFrame(){}

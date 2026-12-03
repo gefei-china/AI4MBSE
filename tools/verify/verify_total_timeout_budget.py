@@ -42,8 +42,7 @@ CONFIG_SRC = os.path.join(_ROOT, "core", "config.py")
 
 
 def config_checks() -> list[tuple[str, bool]]:
-    from core import config
-    from core.config import CONFIG_SCHEMA
+    from core.config import CONFIG_SCHEMA, DEFAULT_CONFIG
     out = []
     with open(PROVIDER_SRC, encoding="utf-8") as f:
         prov = f.read()
@@ -71,10 +70,13 @@ def config_checks() -> list[tuple[str, bool]]:
                 f"test_connection 的 timeout=15 是探活，不计）", not hard))
     out.append(("① 改为读 `llm.http_timeout_s`",
                 'get("llm", "http_timeout_s"' in prov))
+    # ★ 门禁判的是“-documented default”，不是运行时合并值：
+    #   用户 override（~/.workbuddy/mbse_config.json）把 total_timeout_budget 设成 240
+    #   是运行态选择，不能把“默认值 0”的契约判红。2026-12-03 归因。
     out.append(("② 存在 `total_timeout_budget` 且默认 0（不启用）",
-                config.get("llm", "total_timeout_budget", 0) == 0))
+                DEFAULT_CONFIG["llm"].get("total_timeout_budget") == 0))
     out.append(("② 单次超时默认仍是 180（零行为漂移）",
-                config.get("llm", "http_timeout_s", 180) == 180))
+                DEFAULT_CONFIG["llm"].get("http_timeout_s") == 180))
     for key in ("http_timeout_s", "total_timeout_budget"):
         out.append((f"④ `{key}` 已登记进 CONFIG_SCHEMA",
                     key in CONFIG_SCHEMA.get("llm", {})))

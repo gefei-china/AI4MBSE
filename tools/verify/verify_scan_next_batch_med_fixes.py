@@ -61,38 +61,50 @@ print("\n[B/C] install 计数与状态")
 check("B1 soft_delete 重算 install_count",
       "DELETE FROM plugin_installs WHERE plugin_id=?" in src_installs and
       src_installs.count("_sync_install_count(conn, plugin_id)") >= 2)
-check("C1 用 UPSERT 而非 IGNORE", "ON CONFLICT(user_id, plugin_id) DO UPDATE" in src_installs and
-      "INSERT OR IGNORE INTO plugin_installs" not in src_installs)
+_install_pre, _install_post = src_installs.split("def set_install_enabled", 1)
+check("C1 安装路径用 UPSERT 而非 IGNORE",
+      "ON CONFLICT(user_id, plugin_id) DO UPDATE" in _install_pre and
+      "INSERT OR IGNORE INTO plugin_installs" not in _install_pre)
+check("C1b 个人启停的 IGNORE 是「先占位后 UPDATE」幂等派生",
+      "INSERT OR IGNORE INTO plugin_installs" in _install_post and
+      "UPDATE plugin_installs SET enabled=?" in _install_post)
 
 print("\n[D] 原子写与类型收口")
 check("D1 有 _atomic_write", "def _atomic_write" in src_files and "os.replace(tmp, path)" in src_files)
 check("D2 content 类型校验", "if not isinstance(content, str):" in src_files and
       "raise TypeError" in src_files)
 try:
+    from plugin_system.store import base as B
     from plugin_system.store import files as F
-    with tempfile.TemporaryDirectory() as td:
-        # monkeypatch 目标目录，避免写进真实 data/plugins
-        d = Path(td) / "plugins"
-        d.mkdir()
-        F.PLUGIN_DIR = str(d)
-        F._ensure_plugin_dir = lambda pid: (d / pid).__iadd__ if False else _mk_dir(d, pid)
 
-        def _mk_dir(base, pid):
-            p = base / pid
-            p.mkdir(parents=True, exist_ok=True)
-            return str(p)
+    def _mk_dir(base, pid):
+        p = base / pid
+        p.mkdir(parents=True, exist_ok=True)
+        return str(p)
 
-        F._ensure_plugin_dir = lambda pid: _mk_dir(d, pid)
-        F.save_skill_md("__gate", "hello\nworld")
-        check("D3 正常写入", F.read_skill_md("__gate") == "hello\nworld")
-        try:
-            F.save_skill_md("__gate", {"bad": 1})
-            check("D4 非字符串被拒绝", False, "未抛异常")
-        except TypeError:
-            check("D4 非字符串被拒绝", True)
-        # 无 .tmp 残留
-        leftovers = list((d / "__gate").glob("*.tmp.*"))
-        check("D5 原子写无临时文件残留", not leftovers, leftovers)
+    _old_dir, _old_ensure = B.PLUGIN_DIR, B._ensure_plugin_dir
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            # ★ 2026-12-03 归因：files.py 的 _read_path 走 base._plugin_dir，
+            #   只读 F.PLUGIN_DIR（files 模块根本没这个属性）会把夹具写到临时目录、
+            #   却从真实 data/plugins 读 ⇒ D3 恒失败。必须补 base 侧。
+            d = Path(td) / "plugins"
+            d.mkdir()
+            B.PLUGIN_DIR = str(d)
+            B._ensure_plugin_dir = lambda pid: _mk_dir(d, pid)
+            F._ensure_plugin_dir = B._ensure_plugin_dir
+            F.save_skill_md("__gate", "hello\nworld")
+            check("D3 正常写入", F.read_skill_md("__gate") == "hello\nworld")
+            try:
+                F.save_skill_md("__gate", {"bad": 1})
+                check("D4 非字符串被拒绝", False, "未抛异常")
+            except TypeError:
+                check("D4 非字符串被拒绝", True)
+            leftovers = list((d / "__gate").glob("*.tmp.*"))
+            check("D5 原子写无临时文件残留", not leftovers, leftovers)
+    finally:
+        B.PLUGIN_DIR, B._ensure_plugin_dir = _old_dir, _old_ensure
+        F._ensure_plugin_dir = _old_ensure
 except Exception as e:
     check("D3-D5 文件写入行为化", False, "%s: %s" % (type(e).__name__, e))
 
@@ -142,10 +154,11 @@ print("\n[V] 变异自证（旧写法必须判红）")
 check("V1 created_by 还原 ⇒ A1 判红",
       "body.created_by or audit_user" in src_reports.replace(
           "created_by = audit_user(u) if u else \"匿名\"", "created_by = body.created_by or audit_user(u) if u else \"匿名\""))
+_mut_install = src_installs.replace(
+    "INSERT INTO plugin_installs (user_id, plugin_id, version, enabled)\n           VALUES (?,?,?,?)\n           ON CONFLICT(user_id, plugin_id) DO UPDATE SET\n             version=excluded.version, enabled=excluded.enabled",
+    "INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled) VALUES (?,?,?,?)")
 check("V2 IGNORE 还原 ⇒ C1 判红",
-      "INSERT OR IGNORE INTO plugin_installs" in src_installs.replace(
-          "INSERT INTO plugin_installs (user_id, plugin_id, version, enabled)\n           VALUES (?,?,?,?)\n           ON CONFLICT(user_id, plugin_id) DO UPDATE SET\n             version=excluded.version, enabled=excluded.enabled",
-          "INSERT OR IGNORE INTO plugin_installs (user_id, plugin_id, version, enabled) VALUES (?,?,?,?)"))
+      "INSERT OR IGNORE INTO plugin_installs" in _mut_install.split("def set_install_enabled", 1)[0])
 check("V3 贪婪正则还原 ⇒ G1 判红",
       're.search(r"\\{[\\s\\S]*\\}"' in src_nodes.replace("for _i, _ch in enumerate(_text):",
                                                         'm = re.search(r"\\{[\\s\\S]*\\}", _text)\n        for _i, _ch in enumerate(_text):'))

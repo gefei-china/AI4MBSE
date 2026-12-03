@@ -87,7 +87,12 @@ DDL_HDEC = """CREATE TABLE harness_decisions (
     mode TEXT DEFAULT '', would_block INTEGER DEFAULT 0, force_release INTEGER DEFAULT 0,
     reason TEXT DEFAULT '', remaining_n INTEGER DEFAULT 0, pending_n INTEGER DEFAULT 0,
     manual_n INTEGER DEFAULT 0, autoready_n INTEGER DEFAULT 0, guarded_n INTEGER DEFAULT 0,
-    tools_json TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP)"""
+    tools_json TEXT DEFAULT '', trace_id TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP)"""
+# ★ 2026-12-03 归因：生产 `_harness_observe` 的 INSERT 含 trace_id 列（跨层 trace 改造后），
+#   夹具 DDL 曾漏该列 ⇒ INSERT 被 `except Exception: pass` 吞掉、台账恒空 ⇒ B6b/B12b/C5
+#   三条假红。**不是生产落账缺失**（真库 enforce 346 / subtask 149 / would_block 41）。
+
 
 
 def _make_conn() -> sqlite3.Connection:

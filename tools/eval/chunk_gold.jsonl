@@ -41,16 +41,16 @@
 {"id": "sysml-succession", "type": "事实型", "doc": "OMG Systems Modeling", "query": "SysML v2 的 binding 和 succession 是什么", "markers": ["bindings and successions are special kinds of connections", "SuccessionAsUsage = UsagePrefix"], "answer_keys": ["connection"], "note": "散文定义(329) 与语法产生式(811) 都算对，2026-11-02 补第二个锚点"}
 {"id": "sysml-port", "type": "事实型", "doc": "OMG Systems Modeling", "query": "SysML v2 里 port 的 conjugate 端口是什么", "markers": ["each port definition has a", "AConjugatedPortDefinitionis aPortDefinition"], "answer_keys": ["conjugat"], "note": "概述段(316) 与正式定义(1158) 都算对，2026-11-02 补第二个锚点"}
 
-{"id": "req-latency", "type": "事实型", "doc": "Print_面向", "query": "技术要求书里轻量级查询的响应时间要求是多少", "marker": "3 秒", "answer_keys": ["3 秒"]}
-{"id": "req-degrade", "type": "事实型", "doc": "Print_面向", "query": "技术要求书对可靠性要求中，出错时应该怎么做", "marker": "平滑降级", "answer_keys": ["平滑降级"]}
-{"id": "req-availability", "type": "事实型", "doc": "Print_面向", "query": "技术要求书要求的全年可用性是多少", "marker": "99.9%", "answer_keys": ["99.9"]}
-{"id": "req-netsession", "type": "事实型", "doc": "Print_面向", "query": "技术要求书对网络传输数据的安全要求是什么", "marker": "网络会话加密", "answer_keys": ["网络会话加密"]}
-{"id": "req-publicsrv", "type": "事实型", "doc": "Print_面向", "query": "自主可控要求对组件部署有什么限制", "marker": "公有服务器", "answer_keys": ["公有服务器"]}
-{"id": "req-kylin", "type": "事实型", "doc": "Print_面向", "query": "运行环境要求支持哪些国产操作系统", "marker": "麒麟", "answer_keys": ["麒麟"]}
-{"id": "req-srcdoc", "type": "枚举型", "doc": "Print_面向", "query": "验收交付要求交付哪些文档", "marker": "源代码使用说明", "answer_keys": ["源代码使用说明"]}
-{"id": "req-multimodal", "type": "事实型", "doc": "Print_面向", "query": "交互界面要求支持哪些交互形式", "marker": "多模态交互", "answer_keys": ["多模态交互"]}
-{"id": "req-hetero", "type": "关系型", "doc": "Print_面向", "query": "设计数据管理要从哪些数据源提取数据", "marker": "多源异构数据", "answer_keys": ["多源异构数据"]}
-{"id": "req-interface", "type": "事实型", "doc": "Print_面向", "query": "工具的系统架构应包含哪些接口", "marker": "互联数据接口", "answer_keys": ["互联数据接口"]}
+{"id": "req-latency", "type": "事实型", "doc": "Print_面向", "query": "技术要求书里轻量级查询的响应时间要求是多少", "marker": "3 秒", "answer_keys": ["3 秒"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-degrade", "type": "事实型", "doc": "Print_面向", "query": "技术要求书对可靠性要求中，出错时应该怎么做", "marker": "平滑降级", "answer_keys": ["平滑降级"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-availability", "type": "事实型", "doc": "Print_面向", "query": "技术要求书要求的全年可用性是多少", "marker": "99.9%", "answer_keys": ["99.9"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-netsession", "type": "事实型", "doc": "Print_面向", "query": "技术要求书对网络传输数据的安全要求是什么", "marker": "网络会话加密", "answer_keys": ["网络会话加密"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-publicsrv", "type": "事实型", "doc": "Print_面向", "query": "自主可控要求对组件部署有什么限制", "marker": "公有服务器", "answer_keys": ["公有服务器"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-kylin", "type": "事实型", "doc": "Print_面向", "query": "运行环境要求支持哪些国产操作系统", "marker": "麒麟", "answer_keys": ["麒麟"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-srcdoc", "type": "枚举型", "doc": "Print_面向", "query": "验收交付要求交付哪些文档", "marker": "源代码使用说明", "answer_keys": ["源代码使用说明"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-multimodal", "type": "事实型", "doc": "Print_面向", "query": "交互界面要求支持哪些交互形式", "marker": "多模态交互", "answer_keys": ["多模态交互"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-hetero", "type": "关系型", "doc": "Print_面向", "query": "设计数据管理要从哪些数据源提取数据", "marker": "多源异构数据", "answer_keys": ["多源异构数据"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
+{"id": "req-interface", "type": "事实型", "doc": "Print_面向", "query": "工具的系统架构应包含哪些接口", "marker": "互联数据接口", "answer_keys": ["互联数据接口"], "expect_empty": true, "note": "2026-12-03 金标重锚：源文档 Print_面向 已不在当前 document_chunks，按当前语料无金标；保留原 marker 供追溯，不编造等价文本"}
 
 {"id": "gac-ir-vr", "type": "关系型", "doc": "广汽方法论", "query": "整车需求分析以什么为输入、什么为输出", "markers": ["以IR为输入，形成整车黑盒VR", "整车需求分析以初始需求IR为输入"], "answer_keys": ["IR", "VR"], "note": "812:1 与 812:7 都完整回答（后者措辞更直接），2026-11-02 补第二个锚点"}
 {"id": "gac-domain", "type": "归纳型", "doc": "广汽方法论", "query": "面向 SysML V2 的 MBSE 架构方法的总体思路是什么", "marker": "以问题域识别为起点", "answer_keys": ["问题域", "方案域"]}

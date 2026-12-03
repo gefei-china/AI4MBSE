@@ -11,7 +11,7 @@
   M1~M2 变异自证
 """
 from __future__ import annotations
-import io, os, sys
+import ast, io, os, sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 FAILS, N = [], 0
@@ -26,14 +26,43 @@ def main():
     print("B2 权限门门禁")
     print("=" * 66)
     sp = io.open(os.path.join(REPO, "routers", "sparql.py"), encoding="utf-8").read()
-    print("\nS1-S2 SPARQL 五端点")
-    check("S1a 5 个端点均挂 require_permission", sp.count('require_permission("kb_ontology"') == 5,
-          "count=%d" % sp.count('require_permission("kb_ontology"'))
-    check("S1b 读接口 view×3（dependency + query×2）",
-          sp.count('require_permission("kb_ontology", "view")') == 3)
-    check("S1c 写接口 edit×2（sync + update）",
-          sp.count('require_permission("kb_ontology", "edit")') == 2)
-    check("S2 复用既有域，无新 domain 字面量", '"graph_db"' not in sp)
+    print("\nS1-S2 SPARQL 路由权限覆盖")
+
+    def _route_sigs(src: str):
+        """抽所有 @router.get/post 函数的参数签名文本（AST，不靠行数/字面量计数）。"""
+        out = []
+        for node in ast.parse(src).body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            hit = False
+            for d in node.decorator_list:
+                f = getattr(d, "func", None)
+                if (isinstance(d, ast.Call) and isinstance(f, ast.Attribute)
+                        and getattr(f.value, "id", "") == "router"
+                        and f.attr in ("get", "post")):
+                    hit = True
+            if hit:
+                out.append(ast.unparse(node.args))
+        return out
+
+    def _protected(sigs):
+        return [s for s in sigs
+                if "require_permission" in s and "kb_ontology" in s]
+
+    sigs = _route_sigs(sp)
+    protected = _protected(sigs)
+    view_n = sp.count('require_permission("kb_ontology", "view")')
+    edit_n = sp.count('require_permission("kb_ontology", "edit")')
+    check("S1a 全部 SPARQL 路由均挂 kb_ontology 权限门",
+          len(sigs) >= 5 and len(protected) == len(sigs),
+          "routes=%d protected=%d" % (len(sigs), len(protected)))
+    check("S1b 读接口 view 门覆盖（≥5）", view_n >= 5, "view=%d" % view_n)
+    check("S1c 写接口 edit 门覆盖（≥3）", edit_n >= 3, "edit=%d" % edit_n)
+    check("S1d view+edit 计数与受保护路由数一致",
+          view_n + edit_n == len(protected),
+          "view+edit=%d protected=%d" % (view_n + edit_n, len(protected)))
+    # 只禁“新的权限域”；配置组字面量 `_cfg_get("graph_db", ...)` 是另一回事。
+    check("S2 复用既有域，无新权限 domain", 'require_permission("graph_db"' not in sp)
 
     print("\nS3 匿名拒绝语义（源码断言 + 强制态确定性验证）")
     deps = io.open(os.path.join(REPO, "core", "deps.py"), encoding="utf-8").read()
@@ -104,10 +133,11 @@ def main():
           and "allow_hosts" in CONFIG_SCHEMA["web_search"])
 
     print("\nM 变异自证")
+    mutated = sp.replace('require_permission("kb_ontology", "view")', 'X', 1)
+    m_prot = _protected(_route_sigs(mutated))
     check("M1 去掉一个 require_permission ⇒ S1 判红",
-          sp.count('require_permission("kb_ontology"') == 5 and
-          sp.replace('require_permission("kb_ontology", "view")', 'X', 1).count(
-              'require_permission("kb_ontology"') == 4)
+          len(protected) >= 5 and len(m_prot) == len(protected) - 1,
+          "orig=%d mutated=%d" % (len(protected), len(m_prot)))
     check("M2 去掉 bypass 闸 ⇒ S4 判红",
           "bypass_tool_perm" in tl and "bypass_tool_perm" not in tl.replace("bypass_tool_perm", ""))
 
