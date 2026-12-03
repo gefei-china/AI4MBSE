@@ -266,6 +266,23 @@ def main():
     print("=" * 74)
     print("报告: %s" % os.path.relpath(args.report, ROOT).replace("\\", "/"))
 
+    # ── G-qrels 评测集样本量守卫（2026-12-03 方案三，米爸拍板）─────────────
+    # 病因：qrels 曾长期停在 26 条（首条自注"算不出 recall 分母"）⇒ 任何检索
+    # 改动都无法判断好坏；扩集由 tools/eval/expand_qrels.py 执行（section 金标
+    # + hyde 弱标注分层）。守卫线：总数 <200 ⇒ 门禁红——防"评测集被悄悄删薄"
+    # （删薄后所有指标都会"好看"，这是最阴险的假绿形态）。
+    _qrels_path = os.path.join(ROOT, "tools", "eval", "qrels.jsonl")
+    _qrels_n = 0
+    if os.path.exists(_qrels_path):
+        with io.open(_qrels_path, encoding="utf-8") as _f:
+            _qrels_n = sum(1 for _l in _f if _l.strip())
+    _min_qrels = int(_gate("retrieval_min_qrels", 200))
+    ok_qrels = _rec("G-qrels 评测集样本量 %d ≥%d（<%d 即红：防评测集被删薄制造假绿）"
+                    % (_qrels_n, _min_qrels, _min_qrels),
+                    _qrels_n >= _min_qrels,
+                    "扩集工具：tools/eval/expand_qrels.py" if _qrels_n >= _min_qrels
+                    else "当前 %d 条不足——运行 python tools/eval/expand_qrels.py 扩集" % _qrels_n)
+
     if not os.path.exists(args.report):
         print("\n⚠ 未找到评测报告 —— 本门禁无法判定。")
         print("  生成方式（两条命令，需真实 embedding 服务）：")
@@ -278,11 +295,11 @@ def main():
     with io.open(args.report, encoding="utf-8") as f:
         report = json.load(f)
 
-    ok = judge(report)
+    ok_qrels &= judge(report)
 
     if not args.no_mut:
         print("\n=== 变异自证 ===")
-        ok &= run_mutations(report)
+        ok_qrels &= run_mutations(report)
 
     bad = [r for r in _results if r[0] == FAIL]
     skips = [r for r in _results if r[0] == SKIP]
@@ -294,8 +311,8 @@ def main():
         bm = [r for r in mo if r[0] != PASS]
         print("变异断言 %d  PASS %d  FAIL %d" % (len(mo), len(mo) - len(bm), len(bm)))
     print("=" * 74)
-    print("结论：%s" % ("全部通过" if ok and not bad else "未通过"))
-    return 0 if (ok and not bad) else 1
+    print("结论：%s" % ("全部通过" if ok_qrels and not bad else "未通过"))
+    return 0 if (ok_qrels and not bad) else 1
 
 
 if __name__ == "__main__":

@@ -1922,7 +1922,7 @@
          "script": "verify_rag_eval_gate.py",
          "tier": "local",
          "timeout": 120,
-         "reason": "消费 run_eval 报告判定检索质量（不重跑）。2026-11-26 打通链路并**修出真缺陷**：run_eval 自拼装指纹（key=chunks/entities_release、过滤 status!='deprecated'），而 build_evalset 写入的是 fingerprint_gate.fingerprint()（key=表名、过滤不带 status）⇒ **比对恒判漂移**、评测永远出不了分。改为调用同一个 fingerprint() 逐 key 比。实跑：doc recall@5 0.939 / graph route_acc 1.0 / neg route_ok 1.0 / 负对照塌到 <=0.05 ⇒ 13 常态 + 4 变异全绿。归 local：需先跑 run_eval 产出报告（依赖 embedding 服务与耗时）"
+         "reason": "2026-12-03 方案三更新：新增 G-qrels 评测集样本量守卫（<200 即红，防评测集被删薄制造假绿）；qrels 已由 tools/eval/expand_qrels.py 扩到 218 条（section 金标 26 + hyde 弱标注 192，src 分层）"
       },
       {
          "script": "verify_ragflow_adapter.py",
@@ -3664,6 +3664,12 @@
          "tier": "pr",
          "timeout": 120,
          "reason": "OCR P2 第一批：检索证据链（此前未分诊的 medium/low，不与 critical/high 重复）。① adapters/fts_search.py：relations.title 是实体名冗余副本，但只有 entities 自己的 UPDATE 触发器 ⇒ 实体改名后旧名仍可命中、新名查不到，删除后关系标题成孤儿；新增 entities UPDATE/DELETE 触发器同步关系索引行（先删旧再插新）。② LIKE 兜底未转义 % / _ ⇒ 输入 `%` 把整份索引当命中喂给上层；统一 _like_escape + ESCAPE '\\\\'。③ total 返回 LIMIT 后的行数 ⇒ 调用方无法区分「恰好 limit 条」与「还有更多」；改为真实命中总数 + truncated。④ 逐行 SELECT 补 live 状态改按 kind 批量补。⑤ ensure_fts / fts_rebuild 无条件 commit ⇒ 替调用方提交未提交写入；改为入口锁定事务归属。⑥ transcript_fts：任一源表缺失就整表 skipped ⇒ 老库缺 query_trace 时 messages 长期无索引；改为只跳过缺失表、为存在表建触发器与重建。⑦ query_raw 写成空串时 COALESCE 不回退 ⇒ 原始查询只进 LIKE 不进 FTS；改 NULLIF。⑧ 片段固定取前 200 字 ⇒ 命中在后半段时证据不含检索词；改为围绕命中位置截取。⑨ LIKE 兜底 title 用复数前缀（messages#）与 FTS 单数（message#）不一致；统一 like_title 表达式。⑩ transcript ensure/rebuild 同样改事务归属。判据 26 项（含 9 组变异自证：删关系同步/裸 LIKE/total 退回行数/无条件 commit/query_raw 退回 COALESCE/裸 LIKE/片段退回前 200/缺表整表跳过/无条件 commit）。运行时验证：真 SQLite 实跑实体改名与删除、文件库观察连接验证事务归属、部分源表夹具、FTS/LIKE 双路径片段。实测 26/0。"
+      },
+      {
+         "script": "verify_chunk_link_backfill.py",
+         "tier": "local",
+         "timeout": 120,
+         "reason": "2026-12-03 方案一新增：chunk↔实体回填零假阳性防线（10 判据 + 1 变异）。三轮真库试跑证伪三类假阳性（Flow 关键字撞名 / 开始 结束 图元名 / 接收机制 中文跨词），防线=DF 背景词剔除 + 泛词黑名单 + jieba 复合词判定；M1 变异去掉 DF 剔除逻辑必红。当前词表与语料真重叠 0，linked_entity_ids 保持 0 为诚实值；tier=local（A1 读真库，CI 无真库不可跑）"
       }
    ]
 }

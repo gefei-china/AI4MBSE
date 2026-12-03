@@ -280,6 +280,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_retrieval_gap_shadow.py
 
+      # ── 2026-12-03 方案三：快照检索评测（CI 无真库 ⇒ 用语料快照 + bigram 确定性路径）──
+      # 测的是「检索逻辑是否塌陷」；真库数据质量归本机 tier（verify_rag_eval_gate）。
+      # 守卫=hyde 分层 ≥0.10（定标依据见 eval_snapshot.py 文件头）；section 层只观测。
+      - name: Guard 快照检索评测（218 qrels，bigram 确定性，守卫层 hyde recall@5）
+        if: ${{ !cancelled() }}
+        run: python tools/eval/eval_snapshot.py
+
       # ── 观测链路可信度（2026-11-08）──────────────────────────────────────
       # 这两道守的是「指标本身可不可信」，不是某个功能对不对：
       #   · top_score 曾把图置信度(0~1)与融合检索分(0~0.63)塞进同一列，

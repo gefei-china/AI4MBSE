@@ -204,3 +204,6 @@ mbse_system.zip
 # 真源就是 static/ 下的现行文件（改动已逐处可见于 git diff，38 增 38 删对称）。
 # 门禁 `verify_typography_scale` 的 `_iter_files` 也已跳过 `_fsbackup` 目录（同口径）。
 /static/_fsbackup*/
+
+# 评测语料快照（CI 检索评测用，2026-12-03）——大文件须入库供 CI 消费，勿 ignore
+!tools/eval/corpus_snapshot.jsonl

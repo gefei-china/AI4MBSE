@@ -1,0 +1,16 @@
+{"stat_id": 3587, "query": "飞控系统 姿态稳定控制 性能需求", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3597, "query": "你好 介绍下你的能力边界", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3644, "query": "卫星通信载荷的需求有哪些", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3646, "query": "技术要求书里对可靠性的指标是多少", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3647, "query": "系统在断链情况下怎么保持业务连续", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3648, "query": "今天北京天气怎么样", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3653, "query": "信息安全要求有哪些", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3754, "query": "明天股市会涨吗", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 3937, "query": "北京 天气", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 6693, "query": "代码经过校验了嘛，有报错", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8552, "query": "通信卫星系统 转发器 天线 覆盖范围 轨道高度 在轨寿命", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8555, "query": "需求条目 冲突 一致性 检查", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8556, "query": "利益相关方需求 系统需求 实例", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8564, "query": "通信卫星 转发器 需求", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8565, "query": "需求条目 规则校验 标准规则集 条款出处", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}
+{"stat_id": 8574, "query": "红烧肉要炖多久", "gold_chunk_ids": [], "src": "real", "note": "真实用户原话，待人工标注 gold（改进后必须能命中的回归集）"}

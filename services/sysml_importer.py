@@ -385,6 +385,18 @@ def sysml_to_candidates(conn, content, version_id: int = 0, model_name: str = "A
     ov = OntologyValidator(conn)
     known_types = set(ov.entity_types())
     src_label = f"AI建模·{model_name or '会话'}" + (f"·v{version_id}" if version_id else "")
+    # ── 米爸拍板（2026-12-03）：AI 建模 SysML 代码的模型元素**不进人工审核队列** ──
+    # 真因（真库实测）：每次 AI 建模提交都会把解析出的模型元素登记成 pending 候选，
+    # 而图谱里已有同源的 sysml_import 正式实体 ⇒ 队列里堆积 368 条无溯源
+    # （chunk_id=0）的 SYSM 批次候选（P / ProbeVehicle 这类建模中间产物），无人消费。
+    # discard（默认）：登记即置 rejected + reject_reason 留痕（候选记录仍可查，
+    #   建模溯源由 sysml_versions 表承担，审核队列只该收"文档抽取"这类真知识候选）；
+    # queue：旧行为（进 pending），回滚开关 = settings 表插 sysml.candidates_policy='queue'。
+    _policy_row = conn.execute(
+        "SELECT value FROM settings WHERE key='sysml.candidates_policy'").fetchone()
+    _policy = ((_policy_row[0] if _policy_row else "") or "discard").strip().lower() or "discard"
+    _ai_discard = _policy != "queue"
+    _DISCARD_REASON = "AI建模SysML代码候选不经审核队列（sysml.candidates_policy=discard）"
     candidates, rejected = [], []
     name2type = {}
     # P0-2 表面归一：对全部节点/关系端点名批量归一（供消歧/确认定位，不改原名）
@@ -436,6 +448,10 @@ def sysml_to_candidates(conn, content, version_id: int = 0, model_name: str = "A
         if errs:
             status = "rejected"
             rejected.append({"name": n.get("name"), "errors": errs})
+        # discard 模式：校验通过的也不再进 pending（登记即驳回留痕，见函数头注释）。
+        # 消歧打标（m_status）仍按 pending 语义计算——align 决策依据不受丢弃影响。
+        _persist = "rejected" if (_ai_discard and status == "pending") else status
+        _reject_reason = _DISCARD_REASON if (_ai_discard and status == "pending") else ""
         m_status, m_eid = disamb.get(str(n["name"]).strip(), ("none", "")) \
             if status == "pending" else ("none", "")
         if status == "pending" and m_status == "none":
@@ -451,13 +467,13 @@ def sysml_to_candidates(conn, content, version_id: int = 0, model_name: str = "A
         conf = 0.9 if etype in known_types else 0.6
         cur = conn.execute(
             "INSERT INTO v2g_candidates (batch_id, source_doc, entity_name, entity_type, properties, "
-            "status, errors, confidence, matching_status, match_entity_id, sysml_version_id, normalized_name, source_type) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "status, errors, confidence, matching_status, match_entity_id, sysml_version_id, normalized_name, source_type, reject_reason) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (batch, src_label, str(n["name"])[:80], etype, json.dumps(props, ensure_ascii=False),
-             status, "; ".join(errs), conf, m_status, m_eid, version_id,
-             norms.get(n["name"], n["name"]), "ai_model"))
+             _persist, "; ".join(errs), conf, m_status, m_eid, version_id,
+             norms.get(n["name"], n["name"]), "ai_model", _reject_reason))
         cid = cur.lastrowid
-        candidates.append({"cid": cid, "name": n["name"], "entity_type": etype, "status": status,
+        candidates.append({"cid": cid, "name": n["name"], "entity_type": etype, "status": _persist,
                            "confidence": conf, "matching_status": m_status, "match_entity_id": m_eid,
                            "normalized_name": norms.get(n["name"], n["name"]),
                            "properties": props})
@@ -479,15 +495,17 @@ def sysml_to_candidates(conn, content, version_id: int = 0, model_name: str = "A
             e_props = {}
         rm_status, rm_rel_id = _disambiguate_rel(conn, s_name, t_name, r_type)
         e_conf = 0.85 if r_type else 0.6
+        _rel_persist = "rejected" if _ai_discard else "pending"
         cur = conn.execute(
             "INSERT INTO v2g_candidates (batch_id, source_doc, entity_name, entity_type, properties, "
-            "rel_type, rel_source, rel_target, status, confidence, rel_matching_status, rel_match_rel_id, sysml_version_id, source_type) "
-            "VALUES (?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?, 'ai_model')",
+            "rel_type, rel_source, rel_target, status, confidence, rel_matching_status, rel_match_rel_id, sysml_version_id, source_type, reject_reason) "
+            "VALUES (?,?,?,?,?,?,?,?, ?, ?, ?, ?, ?, 'ai_model', ?)",
             (batch, src_label, f"{s_name} --{r_type}-- {t_name}"[:80], "关系候选",
              json.dumps(e_props, ensure_ascii=False), r_type, s_name, t_name,
-             e_conf, rm_status, rm_rel_id, version_id))
+             _rel_persist, e_conf, rm_status, rm_rel_id, version_id,
+             _DISCARD_REASON if _ai_discard else ""))
         candidates.append({"cid": cur.lastrowid, "name": "关系候选", "entity_type": "关系候选",
-                           "status": "pending", "confidence": e_conf, "matching_status": "none",
+                           "status": _rel_persist, "confidence": e_conf, "matching_status": "none",
                            "match_entity_id": "", "rel_matching_status": rm_status,
                            "rel_match_rel_id": rm_rel_id, "rel_type": r_type,
                            "rel_source": s_name, "rel_target": t_name})
