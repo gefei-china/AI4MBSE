@@ -2493,6 +2493,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/verify/verify_impact_baseline_dedup.py
 
+      # 2026-12-04：未登录关系被兜底成 reference ⇒ value/interface 下权重 0、不传导，
+      # 报告给出「0 影响 / 批准」（实测 B1 provides→serves 真实两跳链被漏）。
+      - name: Guard impact_rel_coverage
+        if: ${{ !cancelled() }}
+        run: python tools/verify/verify_impact_rel_coverage.py
+
       # 2026-11-26：由 broken 上调 pr（空库实测绿且 ≤15s）。
       # 此前长期挂在 broken（不进 CI）⇒ 修好也没人守，坏了也没人知。
       - name: Guard ingest_tx

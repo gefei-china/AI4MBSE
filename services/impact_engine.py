@@ -494,6 +494,43 @@ REL_CLASS_MAP = {
     "关联": "reference", "ASSOCIATION": "reference", "ASSOCIATED_WITH": "reference", "冲突": "reference", "CONFLICTS": "reference",
 }
 
+# ⚠️ 2026-12-04（CIA 报告验证实测）：`rel_class` 对**未登录的关系名**一律兜底成
+#    `reference`，而 CHANGE_MATRIX 里 reference 在 value / interface 变更下系数是 **0**
+#    ⇒ 这些关系**完全不传导影响**，报告会给出「直接影响 0 个、决策建议：批准」。
+#    真库实测：87 条 release 关系中 8 条（9%）落进兜底 ——
+#      · COMPOSED_OF ×4：明明是组合关系（"由…组成"），却因词表只收了 COMPOSITION/CONTAINS
+#        而被当成纯引用 ⇒ value/interface 变更下权重恒 0；
+#      · provides / serves / transmits / received_by ×4：B1 链路的服务与信号流关系。
+#    后果比"少算几跳"严重：B1 变更源 `导航增强载荷` 报告显示「0 影响 / 批准」，
+#    而图谱里 `导航增强载荷 --provides--> 增强服务链路 --serves--> 用户接收机` 是真实两跳链。
+#    这是**假阴性放行**（不是报错，是给了一个"无影响可批准"的结论），故补词表。
+#    另：`rel_class` 的兜底行为不变（安全默认仍是不传播），但由 `_unmapped_rel_types`
+#    把未登录关系显式报出来，避免新增领域包接入后分析静默失效。
+_REL_SYNONYMS = {
+    # 组合/结构类：与 CONTAINS/COMPOSITION 同义
+    "COMPOSED_OF": "structure", "COMPOSEDOF": "structure", "PART_OF": "structure",
+    "MADE_OF": "structure", "包含于": "structure",
+    # 服务/流类：供给-传递语义（服务提供、信号传输、被接收），与 FLOW/DEPENDS 同义
+    "PROVIDES": "flow", "SERVES": "flow", "SUPPLIES": "flow", "FEEDS": "flow",
+    "TRANSMITS": "flow", "RECEIVED_BY": "flow", "RECEIVES": "flow", "SENDS": "flow",
+    "提供": "flow", "服务于": "flow", "传输": "flow", "接收": "flow",
+}
+REL_CLASS_MAP.update(_REL_SYNONYMS)
+
+
+def unmapped_rel_types(edges: list) -> dict:
+    """统计落在 reference 兜底上的关系类型（→ 条数）。
+
+    用途：把「关系名没登录、因而被判为不传导」这件事**显式暴露**，
+    而不是让报告静默给出「无影响」。空 dict = 全部关系类型都已归类。
+    """
+    out = {}
+    for e in edges or []:
+        t = (e.get("relation_type") or "").upper()
+        if t and t not in REL_CLASS_MAP:
+            out[e.get("relation_type")] = out.get(e.get("relation_type"), 0) + 1
+    return out
+
 # 变更类型 × 传播类 → 权重系数（0=该类变更不沿此类关系传播；settings key=impact_change_matrix 可覆盖）
 CHANGE_MATRIX = {
     "rename":    {"structure": 0.0, "requirement": 0.0, "flow": 0.0, "reference": 0.0},
@@ -778,6 +815,10 @@ def analyze_graph_v2(nodes: list, edges: list, source: dict, depth: int = 3,
         "element_profile": element_profile,
         "trace_hint_nodes": trace_hint_nodes,
         "trace_hint_edges": trace_hint_edges,
+        # 2026-12-04：未登录关系类型（→ 条数）。非空 ⇒ 这些边被当作"纯引用"，
+        # 在 value/interface 变更下权重为 0、不传导 —— 报告须显式提示"影响可能被低估"，
+        # 不能静默给出「0 影响 / 批准」。
+        "unmapped_rel_types": unmapped_rel_types(edges),
         "depth": depth,
         "direction": direction,
         "params": {"depth": depth, "direction": direction, "change_type": change_type,
@@ -861,6 +902,22 @@ def decide_recommendation(card: dict) -> dict:
         return {"recommendation": "批准",
                 "conditions": [], "reasons": ["改名不改变结构依赖，且未发现文本引用残留"]}
     # 非 rename：结构影响规则
+    # ⚠️ 2026-12-04（报告验证实测）：**关系未归类时不得给「批准」**。
+    #    `rel_class` 把未登录关系兜底成 reference，value/interface 下权重 0 ⇒ 不传导。
+    #    实测 B1 变更源 `导航增强载荷` 因此得到「直接影响 0 个 / 覆盖率 0% / 决策：批准」，
+    #    而图谱里 provides→serves 是真实两跳链。低覆盖率的原因不是"没影响"，
+    #    是"边没被识别"，此时给「批准」= 假阴性放行。故先按低覆盖率规则**不**放行。
+    unmapped = card.get("unmapped_rel_types") or {}
+    if unmapped:
+        listed = "、".join(f"{k}×{v}" for k, v in unmapped.items())
+        if lv.get("high", 0) == 0 and coverage < 30:
+            return {"recommendation": "细化后再议",
+                    "conditions": [f"补登关系分类（{listed}）后重跑影响分析，"
+                                   f"确认这些关系是否承载影响；确认无影响方可提交审批"],
+                    "reasons": [f"影响范围仅 {coverage}%，但图谱含 {len(unmapped)} 类未登录关系"
+                                f"（{listed}），本次被判定为不传导 —— 低覆盖率可能来自关系未识别，"
+                                f"不能据此判无影响"]}
+        reasons.append(f"含 {len(unmapped)} 类未登录关系（{listed}），影响可能被低估")
     if lv.get("high", 0) == 0 and coverage < 30:
         reasons.append(f"无高影响元素，覆盖率仅 {coverage}%")
         return {"recommendation": "批准", "conditions": [], "reasons": reasons}
